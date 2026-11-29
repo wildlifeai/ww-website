@@ -1,13 +1,18 @@
 #!/bin/bash
-# The REANNZ login-node cron for one environment: ask the API whether cloud AI work is waiting
+# The REANNZ cron for one environment: ask the API whether cloud AI work is waiting
 # and, if so, submit one ww_infer.sl Slurm job (pulling a new GPU image first when the API names
-# one this cluster has not seen). Plain code from Victor's own crontab, not an agent: the
+# one this cluster has not seen). Plain code from Victor's own scrontab, not an agent: the
 # cluster's AI agent rules (from 1 November 2026) do not cover it, and no agent touches the token.
+# The login nodes allow no crontab, so each run is a scron job on a compute node, at 12:00 and
+# 17:00 New Zealand daylight time; the Slurm controller keeps UTC. One entry per environment in
+# the file given to `scrontab <file>`:
 #
-#   0 */4 * * * /nesi/project/wildlife03546/ww/bin/ww_cron.sh prod >> /nesi/project/wildlife03546/ww/logs/cron-prod.log 2>&1
+#   #SCRON --job-name=ww-prod-cron --account=wildlife03546 --time=0:05:00 --mem=512M --cpus-per-task=1 --output=/dev/null
+#   0 4,23 * * * /nesi/project/wildlife03546/ww/bin/ww_cron.sh prod >> /nesi/project/wildlife03546/ww/logs/cron-prod.log 2>&1
 #
-# The interval must match the API's BATCH_CRON_INTERVAL_MINUTES (240 for every 4 hours): the
-# website adds it to BATCH_MAX_WAIT_MINUTES when it tells people how long AI and grouping wait.
+# The longest gap between runs must match the API's BATCH_CRON_INTERVAL_MINUTES (1140 for 17:00
+# to 12:00): the website adds it to BATCH_MAX_WAIT_MINUTES when it tells people how long AI and
+# grouping wait.
 #
 # Reads, per environment, from ~/.config/ww/ (mode 700, files 600, the home directory rather
 # than the project directory, which other project members can read):
