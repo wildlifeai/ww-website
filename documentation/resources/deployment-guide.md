@@ -502,12 +502,13 @@ Dev and production deploy to AWS: [`deploy-aws.yml`](#aws-deploy-awsyml).
 
 `.github/workflows/deploy-aws.yml` builds the `lambda` and `gpu` images and deploys `ww-<env>` with SAM.
 It runs only by `workflow_dispatch`, from a workflow on `main`, when the repository variable
-`AWS_DEPLOY_ENABLED` is `true`, with the GitHub environment's OIDC role `AWS_DEPLOY_ROLE_ARN`
-(environments `dev` and `staging`). It reached `main` with the 2026-11-29 release
-([#553](https://github.com/wildlifeai/ww-website/pull/553)). The `staging` environment has no
-`AWS_DEPLOY_ROLE_ARN`, `ECR_REGISTRY` or `AWS_REGION` yet, so production deploys from a
-workstation until they are set ([#468](https://github.com/wildlifeai/ww-website/issues/468)). Its
-variables and a deploy from a workstation:
+`AWS_DEPLOY_ENABLED` is `true`: target `dev` in the GitHub environment `dev`, target `prod` in
+`staging`, which deploys only from `main`. Each environment holds its account's OIDC role
+`AWS_DEPLOY_ROLE_ARN` and `ECR_REGISTRY` as **secrets**, because this repository's Actions logs are
+public and print variables unmasked, and both values carry the account ID; the workflow also masks
+the account ID after it signs in. It reached `main` with the 2026-11-29 release
+([#553](https://github.com/wildlifeai/ww-website/pull/553)); production deploys from a workstation
+until its first runs ([#468](https://github.com/wildlifeai/ww-website/issues/468)). Its settings and a deploy from a workstation:
 [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
 
 ---

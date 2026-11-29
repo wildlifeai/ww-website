@@ -76,7 +76,8 @@ How the accounts are laid out and how a person signs in:
 * Read-only commands are fine. Creating, changing or deleting an AWS resource, an SSM
   parameter, an account, a quota or an Identity Center user needs the maintainer's yes first.
 * This repository is public: account IDs, the access portal address and ARNs that carry an
-  account ID stay out of it. GitHub variables and `~/.aws/config` hold them.
+  account ID stay out of it, and out of its Actions logs, which are public too: GitHub secrets
+  (masked in logs, unlike variables) and `~/.aws/config` hold them.
 * CI does not check `infra/aws/*.yaml`. After a change, run
   `sam validate --lint --template-file infra/aws/template.yaml --profile ww-dev --region ap-southeast-6`,
   and before adding a resource type, check Auckland offers it:
