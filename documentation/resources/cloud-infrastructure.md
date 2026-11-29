@@ -5,7 +5,7 @@
 > (*how to deploy*); this doc is *what exists and how to maintain it*. **Re-audit quarterly** (see the
 > [review checklist](#periodic-review-checklist)). Last updated: **2026-11-29**.
 
-> **AWS and REANNZ:** what exists there is in [AWS](#aws) and [REANNZ](#reannz) below. Since 2026-11-26 the dev site calls the AWS dev API; production still runs on Azure. The move's status: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md).
+> **AWS and REANNZ:** what exists there is in [AWS](#aws) and [REANNZ](#reannz) below. The dev site calls the AWS dev API since 2026-11-26, and the production site the AWS production API since 2026-11-29. Azure is production's rollback until step 8 ([Azure](#azure)). The move's status: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md).
 
 > ### ✅ Single-RG AU East (migration complete — 2026-06-30)
 > The org runs **only the `WW-AE` resource group** (`australiaeast`). The old `WW-Website` RG and the three
@@ -14,21 +14,34 @@
 > *(One unrelated soft-deleted vault, `secrets-staging` in `newzealandnorth`, was intentionally left alone —
 > decide separately whether to recover or purge it.)*
 
-The platform spans six providers; AWS and the REANNZ cluster run dev only so far. Keep this list complete: an unlisted resource is either undocumented
+The platform spans six providers. Keep this list complete: an unlisted resource is either undocumented
 or orphaned, and both are bugs.
 
 | Provider | What it hosts |
 |----------|---------------|
-| **Azure** | Production: backend API + ARQ worker (Container Apps), container registry, upload blob buffer, CamtrapDP export ZIPs, Redis broker, logs. Also the shared local-dev `.env` (Key Vault) |
+| **Azure** | Production's rollback until step 8 ([Azure](#azure)): backend API + ARQ worker (Container Apps, deactivated), container registry, upload blob buffer, CamtrapDP export ZIPs, Redis broker, logs. Also the shared local-dev `.env` (Key Vault) |
 | **Supabase** | Postgres + RLS, Auth, Storage (renditions), the system of record — **two projects** (dev / prod) |
 | **Cloudflare** | Frontend (Pages, builds of `main` and `dev` only), DNS for `wildlifewatcher.ai`, CDN |
-| **Google Drive** | Permanent original-image archive (`gdrive://`) |
-| **AWS** | Dev only: the `ww-dev` stacks, which the dev site calls since 2026-11-26 ([AWS](#aws)) |
-| **REANNZ** | GPU batches under Spyfish's project `wildlife03546`, dev's since 2026-11-26 and production's from the window (REANNZ approved, 2026-11-29), until Wildlife Watcher's own is approved ([REANNZ](#reannz)) |
+| **Google Drive** | Originals uploaded before the move to AWS (`gdrive://`), read by every environment; new originals go to S3 ([Google Drive](#google-drive)) |
+| **AWS** | Dev and production: the `ww-dev` stacks, which the dev site calls since 2026-11-26, and the `ww-prod` stacks, which the production site calls since 2026-11-29 ([AWS](#aws)) |
+| **REANNZ** | GPU batches under Spyfish's project `wildlife03546`, dev's since 2026-11-26 and production's since 2026-11-29 (REANNZ approved production use that day), until Wildlife Watcher's own is approved ([REANNZ](#reannz)) |
 
 ---
 
 ## Azure
+
+> **Production's rollback until
+> [step 8](../development%20reports/2026-10_aws-reannz-migration/README.md#migration-steps), about
+> 13 Dec 2026.** Production moved to [AWS](#aws) on
+> 2026-11-29. The `ww-backend` and `ww-embedding-worker` revisions are deactivated, not deleted,
+> and `deploy-backend.yml` is disabled (`gh workflow disable`), so a push to `main` no longer
+> rolls Azure; `ww-redis` still runs. The rollback steps are in the
+> [production checklist](../development%20reports/2026-10_aws-reannz-migration/README.md#production-checklist-steps-5-and-6);
+> before any of them, read
+> [why Azure stays inactive while AWS production runs jobs](../../.agents/skills/references/backend.md#async-job-system).
+> Step 8 is the teardown of
+> `WW-AE` ([#564](https://github.com/wildlifeai/ww-website/issues/564), blocked by
+> [#466](https://github.com/wildlifeai/ww-website/issues/466)).
 
 **Subscription:** `Microsoft Azure Sponsorship` (`f14bd966-e052-4c53-b26c-459dc764c33c`).
 ✅ **GPU is live (2026-07-03).** The ML worker runs on a **serverless T4 GPU** — a
@@ -52,9 +65,9 @@ extra Log Analytics workspaces — that is the main source of sprawl and cost co
 | `ww-env` | Container Apps **environment** | Hosts all container apps; workload profiles **`Consumption`** (CPU apps) + **`gpu-t4`** (`Consumption-GPU-NC8as-T4`, serverless T4 for the worker); KEDA. | ✅ | Region-locked, so recreating it means recreating its apps. GPU profile: `az containerapp env workload-profile list -g WW-AE -n ww-env`. |
 | `wwregistry` | Container Registry (ACR) | Image repos `ww-backend` (api, `--target api`) + `ww-backend-worker` (worker). | ✅ | Standard SKU, admin-enabled; `az acr build` builds in-cloud (no local Docker). Login server `wwregistry.azurecr.io`. **`weekly-purge` task** keeps sha tags to the 5 newest per repo (SHA-only filter; `stable`/`latest` immune), see the cost-review action. |
 | `wwuploadsae` | Storage account | **Azure Blob** temporary upload buffer (deleted after Drive archival), container `wildlife-watcher-uploads`, and `wildlife-watcher-uploads-dev` for a local backend (the shared dev `.env` names it). Also `camtrapdp-exports`, the private container for the CamtrapDP export ZIPs (#387), shared by every Azure-backed API (prod, and a local one with the connection string): job ids never collide and nothing lists it. | ✅ | Connection string is an ACA secret on the apps. Public blob access is off for the account, so export links are read-only SAS links. The exports' lifecycle rule is [below](#wwuploadsae-lifecycle-rule). |
-| `ww-backend` | Container App | **Prod API** (`--target api`), serving the production website, min 1 / max 2. `REDIS_URL` → `ww-redis` (since 2026-07-26), so it offloads jobs to `ww-embedding-worker`. FQDN `ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io`. | ✅ | Prod Supabase project; secrets as **ACA secrets**. **`min-replicas` is set by CI, not by hand**, see the note below. Google Drive archival configured **2026-07-26**: `GOOGLE_DRIVE_ENABLED`, `GOOGLE_DRIVE_FOLDER_ID`, secret `google-sa-json` (⚠️ currently the **same service account as dev**, `ww-drive-uploader@…`; split it before it matters for rotation or audit). Before that date all three were unset, so prod stored no images at all. Console logs can lag ~1 day, so don't use them to prove live traffic. |
-| `ww-redis` | Container App | **Prod ARQ broker**: internal `redis:7-alpine`, TCP, `exposedPort=6379`, no volume. 0.5 vCPU / 1 Gi, min 1 / max 1, created 2026-07-26. | ✅ | Reach it app-to-app by the **short name** `redis://ww-redis:6379` (the `.internal.*` FQDN times out for TCP). **Not KEDA-reachable**, see the worker scaling note. Still at the runbook's size; the dev broker ran on 0.25 vCPU / 0.5 Gi. |
-| `ww-embedding-worker` | Container App | **Prod ML worker** (`--target worker`) on the **`gpu-t4`** profile, 4 vCPU / 16 Gi, created 2026-07-26 from the [runbook](prod-worker-provisioning-runbook.md). SpeciesNet detect + per-crop BioCLIP + DINOv3 (Wildlife Brain), about 1 to 2 s an image against 30 to 50 s on CPU, over the prod Supabase project; `REDIS_URL` → `ww-redis`. | ✅ | `EMBEDDING_DEVICE=cuda` / `BIOCLIP_DEVICE=cuda` (SpeciesNet auto-detects CUDA); the gated DINOv3 weights need the `hf-token` secret (else `image_count=0`). Scales **0↔1** on its own KEDA rule over **prod** `api_jobs`, 1-hour window (see below). `deploy-backend.yml` rolls it with `revision copy` on each push to `main`. Secrets as ACA secrets, including its own `pg-conn` and `hf-token`. |
+| `ww-backend` | Container App | **Production's rollback API** (`--target api`), its revision deactivated since 2026-11-29; min 1 / max 2 when active. `REDIS_URL` → `ww-redis` (since 2026-07-26), so it offloads jobs to `ww-embedding-worker`. FQDN `ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io`. | ✅ | Prod Supabase project; secrets as **ACA secrets**. **`min-replicas` is set by CI, not by hand**, see the note below. Google Drive archival configured **2026-07-26**: `GOOGLE_DRIVE_ENABLED`, `GOOGLE_DRIVE_FOLDER_ID`, secret `google-sa-json` (⚠️ currently the **same service account as dev**, `ww-drive-uploader@…`; split it before it matters for rotation or audit). Before that date all three were unset, so prod stored no images at all. Console logs can lag ~1 day, so don't use them to prove live traffic. |
+| `ww-redis` | Container App | **The rollback's ARQ broker**, still running: internal `redis:7-alpine`, TCP, `exposedPort=6379`, no volume. 0.5 vCPU / 1 Gi, min 1 / max 1, created 2026-07-26. | ✅ | Reach it app-to-app by the **short name** `redis://ww-redis:6379` (the `.internal.*` FQDN times out for TCP). **Not KEDA-reachable**, see the worker scaling note. Still at the runbook's size; the dev broker ran on 0.25 vCPU / 0.5 Gi. |
+| `ww-embedding-worker` | Container App | **The rollback's ML worker** (`--target worker`), its revision deactivated since 2026-11-29, on the **`gpu-t4`** profile, 4 vCPU / 16 Gi, created 2026-07-26 from the [runbook](prod-worker-provisioning-runbook.md). SpeciesNet detect + per-crop BioCLIP + DINOv3 (Wildlife Brain), about 1 to 2 s an image against 30 to 50 s on CPU, over the prod Supabase project; `REDIS_URL` → `ww-redis`. | ✅ | `EMBEDDING_DEVICE=cuda` / `BIOCLIP_DEVICE=cuda` (SpeciesNet auto-detects CUDA); the gated DINOv3 weights need the `hf-token` secret (else `image_count=0`). Scales **0↔1** on its own KEDA rule over **prod** `api_jobs`, 1-hour window (see below). `deploy-backend.yml`, disabled since 2026-11-29, rolled it with `revision copy` on each push to `main`. Secrets as ACA secrets, including its own `pg-conn` and `hf-token`. |
 | `ww-kv-dev-ae` | Key Vault | **Shared dev `.env`** — one secret, `ww-website-dotenv`, holding the whole file; fetched by `scripts/fetch-env.sh`. | ✅ | Uses **legacy access policies, not RBAC** (`enableRbacAuthorization: false`), so portal/CLI access needs an explicit policy entry — an ungranted developer sees *"The operation 'List' is not enabled in this key vault's access policy"*. Grant by **object id** (most of the team are tenant **guests**, so `--upn <dev>@wildlife.ai` fails): `az ad user list --filter "mail eq '<dev>@wildlife.ai'" --query "[0].id" -o tsv` → `az keyvault set-policy -n ww-kv-dev-ae --object-id <id> --secret-permissions get list`. Maintainers push updates with `az keyvault secret set … --file .env`. |
 | Log Analytics workspace `workspace-g5jt` | Log Analytics | Container Apps logs (auto-created with the env). | ✅ | Keep exactly one. |
 
@@ -195,11 +208,12 @@ but it's a product call: it's what keeps the public demo button fast.
 
 ## AWS
 
-> **Dev runs here (2026-11-27).** The accounts, sign-in and the `ww-dev` stacks exist
-> for the move in
+> **Dev and production run here.** The accounts, sign-in and stacks exist for the move in
 > [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md).
-> Since 2026-11-26 the dev site (`dev.ww-website.pages.dev`) calls the AWS dev API, the `ww-dev`
-> stack's `ApiUrl` output. Production is still on [Azure](#azure).
+> The dev site (`dev.ww-website.pages.dev`) calls the `ww-dev` stack's `ApiUrl` output since
+> 2026-11-26, and the production site (`wildlifewatcher.ai`, `www.wildlifewatcher.ai` and
+> `ww-website.pages.dev`) the `ww-prod` stack's since 2026-11-29. [Azure](#azure) is production's
+> rollback until step 8.
 
 | Piece | Setting | Why |
 |---|---|---|
@@ -207,7 +221,7 @@ but it's a product call: it's what keeps the public demo button fast.
 | Management account (`Wildlife.ai`) | Billing, the organization and IAM Identity Center, no workloads | Organization policies cannot restrict the management account |
 | `ww-dev` | Member account for the dev stack | A dev mistake cannot reach prod data, and closing the account removes everything in it |
 | In `ww-dev` (2026-11-26) | Stack `ww-shared`: ECR repository `ww-backend`, deploy role `ww-gha-deploy`. Stack `ww-dev`: functions `ww-dev-api` and `ww-dev-cpu`, an HTTP API (its address is the stack's `ApiUrl` output), bucket `wildlifewatcher-dev-media`, queue `ww-dev-dlq`, the 15-minute tick, alarms to the maintainer. SSM under `/ww/dev/`: the three `SUPABASE_*` values, the `FF_*` flags Azure dev had on, `WORKER_TOKEN_SHA256`, `GPU_IMAGE`, `DEMO_EMAIL`, `DEMO_PASSWORD`, `GENERAL_ORG_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`. Lambda concurrency quota 1,000 | Deployed from a workstation or with `deploy-aws.yml` ([deployment guide](deployment-guide.md#aws-deploy-awsyml)); `infra/aws/` holds both templates |
-| `ww-prod` | Created 2026-11-29 like `ww-dev`: Auckland on, the Lambda quota of 1,000 requested, stack `ww-shared`, the image `prod-c5f003c`, settings under `/ww/prod/`. Stack `ww-prod` comes in the production window ([checklist](../development%20reports/2026-10_aws-reannz-migration/README.md#production-checklist-steps-5-and-6)) | |
+| `ww-prod` | Member account for production, created 2026-11-29 like `ww-dev`: Auckland on, the Lambda quota of 1,000 (approved the same day), stack `ww-shared` (`Env=prod`; its deploy role trusts the GitHub environment `staging`). Stack `ww-prod`, deployed 2026-11-29 from a workstation with the image `prod-c5f003c`, which the production site calls: functions `ww-prod-api` and `ww-prod-cpu`, an HTTP API whose `ApiUrl` is `https://6k42gdoatf.execute-api.ap-southeast-6.amazonaws.com`, bucket `wildlifewatcher-prod-media`, queue `ww-prod-dlq`, the 5-minute tick, alarms to the maintainer (`ww-prod-batch-queue-stuck` at `QueueAlarmMinutes` 1260). SSM under `/ww/prod/`: the `FF_*` flags Azure production had on (`FF_MEDIA_REGISTRY_ENABLED`, `FF_PIPELINE_ENABLED`, `FF_SPECIESNET_ENABLED`, `FF_WILDLIFE_BRAIN_ENABLED`, `FF_ML_ENABLED`, `FF_EDGE_REFLECT_ENABLED`), `ALLOWED_ORIGINS` with the production site first, `GPU_IMAGE` `ghcr.io/wildlifeai/ww-backend-gpu:dev-c5f003c`, `BATCH_MAX_WAIT_MINUTES` 0, `BATCH_CRON_INTERVAL_MINUTES` 1140, `BATCH_MAX_QUEUE_HOURS` 48, `EXPORT_LINK_SECRET`, `WORKER_TOKEN_SHA256`, and from Azure production by Victor's script the three `SUPABASE_*` values, `GOOGLE_SERVICE_ACCOUNT_JSON`, `DEMO_EMAIL`, `DEMO_PASSWORD`, `GENERAL_ORG_ID`. Off in production, on in dev: Gemini, BioCLIP, iNaturalist, label checks and the public API; the GBF report is off in both | Deployed from a workstation until the `staging` environment has `AWS_DEPLOY_ROLE_ARN`, `ECR_REGISTRY` and `AWS_REGION` ([#468](https://github.com/wildlifeai/ww-website/issues/468)), then with `deploy-aws.yml` |
 | Region | Asia Pacific (New Zealand), `ap-southeast-6`, in every account | An opt-in region: a new account starts with it off ([Adding an account](#adding-an-aws-account)). It has no Lambda Function URLs and no CloudFormation budget resource (checked 2026-11-20), so the API sits behind an API Gateway HTTP API and the budget is set by hand |
 | IAM Identity Center | Single-Region instance in Auckland, its own user directory | Multi-Region would copy users to US West (Oregon) and needs a KMS key |
 | Permission set | `AdministratorAccess`, 8-hour sessions, assigned on `ww-dev` and `ww-prod` | |
@@ -301,20 +315,26 @@ organization's trusted access for AWS Account Management is on (since 2026-11-19
 
 ## REANNZ
 
-> **Dev since 2026-11-26, production from the window (approved 2026-11-29).** The GPU half of the move in
+> **Dev since 2026-11-26, production since 2026-11-29 (REANNZ approved production use that day).** The GPU half of the move in
 > [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md):
 > batches on the cluster that lease work from each AWS API. How to set it up is in that report.
 
 | Piece | Setting | Why |
 |---|---|---|
-| Project | `wildlife03546`, Spyfish's: dev's batches, and production's from the window (REANNZ approved, 2026-11-29) | Wildlife Watcher's own project was applied for on 2026-11-21; the scripts switch to its code once approved |
+| Project | `wildlife03546`, Spyfish's: dev's batches, and production's since 2026-11-29, which REANNZ approved that day | Wildlife Watcher's own project was applied for on 2026-11-21; the scripts switch to its code once approved |
 | Access | Victor's login, `victorav`, through OnDemand at https://ondemand.nesi.org.nz (Apps, then Mahuika Shell Access; Files to upload). SSH would be `login.hpc.nesi.org.nz` through the jump host `lander.hpc.nesi.org.nz` | REANNZ's rules for AI agents (from 2026-11-01): an agent never logs in on its own, so Victor runs every command |
 | Layout | `/nesi/project/wildlife03546/ww/`: `bin` (the scripts in `cluster/reannz/`), `sif`, `models`, `slurm_logs`, `logs`. Job scratch and the Apptainer cache under `/nesi/nobackup/wildlife03546/ww/` | nobackup deletes files untouched for 90 days |
 | Image | `ghcr.io/wildlifeai/ww-backend-gpu:<tag>`, public. The organization allows public packages since 2026-11-21, and `ww-website` has Write on the package | The cluster pulls with no credential; `deploy-aws.yml` pushes new tags |
 | Credentials | Only the lease token, `~/.config/ww/<env>.token`, mode 600; the API keeps its SHA-256 | No database or AWS key reaches the cluster |
 
 The cluster holds the cached weights (`hf` 7.3 GB, `kaggle` 0.5 GB), the SIFs `ww_pull.sl` keeps (the two
-newest), and the dev token and API address. Since 2026-11-29 a scrontab entry runs the dev check at 12:00 and 17:00 New Zealand time; the login nodes allow no crontab ([setup](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand)).
+newest; `dev-c5f003c`, which dev and production run, pulled 2026-11-29), and each environment's token and API
+address (`~/.config/ww/dev.token` and `dev.api`, `prod.token` and `prod.api`). Since 2026-11-29 Victor's
+scrontab has one entry per environment, `ww-dev-cron` and `ww-prod-cron`, each at 12:00 and 17:00 New
+Zealand daylight time (`0 4,23` UTC); the login nodes allow no crontab ([setup](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand)).
+The first production GPU run, 2026-11-29: 42 photos, SpeciesNet and crops, about 0.3 s a photo in
+ingest. The grouping (Wildlife Brain embed) that an AI run queues waits for the following run
+([#572](https://github.com/wildlifeai/ww-website/issues/572)).
 
 ### How to keep REANNZ clean
 - `ww_pull.sl` keeps the two newest SIFs and deletes older ones.
@@ -331,7 +351,7 @@ at the *same* project):
 | Project ref | Environment | Used by |
 |-------------|-------------|---------|
 | `qegeovogqxiouqbrxmnh` | **dev**, Mumbai (`ap-south-1`) | The AWS `ww-dev` stack (`/ww/dev/SUPABASE_*` in SSM), local dev (the shared `.env`) |
-| `nuhwmubvygxyddkycmpa` | **prod / staging**, Sydney (`ap-southeast-2`) | `ww-backend`, `ww-embedding-worker`, its KEDA `pg-conn` scaler |
+| `nuhwmubvygxyddkycmpa` | **prod / staging**, Sydney (`ap-southeast-2`) | The AWS `ww-prod` stack (`/ww/prod/SUPABASE_*` in SSM); until step 8 the Azure rollback's `ww-backend`, `ww-embedding-worker` and its KEDA `pg-conn` scaler |
 
 Regions read 2026-11-28: a timing measured against the dev database overstates production's.
 
@@ -361,17 +381,20 @@ secret (ACA secret / vault, never in chat).
 
 ## Google Drive
 
-Originals are archived by one service account —
+Originals uploaded before the move to AWS (production's before 2026-11-29) stay in Drive as
+`gdrive://` paths, and every environment reads them with one service account,
 **`ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`** (GCP project
-`ww-drive-upload-photos`) — shared by every environment. Only the *folder* differs.
+`ww-drive-upload-photos`), until the copy to S3 ([#465](https://github.com/wildlifeai/ww-website/issues/465)).
+New originals go to S3, `originals/<project>/<deployment>/` in the environment's bucket. A local
+backend still writes to Drive, and so would the Azure rollback.
 
-**Folder layout.** Each environment writes into its own subfolder of a shared `Data` folder, and
+**Folder layout.** Each environment that writes to Drive has its own subfolder of a shared `Data` folder, and
 the app creates the project/deployment tree beneath it:
 
 ```
 Data/          1jIWV3OjSEnBK4Z64syHd2ugoRuXdVrK5   ← shared parent; NOT an upload target
 ├── dev/       1-F6cQc5lpYOJNSPKRs7i79Gh539N5hUT   ← local dev (AWS dev archives to S3)
-├── Production/ 1apf13KX075Fv4K0A2nbaTqOmCwZ9vJzr  ← ww-backend
+├── Production/ 1apf13KX075Fv4K0A2nbaTqOmCwZ9vJzr  ← production before 2026-11-29 (the Azure rollback)
 └── (ad-hoc human folders — AE_photos_charles, temp_Tommy_WW_footage)
 ```
 
@@ -384,7 +407,7 @@ confusion:**
 
 | Environment | Credential source |
 |---|---|
-| `ww-backend` | ACA secret **`google-sa-json`** on the container app, injected as a `secretref`. It does not touch Key Vault. |
+| `ww-backend` (Azure rollback) | ACA secret **`google-sa-json`** on the container app, injected as a `secretref`. It does not touch Key Vault. |
 | AWS | The SSM parameter `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` (dev, and prod since 2026-11-29), used to read `gdrive://` originals. |
 | Local dev | The `.env` in Key Vault (`ww-kv-dev-ae` → `ww-website-dotenv`), which carries the **inline JSON**. `bash scripts/fetch-env.sh` is all a developer needs. |
 | Docker (dev compose) | `docker-compose.dev.yml` mounts a `service-account.json` at `/app/service-account.json`; the env var is a path in that case. |

@@ -2,8 +2,9 @@
 
 > **Status:** ✅ Done. Run on **2026-07-26** (see the erratum under step 3) and checked with `az` on
 > 2026-10-26: `ww-redis`, `ww-embedding-worker` on `gpu-t4` with the step 4 rule, `REDIS_URL` on
-> `ww-backend` and the `ww-gpu-worker-stuck` alert all exist. The live state is in
-> [cloud-infrastructure.md](cloud-infrastructure.md); keep this page to rebuild the prod stack.
+> `ww-backend` and the `ww-gpu-worker-stuck` alert all exist. Since 2026-11-29 this worker is
+> production's rollback, deactivated until step 8; the live state is in
+> [cloud-infrastructure.md](cloud-infrastructure.md#azure). Keep this page to rebuild it until then.
 
 ## Why this is needed
 Until 2026-07-26 production was **API-only**: `ww-backend` (the lean `--target api` image, *no ML deps*)

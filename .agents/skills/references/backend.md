@@ -76,15 +76,19 @@ took:
   worker (`"arq"`), or runs here if Redis cannot be reached.
 * Everything else runs in this process as an asyncio task (`"local"`).
 
-Where each runs, as of 2026-11-27:
+Where each runs, as of 2026-11-29:
 
-* **Production** (the staging tier), Azure: Redis + the ARQ GPU worker (`ww-redis` +
-  `ww-embedding-worker`, serverless T4) since 26 Jul 2026, with the pipeline and Wildlife Brain
-  flags on the worker.
-* **Cloud dev**, AWS `ww-dev`, `WORKER_BACKEND=lambda`: functions `ww-dev-api` and `ww-dev-cpu`,
-  with GPU batches on the REANNZ cluster under Spyfish's `wildlife03546`, and no Redis or ARQ
-  worker. The dev site calls it since 2026-11-26
+* **Production** (the staging tier), AWS `ww-prod` since 2026-11-29, and **cloud dev**, AWS
+  `ww-dev` since 2026-11-26, both `WORKER_BACKEND=lambda`: functions `ww-<env>-api` and
+  `ww-<env>-cpu`, with GPU batches on the REANNZ cluster under Spyfish's `wildlife03546`, and no
+  Redis or ARQ worker
   ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws)).
+* **Azure**, production's rollback until step 8: Redis + the ARQ GPU worker (`ww-redis` +
+  `ww-embedding-worker`, serverless T4), with the API and worker revisions deactivated
+  ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#azure)).
+  Never activate them while AWS production runs jobs: they share the database, and Azure's
+  15-minute reaper would hand an AWS batch to an ingest on Azure, which cannot read the results in
+  S3 and fails the job.
 * **Local**, in-process by default; the ML deps only exist in the `dev` Docker image.
 * Gemini presence (`FF_GEMINI_PRESENCE_ENABLED`) is on in dev only: production has no
   `GEMINI_API_KEY`. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
