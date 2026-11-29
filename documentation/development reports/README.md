@@ -77,7 +77,7 @@ Ordered roughly by how likely you are to need them. Descriptions live in the
 | Report | Status |
 |---|---|
 | [2026-11_label-checks](2026-11_label-checks.md) | 📋 Proposal, decisions taken 2026-11-21: DINOv3 checks for odd-one-out and look-alike labels, not built; #448, #449, #450 |
-| [2026-10_aws-reannz-migration](2026-10_aws-reannz-migration/README.md) | 🔧 Active, 2026-11-26: approach B (Lambda, S3, REANNZ batches) is in `dev` behind settings; the `ww-dev` stacks are deployed and nothing points at them. The export link (#462) and the deploy role (#468) need their steps on AWS, the GBF report (#456) is unblocked, and the export leaves out S3 originals (#493); next, the dev site onto `ww-dev` and the 4-hourly crontab |
+| [2026-10_aws-reannz-migration](2026-10_aws-reannz-migration/README.md) | 🔧 Active, 2026-11-29: dev runs on AWS with REANNZ batches; production moves to AWS on 29 Nov in one window with ww-backend's promotion and the website's release, Azure kept two weeks as the rollback |
 | [2026-10_ui-audit](2026-10_ui-audit/README.md) | ✅ Built 21 to 25 October 2026 (#381, #389 to #396, follow-ups #399); kept because code and docs cite its numbered decisions |
 | [2026-10_e2e-in-ci](2026-10_e2e-in-ci.md) | 🔧 Active, 2026-11-26: items 2 to 6 done; item 1, pull request previews through Cloudflare's branch control, open with no issue |
 | [species-brain-training-spec](species-brain-training-spec.md) | 🔧 Active: built behind `FF_MODEL_TRAINING_ENABLED` (#151); first live Edge Impulse run and a load on a camera still to do; training moves to the REANNZ cluster with #463 |
