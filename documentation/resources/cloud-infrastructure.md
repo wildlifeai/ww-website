@@ -308,7 +308,7 @@ organization's trusted access for AWS Account Management is on (since 2026-11-19
 | Credentials | Only the lease token, `~/.config/ww/<env>.token`, mode 600; the API keeps its SHA-256 | No database or AWS key reaches the cluster |
 
 On 2026-11-21 the cluster holds the SIFs for `dev-70edf58` (3.6 GB) and `dev-6bcff97`, the cached weights
-(`hf` 7.3 GB, `kaggle` 0.5 GB), and the dev token and API address. No crontab is set.
+(`hf` 7.3 GB, `kaggle` 0.5 GB), and the dev token and API address. Since 2026-11-29 a scrontab entry runs the dev check at 12:00 and 17:00 New Zealand time; the login nodes allow no crontab ([setup](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand)).
 
 ### How to keep REANNZ clean
 - `ww_pull.sl` keeps the two newest SIFs and deletes older ones.
