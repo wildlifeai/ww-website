@@ -128,7 +128,7 @@ function MoveForm({ context, onMoved, onClose }: {
             Its photos, observations, annotations and alerts move with it. People who see it only
             through <strong>{source.name}</strong> will no longer see it.
           </p>
-          <p style={NOTE}>Originals already in Google Drive stay in the {source.name} folder; new uploads go to {target.name}.</p>
+          <p style={NOTE}>Original photos already stored stay where they are; new uploads go to {target.name}.</p>
         </>
       )}
 

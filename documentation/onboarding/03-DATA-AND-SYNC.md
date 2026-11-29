@@ -98,9 +98,10 @@ back, because RLS turns a non-admin's update into 0 rows with no error
 Settings → ✎ Details edits a project's `name`, `description` and `website` as the signed-in user,
 through `frontend/src/lib/projectDetails.ts` (#288). The `projects` UPDATE policy allows a
 project_admin of the project or a ww_admin, so only they see the action, and the save asks for the
-row back in the same way. The columns have no length, format or uniqueness checks. A rename leaves
-the project's Google Drive folder under the old name: later uploads go to a new folder under the
-new name, once the cached folder id expires (24 h, or at once without Redis).
+row back in the same way. The columns have no length, format or uniqueness checks. On the Drive
+archive a rename leaves the project's folder under the old name: later uploads go to a new folder under the
+new name, once the cached folder id expires (24 h, or at once without Redis). S3 originals are keyed by
+project and deployment id, so a rename changes nothing there.
 
 Observation provenance fields (`source_type`, `review_status`, `reviewer_id`, `annotator_id`,
 `classification_method`) are written through one helper, `frontend/src/lib/observations.ts`, so
@@ -195,9 +196,9 @@ so an upload whose AI does not run (switched off, or no AI configured) starts th
 itself, one per deployment, which the upload's chunks share (`start_thumbnail_backfill`).
 
 > [!IMPORTANT]
-> Media rows are created **inside the Drive job, only for files bound to a deployment**. Two
+> Media rows are created **inside the upload job, only for files bound to a deployment**. Two
 > consequences drive the client design below: photos without a deployment are never stored anywhere,
-> and a disabled/broken Drive backend means *nothing* is stored. The planned fix is
+> and a disabled or broken archive (Drive or S3) means *nothing* is stored. The planned fix is
 > [decoupled-upload-pipeline-spec](../development%20reports/decoupled-upload-pipeline-spec.md)
 > (media rows at ingest + resumable backup sync).
 
@@ -327,12 +328,12 @@ upload_drive_images_job:
 |-----|-------|
 | `GOOGLE_DRIVE_ENABLED` | Defaults to **`False`** — unset means the API parses EXIF, stores **nothing**, and reports `enabled: false`. |
 | `GOOGLE_DRIVE_FOLDER_ID` | Root Drive folder for that environment's archive. |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | ACA secret `google-sa-json`. The Drive folder must be shared (**Editor**) with the service-account email or uploads 404 at write time. |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | ACA secret `google-sa-json` on Azure; `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` in SSM on AWS, to read `gdrive://` originals. The Drive folder must be shared (**Editor**) with the service-account email or uploads 404 at write time. |
 
 These are the Drive archive's. Under `ARCHIVE_BACKEND=s3` the archive needs only `S3_BUCKET`
 ([AWS settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)).
 
-Both ACA apps have all three since **2026-07-26** (prod was missing all of them — the root cause of
+`ww-backend` has all three since **2026-07-26** (prod was missing all of them, the root cause of
 "empty `media` table in production"). Dev and prod currently share one service account
 (`ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`); a prod-only account is planned
 so key rotation can't take down both.

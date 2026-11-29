@@ -2,7 +2,7 @@
 
 > **Status:** ✅ **Shipped**, dev 2026-07-03 and production 2026-07-26 (`ww-embedding-worker`); retained
 > as the original **design spec / history**, not as an operating procedure. The AWS migration retires
-> it at its step 8 ([2026-10_aws-reannz-migration](2026-10_aws-reannz-migration/README.md)). The dev worker `ww-embedding-worker-dev` runs on a **serverless T4 GPU**
+> it at its step 8 ([2026-10_aws-reannz-migration](2026-10_aws-reannz-migration/README.md)). The dev worker `ww-embedding-worker-dev` ran on a **serverless T4 GPU** until its deletion on 2026-11-27 ([#538](https://github.com/wildlifeai/ww-website/pull/538))
 > (`gpu-t4` = `Consumption-GPU-NC8as-T4` profile on `ww-env`, `cuda`, scale-to-zero).
 >
 > **Read the live docs first — parts of this spec were overridden during the build** (§3 Redis and §7

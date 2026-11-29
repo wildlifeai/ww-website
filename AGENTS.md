@@ -77,8 +77,8 @@ The browser flows in `e2e/` run in CI against each Cloudflare Pages build of `de
 (`.github/workflows/e2e.yml`, started by `e2e-preview.yml`; Cloudflare builds no pull request
 branch), the smoke and demo also run against a whole stack started on
 the runner from the pull request's own backend and frontend (`e2e-full-stack.yml`), and the
-full suite, which writes to dev and cleans up after itself, runs nightly and after each dev
-backend deploy; what they prove and how to read a failure is in
+full suite, which writes to dev and cleans up after itself, runs nightly and after each
+`deploy-aws.yml` run on dev, once a release has put both workflows on `main`; what they prove and how to read a failure is in
 [`e2e/README.md`](e2e/README.md). They need a running site, so they are not part of the
 local gates above.
 

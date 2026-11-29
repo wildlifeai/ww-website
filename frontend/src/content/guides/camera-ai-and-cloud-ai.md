@@ -3,7 +3,7 @@ title: How Wildlife Watcher's AIs work together
 description: What the Camera AI on your device and the Cloud AI on the website each do, why one photo can have two opinions, why a person still checks them, and how the Wildlife Brain groups look-alikes
 category: Analysis
 order: 20
-updated: 2026-11-26
+updated: 2026-11-29
 ---
 
 Wildlife Watcher identifies animals in two places — once on the camera itself, and again on the website after you upload — and then a third tool, the **Wildlife Brain**, groups the look-alikes to speed up your review. They are different tools with different jobs, and your photos benefit from all of them.
@@ -20,7 +20,7 @@ Wildlife Watcher identifies animals in two places — once on the camera itself,
 
 ## Cloud AI — on the website
 
-After you upload photos, the website automatically runs a much larger identification system on powerful servers. Its results can take from a few minutes to a few hours to appear. Think of it as the thorough second opinion:
+After you upload photos, the website automatically runs a much larger identification system on powerful servers. It runs in batches twice a day, so its results usually appear within a day. Think of it as the thorough second opinion:
 
 - It first finds the animals in each photo, then identifies the species.
 - It knows thousands of species, not just your project's targets.
@@ -33,7 +33,7 @@ Because it has far more computing power than the camera, the Cloud AI result is 
 | | Camera AI | Cloud AI |
 |---|---|---|
 | Where it runs | On the camera, offline | On the website, after upload |
-| Speed | Immediate, in the field | Minutes to a few hours after upload |
+| Speed | Immediate, in the field | Usually within a day of upload |
 | Species it knows | Your project's targets | Thousands of species |
 | Best at | Fast local detection | Accurate identification |
 

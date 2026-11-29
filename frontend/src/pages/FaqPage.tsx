@@ -75,7 +75,8 @@ export function FaqPage() {
           <li style={{ marginBottom: '0.5rem' }}>
             <strong>Cloud AI (on the website):</strong> after you upload your media folder, a much
             more powerful model identifies a wide variety of animals and marks empty photos as
-            blank, which can take from a few minutes to a few hours. It acts as an assistant: a person
+            blank. It runs in batches twice a day, so its results usually appear within a day. It acts as an
+            assistant: a person
             still confirms its answers during review to ensure data accuracy.
           </li>
           <li>

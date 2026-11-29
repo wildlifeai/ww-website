@@ -39,7 +39,7 @@ function dockLabel(phase: string, totalFiles: number, activeJobPhase?: string | 
       if (aiWaits) return 'Waiting for the next GPU run'
       if (activeJobPhase === 'ai_pipeline') return 'Running AI analysis…'
       if (activeJobPhase === 'cleanup')     return 'Cleaning up…'
-      return `Syncing ${totalFiles} image${totalFiles !== 1 ? 's' : ''} to Drive…`
+      return `Saving ${totalFiles} image${totalFiles !== 1 ? 's' : ''} to storage…`
     case 'stalled':    return 'Still working…'
     case 'completed':  return aiSkipped ? 'Upload complete' : 'Upload & analysis complete'
     case 'failed':     return 'Upload failed'

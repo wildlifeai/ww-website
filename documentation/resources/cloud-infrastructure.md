@@ -3,7 +3,7 @@
 > **Status:** 🟢 Living — the authoritative map of every cloud resource the platform uses, what it's
 > for, and how to keep it from drifting into sprawl. Pairs with [deployment-guide](deployment-guide.md)
 > (*how to deploy*); this doc is *what exists and how to maintain it*. **Re-audit quarterly** (see the
-> [review checklist](#periodic-review-checklist)). Last updated: **2026-11-27**.
+> [review checklist](#periodic-review-checklist)). Last updated: **2026-11-29**.
 
 > **AWS and REANNZ:** what exists there is in [AWS](#aws) and [REANNZ](#reannz) below. Since 2026-11-26 the dev site calls the AWS dev API; production still runs on Azure. The move's status: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md).
 
@@ -24,7 +24,7 @@ or orphaned, and both are bugs.
 | **Cloudflare** | Frontend (Pages, builds of `main` and `dev` only), DNS for `wildlifewatcher.ai`, CDN |
 | **Google Drive** | Permanent original-image archive (`gdrive://`) |
 | **AWS** | Dev only: the `ww-dev` stacks, which the dev site calls since 2026-11-26 ([AWS](#aws)) |
-| **REANNZ** | Being set up, dev trial: GPU batches under Spyfish's project `wildlife03546` until Wildlife Watcher's own is approved ([REANNZ](#reannz)) |
+| **REANNZ** | GPU batches under Spyfish's project `wildlife03546`, dev's since 2026-11-26 and production's from the window (REANNZ approved, 2026-11-29), until Wildlife Watcher's own is approved ([REANNZ](#reannz)) |
 
 ---
 
@@ -241,6 +241,12 @@ People sign in to the member accounts through IAM Identity Center, never with ac
    sso_account_id = <ww-dev account ID>
    sso_role_name = AdministratorAccess
    region = ap-southeast-6
+
+   [profile ww-prod]
+   sso_session = wildlife
+   sso_account_id = <ww-prod account ID>
+   sso_role_name = AdministratorAccess
+   region = ap-southeast-6
    ```
 
 5. Sign in once per 8 hours, and name the profile on each command:
@@ -295,9 +301,9 @@ organization's trusted access for AWS Account Management is on (since 2026-11-19
 
 ## REANNZ
 
-> **Dev trial (2026-11-21).** The GPU half of the move in
+> **Dev since 2026-11-26, production from the window (approved 2026-11-29).** The GPU half of the move in
 > [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md):
-> batches on the cluster that lease work from the AWS dev API. How to set it up is in that report.
+> batches on the cluster that lease work from each AWS API. How to set it up is in that report.
 
 | Piece | Setting | Why |
 |---|---|---|
@@ -307,8 +313,8 @@ organization's trusted access for AWS Account Management is on (since 2026-11-19
 | Image | `ghcr.io/wildlifeai/ww-backend-gpu:<tag>`, public. The organization allows public packages since 2026-11-21, and `ww-website` has Write on the package | The cluster pulls with no credential; `deploy-aws.yml` pushes new tags |
 | Credentials | Only the lease token, `~/.config/ww/<env>.token`, mode 600; the API keeps its SHA-256 | No database or AWS key reaches the cluster |
 
-On 2026-11-21 the cluster holds the SIFs for `dev-70edf58` (3.6 GB) and `dev-6bcff97`, the cached weights
-(`hf` 7.3 GB, `kaggle` 0.5 GB), and the dev token and API address. Since 2026-11-29 a scrontab entry runs the dev check at 12:00 and 17:00 New Zealand time; the login nodes allow no crontab ([setup](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand)).
+The cluster holds the cached weights (`hf` 7.3 GB, `kaggle` 0.5 GB), the SIFs `ww_pull.sl` keeps (the two
+newest), and the dev token and API address. Since 2026-11-29 a scrontab entry runs the dev check at 12:00 and 17:00 New Zealand time; the login nodes allow no crontab ([setup](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand)).
 
 ### How to keep REANNZ clean
 - `ww_pull.sl` keeps the two newest SIFs and deletes older ones.
@@ -324,8 +330,10 @@ at the *same* project):
 
 | Project ref | Environment | Used by |
 |-------------|-------------|---------|
-| `qegeovogqxiouqbrxmnh` | **dev** | The AWS `ww-dev` stack (`/ww/dev/SUPABASE_*` in SSM), local dev (the shared `.env`) |
-| `nuhwmubvygxyddkycmpa` | **prod / staging** | `ww-backend`, `ww-embedding-worker`, its KEDA `pg-conn` scaler |
+| `qegeovogqxiouqbrxmnh` | **dev**, Mumbai (`ap-south-1`) | The AWS `ww-dev` stack (`/ww/dev/SUPABASE_*` in SSM), local dev (the shared `.env`) |
+| `nuhwmubvygxyddkycmpa` | **prod / staging**, Sydney (`ap-southeast-2`) | `ww-backend`, `ww-embedding-worker`, its KEDA `pg-conn` scaler |
+
+Regions read 2026-11-28: a timing measured against the dev database overstates production's.
 
 Each holds Postgres (+ RLS, the access model), Auth (GoTrue), and Storage (public `media-renditions`
 bucket). Schema is owned by [`ww-backend`](https://github.com/wildlifeai/ww-backend)
@@ -377,7 +385,7 @@ confusion:**
 | Environment | Credential source |
 |---|---|
 | `ww-backend` | ACA secret **`google-sa-json`** on the container app, injected as a `secretref`. It does not touch Key Vault. |
-| AWS dev | The SSM parameter `/ww/dev/GOOGLE_SERVICE_ACCOUNT_JSON`. |
+| AWS | The SSM parameter `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` (dev, and prod since 2026-11-29), used to read `gdrive://` originals. |
 | Local dev | The `.env` in Key Vault (`ww-kv-dev-ae` → `ww-website-dotenv`), which carries the **inline JSON**. `bash scripts/fetch-env.sh` is all a developer needs. |
 | Docker (dev compose) | `docker-compose.dev.yml` mounts a `service-account.json` at `/app/service-account.json`; the env var is a path in that case. |
 
@@ -386,8 +394,8 @@ confusion:**
 only resolved on one maintainer's machine, so `fetch-env.sh` could never produce working Drive
 uploads; it now holds the JSON itself.
 
-> Rotating the account means updating **three** places: the `google-sa-json` ACA secret on
-> `ww-backend`, the SSM parameter `/ww/dev/GOOGLE_SERVICE_ACCOUNT_JSON`, and the
+> Rotating the account means updating **four** places: the `google-sa-json` ACA secret on
+> `ww-backend`, the SSM parameters `/ww/dev/` and `/ww/prod/GOOGLE_SERVICE_ACCOUNT_JSON`, and the
 > `GOOGLE_SERVICE_ACCOUNT_JSON` line inside the vault `.env`.
 
 ---
