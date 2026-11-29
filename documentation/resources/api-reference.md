@@ -4,17 +4,19 @@ Complete endpoint reference for the Wildlife Watcher V2 API.
 
 **Base URL:**
 `https://ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io` (production) |
-`https://ww-backend-dev.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io` (dev) |
+the AWS dev API (dev) |
 `http://localhost:8000` (local)
 
-> There is **no `api.wildlifewatcher.ai`** — the Cloudflare zone serves the frontend only. The API is
-> reached at its Azure Container Apps FQDN; confirm the current values in
-> [cloud-infrastructure](./cloud-infrastructure.md#azure).
+> There is **no `api.wildlifewatcher.ai`**: the Cloudflare zone serves the frontend only. The
+> production site reaches the API at its Azure Container Apps FQDN; confirm it in
+> [cloud-infrastructure](./cloud-infrastructure.md#azure). The dev site calls the AWS dev API, an API
+> Gateway HTTP API whose address is the `ww-dev` stack's `ApiUrl` output
+> ([cloud-infrastructure](./cloud-infrastructure.md#aws)).
 
 **Authentication:** JWT Bearer token from Supabase Auth (required for protected endpoints).
 
 <a id="access"></a>**Access.** A route that names a deployment, project, photo or cluster checks the
-caller's live `user_roles` rows (`backend/app/authz.py`) at one of two levels:
+caller's live `user_roles` rows (`backend/app/authz.py`) at one of three levels:
 
 - **Read**, the default: any role on the project, its organisation, or the system. `404` otherwise,
   so ids in other organisations cannot be probed.
@@ -22,13 +24,18 @@ caller's live `user_roles` rows (`backend/app/authz.py`) at one of two levels:
   ww-backend's `has_project_role(..., 'project_member')`, so `project_member` or `project_admin` on
   the project, or `ww_admin`. A `project_viewer`, the demo account included, and every organisation
   role get `403` "You need the Project Member role to change this project." (UI audit decision 1).
+- **Project viewer**, for a route whose figures a database function counts as the caller:
+  ww-backend's `has_project_role(..., 'project_viewer')`, so any role on the project,
+  `organisation_manager` of its organisation, or `ww_admin`. An `organisation_member` with no role
+  on the project gets `404`, as the function would count nothing for them (#456).
 
 A route that runs as the caller (`get_user_client`) leaves the decision to RLS; its row says so.
 
 > LoRaWAN uplinks do not come through this API. Network servers post to ww-backend's
 > `lorawan-ingest` edge function, see [LORAWAN_INGEST](https://github.com/wildlifeai/ww-backend/blob/dev/documentation/resources/LORAWAN_INGEST.md).
 
-**Response Format:** All endpoints return a standard envelope:
+**Response Format:** a route that answers with `ApiResponse` (`backend/app/schemas/common.py`)
+returns this envelope:
 
 ```json
 {
@@ -42,20 +49,16 @@ A route that runs as the caller (`get_user_client`) leaves the decision to RLS; 
 }
 ```
 
-On error:
+Errors come in three shapes, so check both the status and the body:
 
-```json
-{
-  "data": null,
-  "error": {
-    "code": "VALIDATION_ERROR",
-    "message": "Human-readable description",
-    "retryable": false,
-    "details": "Optional diagnostic info"
-  },
-  "meta": { "request_id": "..." }
-}
-```
+- **An `ApiError` in the envelope, with HTTP 200:** `data` null and `error` set, as
+  `{ "code", "message", "retryable", "details" }`. `FEATURE_DISABLED`, `PIPELINE_BUSY`,
+  `TOO_MANY_PHOTOS`, `DEMO_DISABLED`, `NOT_FOUND` and the other codes in the route rows arrive this way.
+- **An HTTP error** (`401`, `403`, `404`, `409`, `413`, `422`, `503`, raised as `HTTPException` or by
+  validation): FastAPI's own body, `{ "detail": ... }`, as the
+  [public API guide](public-api-guide.md) says. No handler wraps it in the envelope.
+- **An unhandled error:** `500` with `{ "error": { "code": "INTERNAL_ERROR", "message", "retryable": false } }`
+  and no `meta` (`backend/app/main.py`, `unhandled_exception_handler`).
 
 ---
 
@@ -69,8 +72,8 @@ On error:
 - [Manifest Generation](#manifest-generation)
 - [Model Conversion](#model-conversion)
 - [EXIF Parsing](#exif-parsing)
+- [Uploads](#uploads)
 - [iNaturalist Integration](#inaturalist-integration)
-- [Image Clustering](#image-clustering)
 - [AI Pipeline](#ai-pipeline)
 - [Media Registry](#media-registry)
 - [Deployments](#deployments)
@@ -78,6 +81,7 @@ On error:
 - [CamtrapDP Export](#camtrapdp-export)
 - [Reports](#reports)
 - [Wildlife Brain — Embeddings & Clustering](#wildlife-brain--embeddings--clustering)
+- [Label Checks](#label-checks)
 - [Conservation Intelligence](#conservation-intelligence)
 - [QA](#qa)
 - [Public Data API (v1)](#public-data-api-v1)
@@ -85,9 +89,7 @@ On error:
 
 ---
 
-> Every endpoint returns the standard `ApiResponse` envelope — `{ "data": …, "meta": { "request_id": … } }`
-> on success, or `{ "error": { "code", "message" }, "meta": … }` on failure. The authoritative
-> request/response schemas are always at **`/docs`** (Swagger) / **`/openapi.json`**.
+> The authoritative request/response schemas are always at **`/docs`** (Swagger) / **`/openapi.json`**.
 
 ## System
 
@@ -140,18 +142,23 @@ the soft delete and its Undo, and the link to a GBIF dataset.
 
 ## Jobs (Async)
 
-Long-running operations (manifest, model conversion, pipeline, embedding) return a `job_id`
+Long-running operations (manifests, model conversion, the AI pipeline and *Run AI again*, embedding,
+thumbnails, the CamtrapDP import and export, the iNaturalist sync) return a `job_id`
 immediately; poll these to track progress. JWT required: a user's jobs are its own, owner-less system jobs
 are readable by any signed-in user, and an API key's jobs are read with `GET /api/v1/jobs/{job_id}`. Prefix `/api/jobs`.
 
 | Method · Path | Description |
 |---|---|
-| `GET /api/jobs` | The caller's jobs, newest first: `{ jobs, next_before }`. Query `limit` (1 to 200, default 50), `status` (repeat for several), `kind` (`upload`, `ai_pipeline`, ...), `before` (the previous page's `next_before`, which is null on the last page). The cursor orders on created time, ties broken on id |
-| `GET /api/jobs/{job_id}` | Status + `progress`, `current_phase`, ordered `events[]`, `summary` |
+| `GET /api/jobs` | The caller's jobs, newest first: `{ jobs, next_before }`. Query `limit` (1 to 200, default 50), `status` (repeat for several), `kind` (`upload`, `ai_pipeline`, ...), `before` (the previous page's `next_before`, which is null on the last page). The cursor orders on created time, ties broken on id. Each job carries `batch_wait` as below. Without `kind` it leaves out the iNaturalist sync that runs at each sign-in (`inat_sync`, `store.UNLISTED_KINDS`), which `GET /api/jobs/{job_id}` still answers |
+| `GET /api/jobs/{job_id}` | Status + `progress`, `message`, `current_phase`, ordered `events[]`, `summary`, and `result` for a job whose answer is data rather than a file (the CamtrapDP import; an upload's says what its AI did, `{ ai: "ran" }`, `{ ai: "queued", ai_job_id }` or `{ ai: "not_run", ai_reason }`, as its final `message` does, #432). `batch_wait` is `{ queued_at, usual_wait_minutes }` while the job waits in the queue for the GPU batch on the REANNZ cluster (`WORKER_BACKEND=lambda`), and null once it is leased or when it runs at once (Azure). `usual_wait_minutes` is the wait the website states: `BATCH_MAX_WAIT_MINUTES` plus `BATCH_CRON_INTERVAL_MINUTES` (which must match the cluster's scrontab), rounded up to whole hours, or to 15 minutes below an hour: the code defaults, 60 and 240, give 300, "usually within 5 hours"; dev's and production's 0 and 1140 (cluster runs at 12:00 and 17:00) give "usually within 19 hours" ([settings](deployment-guide.md#aws-and-the-reannz-batch)). `gpu_batch` is true for the whole life of a batch job, which reports every few minutes rather than seconds |
 | `GET /api/jobs/{job_id}/result` | Result of a completed job (`result_url`); `409` if not yet complete |
 
 **Status values:** `queued` → `processing` → `completed` · `completed_with_errors` (some items failed —
 check `summary`/logs) · `failed` (`error` carries the reason).
+
+**Cluster lease routes** (`/api/worker/*`): the REANNZ batch job's own routes, with a bearer lease
+token, outside the OpenAPI document. Every route answers `404` unless `WORKER_TOKEN_SHA256` is set.
+Contract: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts).
 
 ---
 
@@ -161,11 +168,12 @@ Build a camera `MANIFEST.zip` firmware package. Async (returns a `job_id`). No a
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/manifest/generate` | Body `{ model_source, model_type?, resolution?, sscma_model_id?, org_model_id?, camera_type? }` → `{ job_id, status }` |
+| `POST /api/manifest/generate` | Body `ManifestRequest` (`backend/app/schemas/manifest.py`): `model_source` plus the fields that source needs, `camera_type`, `github_branch` (default `main`) → `{ job_id }` |
+| `GET /api/manifest/branches` | The branches of the firmware repo, `wildlifeai/Seeed_Grove_Vision_AI_Module_V2`, fetched by the API to spare the browser a CORS call. No auth |
 
-- **`model_source`:** `default` (best in DB) · `github` (+ `model_type`, `resolution`) · `sscma` (+ `sscma_model_id`) · `organisation` (+ `org_model_id`).
+- **`model_source`:** `My Project` (+ `project_id`, `himax_firmware_id`), which Prepare SD card sends ([AI Model Pipeline](./ai-model-pipeline.md), its "My Project" path) · `Pre-trained Model` (+ `model_name`, `resolution`) · `SenseCap Models` (+ `sscma_model_id`) · `My Organization Models` (+ `org_model_id`) · `No Model`. The older names `project`, `github`, `sscma`, `organisation` and `none` are still accepted. `model_id` and `model_version` (OP 14, OP 15) name the `.TFL`.
 - **GitHub models:** Person Detection `96x96`. The YOLOv8/YOLOv11 detection and pose entries are registered but blocked (the device can only run classifiers; see [AI Model Pipeline](./ai-model-pipeline.md#pre-trained-model-github-zoo)), and `GET /api/models/pretrained/catalog` omits them.
-- **`camera_type`:** `Raspberry Pi` (default) · `HM0360`.
+- **`camera_type`:** default `Grove Vision AI V2`; the per-camera settings are keyed `Raspberry Pi` and `HM0360` (`backend/app/registries/camera_configs.py`).
 
 > **Async pattern** (all job-returning endpoints): `POST …` → `{ job_id }`, then poll
 > `GET /api/jobs/{job_id}` until `completed`, then download from its `result_url`.
@@ -179,7 +187,7 @@ Architecture: [AI Model Pipeline](./ai-model-pipeline.md). Prefix `/api/models`.
 
 | Method · Path | Auth | Description |
 |---|---|---|
-| `POST /api/models/convert` | JWT · org-manager | Upload + convert a model file (`.zip`/`.tflite`/`.cc`, ≤50 MB) — form `file`, `model_name`, `description?`, `organisation_id?` → `{ job_id, model_id }` |
+| `POST /api/models/convert` | JWT · org-manager | Upload + convert a model file (`.zip`/`.tflite`/`.cc`, ≤50 MB), form `file`, `model_name`, `description?`, `organisation_id?` → `{ job_id, model_id }`. A ZIP may unpack to at most 20,000 files and 1,024 MB, and no file over 1 MB may be compressed more than 100 to 1 (`domain/zip_limits.py`); one over a limit fails the job with the limit in `error` |
 | `POST /api/models/pretrained` | JWT · org-manager | Download + register a zoo model — body `{ source_type: "pretrained"\|"sscma", architecture?, resolution?, sscma_uuid?, model_name?, … }` |
 | `GET /api/models/pretrained/catalog` | None | Built-in pretrained registry (architectures, resolutions, labels) |
 | `GET /api/models/sscma/catalog` | None | SSCMA model catalog (cached 1 h) |
@@ -198,7 +206,7 @@ image-upload pipeline — see [03-DATA-AND-SYNC](../onboarding/03-DATA-AND-SYNC.
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/exif/parse` | Form `files[]` (+ optional `paths[]`, `upload_to_drive`, `assigned_deployment_id`, `run_ai`) → per-file parsed EXIF; buffers bytes to Azure + enqueues the Drive upload job. Photos are stored only in deployments the caller can **write** to (see [Access](#access)): the others are listed in `drive_upload.blocked_deployments`, with `reason: "no_access"` when nothing was stored, and an `assigned_deployment_id` the caller cannot write to is ignored. `auto_create_deployment` needs write on `project_id`. `assigned_deployment_id` binds photos that carry no valid deployment ID; `run_ai` (default `true`) gates the post-upload AI pipeline + Wildlife Brain. Response `drive_upload` tells you whether anything was actually stored, clients **must** treat `{enabled: false}` (`reason: server_disabled` = `GOOGLE_DRIVE_ENABLED` unset, or `not_requested`) and `{status: "skipped", reason: "no_deployment_id"}` as *nothing saved* (media rows are only created by the Drive job); `{status: "error"}` = not authenticated; otherwise it carries the enqueued `job_id`. WW500 test photos (EXIF `Make` "Wildlife.ai" with no `Deployment_ID`, or the all-zero id) are never stored, even under `assigned_deployment_id`; their image entries carry `exif.test_photo: true`, and `test_photos_skipped` counts them in the response and the job summary (ww-website#287) |
+| `POST /api/exif/parse` | Form `files[]` (+ optional `paths[]`, `upload_to_drive`, `assigned_deployment_id`, `run_ai`) → per-file parsed EXIF; buffers bytes in the object store (`OBJECT_STORE_BACKEND`) + enqueues the upload job, which archives the originals to Drive or S3 (`ARCHIVE_BACKEND`). Photos are stored only in deployments the caller can **write** to (see [Access](#access)): the others are listed in `drive_upload.blocked_deployments`, with `reason: "no_access"` when nothing was stored, and an `assigned_deployment_id` the caller cannot write to is ignored. `auto_create_deployment` needs write on `project_id`. `assigned_deployment_id` binds photos that carry no valid deployment ID; `run_ai` (default `true`) gates the post-upload AI pipeline + Wildlife Brain. Response `drive_upload` tells you whether anything was actually stored, clients **must** treat `{enabled: false}` (`reason: server_disabled` = nowhere to archive, `settings.archive_enabled` false: `GOOGLE_DRIVE_ENABLED` unset, or `S3_BUCKET` unset under `ARCHIVE_BACKEND=s3`; or `not_requested`) and `{status: "skipped", reason: "no_deployment_id"}` as *nothing saved* (media rows are only created by the upload job); `{status: "error"}` = not authenticated; otherwise it carries the enqueued `job_id`. WW500 test photos (EXIF `Make` "Wildlife.ai" with no `Deployment_ID`, or the all-zero id) are never stored, even under `assigned_deployment_id`; their image entries carry `exif.test_photo: true`, and `test_photos_skipped` counts them in the response and the job summary (ww-website#287). A call takes at most 500 photos (`MAX_UPLOAD_IMAGES_PER_REQUEST`), 50 without sign-in, and 25 on AWS, where a request has 30 s; body files and `files_key` count together, before any key is read, and more answer `403 IMAGE_LIMIT_EXCEEDED` |
 
 **Key extracted fields:** `deployment_id` (firmware tag `0xF200` → `UserComment` → `Custom_Data`),
 `latitude`/`longitude` (GPS DMS→decimal), `date` (Original → Create → DateTime), `Make`/`Model`,
@@ -207,18 +215,40 @@ and `temperature_c`/`battery_pct` (parsed from `UserComment` telemetry). The ful
 
 ---
 
+## Uploads
+
+How this server takes uploaded files. JWT. Prefix `/api/uploads`. On an S3-backed server
+(`OBJECT_STORE_BACKEND=s3`, the AWS Lambda backend, whose request bodies are capped near 6 MB)
+the browser sends each file to the bucket on a presigned POST, then calls the upload endpoint
+with keys instead of bytes; `apiClient.upload` does this through `frontend/src/lib/objectStoreUpload.ts`.
+
+| Method · Path | Description |
+|---|---|
+| `GET /api/uploads/config` | `{ mode: "s3" \| "multipart", max_bytes: { photos, camtrapdp, model } }` |
+| `POST /api/uploads/presign` | Not the demo. Body `{ purpose: "photos" \| "camtrapdp" \| "model", files: [{ name, size, content_type? }] }`, 1 to 500 files → `{ upload_id, files: [{ key, url, fields }] }`: one presigned POST per file under `incoming/<user>/<upload_id>/`, valid 15 minutes. `404` on a server that takes request bodies, `413` when a file is over its purpose's cap |
+
+The upload endpoints take the keys as form fields, after or instead of files: `files_key` (one per
+file) on `POST /api/exif/parse`, `file_key` on `POST /api/camtrapdp/import` and
+`POST /api/models/convert`. A key needs a signed-in caller and must sit under the caller's own
+`incoming/` prefix (`403` otherwise, `404` when nothing was uploaded there, `400` on a server
+without S3). Objects under `incoming/` expire after a day.
+
+---
+
 ## iNaturalist Integration
 
-OAuth connect + observation publish/poll. Gated by `FF_INAT_ENABLED` (404 when off). JWT unless noted.
+Connect (a pasted personal token, or the optional OAuth app) + observation publish/poll. Gated by
+`FF_INAT_ENABLED` (404 when off). JWT unless noted.
 The routes that store or use a person's token (`/auth`, `/callback`, `/token`, `/status`,
-`/observations`, `/publish`) answer `503` with the reason when `INAT_CLIENT_SECRET`, which keys the
-token encryption, is missing or shorter than 32 characters (`services/inat_oauth.py::token_key_problem`).
+`/observations`, `/publish`) answer `503` with the reason when `INAT_TOKEN_KEY`, which keys the
+token encryption ([deployment guide](deployment-guide.md#inaturalist)), is missing or shorter than
+32 characters (`services/inat_oauth.py::token_key_problem`).
 Prefix `/api/inat`. The Annotations bulk "Upload to iNaturalist" / "Sync IDs" flows build on these —
 see [05-ANNOTATION-WORKFLOW](../onboarding/05-ANNOTATION-WORKFLOW.md).
 
 | Method · Path | Auth | Description |
 |---|---|---|
-| `GET /api/inat/auth` | JWT | Start OAuth → `{ authorization_url, state }` |
+| `GET /api/inat/auth` | JWT | Start sign-in through the optional OAuth app → `{ authorization_url, state }`; `500` without `INAT_CLIENT_ID` |
 | `GET /api/inat/callback` | None (state) | OAuth redirect handler → stores tokens, 302 to `/toolkit?inat=connected` |
 | `POST /api/inat/token` | JWT | Connect with a personal API token pasted from iNaturalist (no OAuth app), body `{ api_token }`; checked against iNaturalist, then stored encrypted. It lasts about 24 h |
 | `GET /api/inat/status` | JWT | Connection status (`connected`, `inat_username`, …) |
@@ -226,28 +256,13 @@ see [05-ANNOTATION-WORKFLOW](../onboarding/05-ANNOTATION-WORKFLOW.md).
 | `POST /api/inat/observations` | JWT | Create an observation — body `{ species_guess, latitude, longitude, observed_on, geoprivacy?, … }` |
 | `GET /api/inat/observations/{observation_id}/status` | None | Identification status for one observation |
 | `POST /api/inat/observations/poll` | JWT | Batch status for ≤200 observation ids (`{ observation_ids: [...] }`) |
-| `POST /api/inat/publish` | JWT · write | Only photos in projects the caller can **write** to are published, `403` when that is none of them. **Publish WW media to iNat**: consolidates bursts by temporal gap, leaves out a photo whose card label is not an animal or that any row says shows a person, proxy-uploads photos. Body `{ media_ids, gap_seconds?, geoprivacy? }` (default `obscured`) → `observations_created`, `photos_uploaded`, `skipped_*`, `errors`, `remaining_media_ids`. It starts no photo after about two minutes, inside the ingress timeout, and hands back the photos it did not reach: send them again (`useINat().publish` does) and a burst carries on in the observation it started. A burst holding a photo the caller already published joins that photo's observation |
-| `POST /api/inat/sync` | JWT | **Pull community IDs back**: polls `quality_grade` and the community taxon of the caller's published observations, updates `sync_status` (the badge), and is meant to write the community taxon into WW as `source_type='consensus'` observations. Today the community taxon is never read, so only `sync_status` changes and nothing is written ([what happens today](../development%20reports/inaturalist-integration.md#what-happens-today-checked-25-oct-2026-123)) → `checked`, `updated`, `research`, `disagreement`, `observations_written` |
+| `POST /api/inat/publish` | JWT · write | Only photos in projects the caller can **write** to are published, `403` when that is none of them. **Publish WW media to iNat**: consolidates bursts by temporal gap, leaves out a photo whose card label is not an animal or that any row says shows a person, proxy-uploads photos. Body `{ media_ids, gap_seconds?, geoprivacy? }` (default `obscured`) → `observations_created`, `photos_uploaded`, `skipped_*`, `errors`, `remaining_media_ids`. It starts no photo after about 15 s and gives each iNaturalist step (an observation, or one photo's read and upload) at most 10 s, none past 25 s, so it answers inside API Gateway's 30 s on AWS; a step that runs out counts as failed. It hands back the photos it did not reach: send them again (`useINat().publish` does, showing the photos reached after each round) and a burst carries on in the observation it started. A burst holding a photo the caller already published joins that photo's observation |
+| `POST /api/inat/sync` | JWT | Starts `sync_inat_job` and returns `{ job_id }`; poll `GET /api/jobs/{id}`, whose `message` gives the progress and, once `completed`, the counts. On AWS the job runs on the `cpu` function, elsewhere in the API process. **Pull community IDs back**: polls `quality_grade` and the community taxon of the caller's published observations, updates `sync_status` (the badge), and is meant to write the community taxon into WW as `source_type='consensus'` observations. Today the community taxon is never read, so only `sync_status` changes and nothing is written ([what happens today](../development%20reports/inaturalist-integration.md#what-happens-today-checked-25-oct-2026-123)). The job ends with `Synced <updated> of <checked>: <research> research grade, <disagreement> disagreement, <observations_written> community IDs written.` |
 | `GET /api/inat/taxa/search` | JWT | iNat taxa autocomplete — backs the `SpeciesPicker` alongside the local `taxa` table |
 | `POST /api/inat/taxa` | JWT | Register an iNat taxon + its lineage locally, returning a real `taxon_id` |
 
 > Publish/sync design detail: [inaturalist-integration](../development%20reports/inaturalist-integration.md).
 > The picker flow is in [05-ANNOTATION-WORKFLOW](../onboarding/05-ANNOTATION-WORKFLOW.md#speciespicker-taxon-validation).
-
----
-
-## Image Clustering
-
-Near-duplicate detection via perceptual hashing (dHash + BK-tree). No auth. `multipart/form-data`.
-≤1000 images/request. Prefix `/api/clustering`.
-
-> **Legacy** — this is pixel near-duplicate grouping. For semantic DINOv3 clustering (what the
-> Annotations *Group by → Cluster* uses), see [Wildlife Brain](#wildlife-brain--embeddings--clustering).
-
-| Method · Path | Description |
-|---|---|
-| `POST /api/clustering/analyze` | Form `files[]`, `max_hamming?` (0–20, default 10) → clusters + representatives |
-| `POST /api/clustering/analyze/csv` | Same logic; returns a `text/csv` download |
 
 ---
 
@@ -259,7 +274,7 @@ Run inference + ecological event/effort computation on a deployment. Gated by `F
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/pipeline/run` | **Write** (see [Access](#access)). Run the pipeline, body `{ deployment_id, steps?, confidence_threshold?, config?, only_unannotated? }`. Steps: `media_prep`, `speciesnet`, `animal_crop`, `bioclip`. Returns per-step + aggregate counts and records an `annotation_run`. Error `PIPELINE_BUSY` (retryable) when another run holds the deployment; the request does not wait |
+| `POST /api/pipeline/run` | **Write** (see [Access](#access)). Queue a pipeline run, body `{ deployment_id, steps?, confidence_threshold?, config?, only_unannotated? }`. Steps: `media_prep`, `gemini_presence`, `speciesnet`, `animal_crop`, `bioclip`, `evidence_fusion` (`custom` is refused, `INVALID_REQUEST`); after them the run adds the steps an upload's run builds from the flags (`gemini_presence`, `evidence_fusion`, never `media_prep`), evidence fusion last. Answers at once with `{ job_id, status: "queued", deployment_id }`; follow it with `GET /api/jobs/{job_id}` (kind `ai_run`). The job writes the observations and an `annotation_run`; on AWS it waits for the next REANNZ GPU batch. Error `PIPELINE_BUSY` (retryable) when an AI job is already queued or running on the deployment |
 | `POST /api/pipeline/events/cluster` | **Write** (see [Access](#access)). Group observations into ecological events by temporal gap: body `{ deployment_id, gap_minutes?, min_images? }` |
 | `POST /api/pipeline/effort/{deployment_id}` | **Write** (see [Access](#access)). Compute + store effort (trap-nights, uptime, false-trigger rate) |
 | `GET /api/pipeline/effort/{deployment_id}` | Retrieve cached effort stats |
@@ -276,12 +291,13 @@ endpoints are gated by `FF_MEDIA_REGISTRY_ENABLED`. All return the standard `Api
 
 | Method · Path | Description |
 |---|---|
-| `GET /api/media/{media_id}/image` | Serve/proxy a media image (`?size=thumb\|full`); resolves public files / signed URLs. Needs the Bearer header, so a plain `<img>` cannot load it |
+| `GET /api/media/{media_id}/image` | Serve/proxy a media image (`?size=thumb\|full`); resolves public files / signed URLs. Needs the Bearer header, so a plain `<img>` cannot load it. With the S3 object store (AWS), an `s3://` original, or any other over 4 MiB (more than Lambda can answer, kept a day under `buffer/media/`), is a `307` to a presigned URL valid `S3_PRESIGN_GET_SECONDS` (5 minutes); everything else, and every image on Azure, comes back as bytes |
 | `GET /api/media/{media_id}/resolve` | Resolve a media id to a URL an `<img>` can load (`?size=thumbnail\|preview\|original`): a rendition or a public original, `null` when only a private original exists |
 | `GET /api/media/registry/{deployment_id}` | A deployment's media with `thumbnail_url`, `preview_url` and `original_url` resolved as for `/resolve`, each `null` when only a private original exists. No page reads it: Cluster Review resolves thumbnails from `media_assets` as the grid does |
-| `POST /api/media/thumbnails/{deployment_id}` | Make the missing thumbnails/previews for a deployment (async job, in the caller's job list, progress per 25 photos). The grid's Retry on a "No thumbnail" card calls it, and an upload whose AI does not run starts the same job; a job still waiting for the deployment is reused |
+| `POST /api/media/{media_id}/observations/{observation_id}/crop` | **Write** (see [Access](#access)), demo refused, behind `FF_LABEL_CHECKS_ENABLED` ([#449](https://github.com/wildlifeai/ww-website/issues/449)). The viewer calls it after a person's box is drawn, moved or removed, and after its undo: crops the photo to the row's box into `observations.crop_url` (`crops/{deployment}/{media}/{observation}.jpg` in the renditions bucket), or clears it when the row has no box, and clears the photo's fingerprint so the next Wildlife Brain run takes the new crop. → `{ observation_id, crop_url }`. `NOT_FOUND` envelope for an observation that is not a live person's row of the photo, `CROP_FAILED` (retryable) when the photo could not be read or the crop stored |
+| `POST /api/media/thumbnails/{deployment_id}` | Make the missing thumbnails/previews for a deployment (async job, in the caller's job list, progress per 25 photos). The grid's Retry on a "No thumbnail" card calls it, and an upload whose AI does not run, or waits for the next GPU run, starts the same job; a job still waiting for the deployment is reused |
 | `DELETE /api/media/batch` | Soft-delete media by id list, body `{ "media_ids": [...] }`. Runs as the caller, so RLS changes only photos they uploaded (while at least `project_member`) or any photo in a project they administer; other ids, and ids already deleted, are skipped without an error. Returns `{ deleted, requested, deleted_at, deleted_ids, skipped_ids }`; `deleted_at` is shared by the batch, for Undo. `POST /api/media/batch/restore` (body `{ media_ids, deleted_at }`) undoes it under the same rule and returns `{ restored, restored_ids, skipped_ids }` |
-| `POST /api/media/run-selected` | **Write** on the first photo's deployment (see [Access](#access)). Run the AI pipeline on a media subset: body `{ "media_ids": [...], "steps": [...] }`; answers `NOT_IMPLEMENTED` until the per-media job exists |
+| `POST /api/media/run-selected` | **Write** per photo (see [Access](#access)): photos the caller cannot change are left out, `403` when that is all of them. The grid's *Run AI again*: body `{ media_ids (up to 200), steps?, confidence_threshold? }`, steps as for `POST /api/pipeline/run` (default `["speciesnet"]`, at least one), with the same flag-built steps added after them. Answers at once with `{ job_id, status: "queued", deployment_ids, media_count }`: one `ai_run` job runs the steps on those photos only, with `only_unannotated` off, so a model skips only the photos it has done itself and those with a human verdict. On AWS it waits for the next REANNZ GPU batch. `PIPELINE_BUSY` (retryable) while an AI job is queued or running on any of their deployments; `FEATURE_DISABLED` without `FF_PIPELINE_ENABLED` |
 
 ---
 
@@ -296,7 +312,7 @@ Deployment helpers used by the upload flow and Insights. JWT required. Prefix `/
 | `POST /api/deployments/validate` | Resolve deployment ids to `valid` / `no_access` / `not_found` — the upload pre-check that drives the warning banners. Accepts full UUIDs (from EXIF `0xF200`) and 8-hex card-folder prefixes. Body `{ "deployment_ids": ["e10f7c43-…", "7785FABB", …] }` |
 | `DELETE /api/deployments/batch` | Soft-delete deployments and their media and observations, body `{ "deployment_ids": [...] }`. The database decides and cascades: each id goes through `soft_delete_deployment` as the caller, which allows the deployment's creator while a `project_member`, a `project_admin` of the project, or `ww_admin`. Returns `{ deleted_at, deployment_ids, refused_ids }`; ids the caller cannot see are skipped, and `403` when every visible id was refused. `deleted_at` is shared by the whole batch, for Undo |
 | `POST /api/deployments/batch/restore` | Undo that delete, body `{ deployment_ids, deleted_at }` (with a time zone offset, `422` otherwise). Each id goes through `restore_deployment` as the caller under the same rule, which clears exactly that `deleted_at` on the deployment and its media and observations. Returns `{ restored, refused_ids }`; unknown ids and ids with nothing deleted at that time are not counted, and `403` when nothing was restored and something was refused. `409` naming the camera when an open deployment's camera has since got another open deployment (one per camera, ww-backend #320): that deployment stays deleted, the others are restored, and the detail says how many |
-| `POST /api/deployments/fill-timezones` | Store the time zone of each listed deployment that has coordinates and none, body `{ "deployment_ids": [...] }` (UUIDs, at most 500, `422` otherwise). Any signed-in user, the demo account included: the read runs as the caller, so only deployments they can see are filled, and the write (service role) only sets an empty `timezone` from the row's own coordinates. My Data and Annotations call it for the deployments they show without a zone (#309). Returns `{ deployment_id: zone }` for the ones filled |
+| `POST /api/deployments/fill-timezones` | Store the time zone of each listed deployment that has coordinates and none, body `{ "deployment_ids": [...] }` (UUIDs, at most 500, `422` otherwise). Any signed-in user, the demo account included: the read runs as the caller, so only deployments they can see are filled, and the write (service role) only sets an empty `timezone` from the row's own coordinates. The Insights and Media pages call it for the deployments they show without a zone (#309). Returns `{ deployment_id: zone }` for the ones filled |
 | `POST /api/deployments/backfill-timezones` | System admins only (`403` otherwise, demo included). Derive `deployments.timezone` from GPS for rows missing it, across every organisation (idempotent) |
 
 ---
@@ -307,7 +323,7 @@ Prefix `/api/camtrapdp`. Gated by `FF_CAMTRAPDP_IMPORT_ENABLED`.
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/camtrapdp/import` | Needs an active `organisation_member` or `organisation_manager` role, the rule for creating a project; the new project goes in that organisation. Not the demo. Import a CamtrapDP `.zip`: multipart `file`, `annotation_mode` (default `final`), `run_ai` (default `false`) → creates deployments + media + observations. `annotation_mode=final` treats the package as a finished dataset (provenance mapped from `classificationMethod`; media with no observation get a reviewed `blank`); `unprocessed` leaves unlabelled media bare as work to do. `run_ai=true` additionally runs SpeciesNet + Wildlife Brain on the image-backed imported deployments → returns `ai_job_id`. Each `cameraID` becomes a placeholder device whose `bluetooth_id` is a uuid5 of the importing organisation and the name, so a re-import by that organisation reuses it and no other organisation does; the device carries no `organisation_id` (cameras belong to no organisation, ww-backend#346). A camera keeps one open deployment (no `deploymentEnd`, ww-backend #320): a further open one, from the package or an earlier import, gets a placeholder device of its own and a warning naming the camera and the deployment |
+| `POST /api/camtrapdp/import` | Needs an active `organisation_member` or `organisation_manager` role, the rule for creating a project; the new project goes in that organisation. Not the demo. Import a CamtrapDP `.zip` of at most 50 MB (`413` above): multipart `file` or `file_key` ([Uploads](#uploads)), `annotation_mode` (default `final`), `run_ai` (default `false`) → `{ job_id }`. The package is kept in the object store (`503` on a server without one) and the job `import_camtrapdp_job` creates deployments + media + observations, in the API process on Azure and on the `cpu` function on AWS. Poll `GET /api/jobs/{id}`: `message` names the step; once complete, `result` is `{ project_id, project_name, deployments_imported, media_imported, observations_imported, warnings, drive_uploads, ai_job_id }` (at most 100 warnings, then a count), and the status is `completed_with_errors` when there are warnings. A package that cannot be read, or a database error, fails the job with the reason in `error`. Input limits on what the package unpacks to (`domain/zip_limits.py`), checked before anything is read, each failing the job with the limit in `error`: at most 20,000 files and 300 MB in all, `datapackage.json` at most 1 MB, each CSV at most 100 MB, each photo or video at most 50 MB, no file over 1 MB compressed more than 100 to 1, and at most 200,000 rows across the three CSVs. `annotation_mode=final` treats the package as a finished dataset (provenance mapped from `classificationMethod`; media with no observation get a reviewed `blank`); `unprocessed` leaves unlabelled media bare as work to do. `run_ai=true` additionally runs SpeciesNet + Wildlife Brain on the image-backed imported deployments → `result.ai_job_id`. Each `cameraID` becomes a placeholder device whose `bluetooth_id` is a uuid5 of the importing organisation and the name, so a re-import by that organisation reuses it and no other organisation does; the device carries no `organisation_id` (cameras belong to no organisation, ww-backend#346). A camera keeps one open deployment (no `deploymentEnd`, ww-backend #320): a further open one, from the package or an earlier import, gets a placeholder device of its own and a warning naming the camera and the deployment |
 
 > An API key starts the same export with `POST /api/v1/export/camtrapdp` (see [Public Data API](#public-data-api-v1)).
 
@@ -315,12 +331,13 @@ Prefix `/api/camtrapdp`. Gated by `FF_CAMTRAPDP_IMPORT_ENABLED`.
 
 ## CamtrapDP Export
 
-Prefix `/api/exports`. JWT required. Gated by `FF_CAMTRAPDP_EXPORT_ENABLED` (returns `FEATURE_DISABLED` when off,
+Prefix `/api/exports`. JWT required, except the signed download link. Gated by `FF_CAMTRAPDP_EXPORT_ENABLED` (returns `FEATURE_DISABLED` when off,
 and the Download CamtrapDP buttons then fall back to the Edge Function's metadata-only ZIP).
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/exports/camtrapdp` | Start an export of one project with its original photos (#328). Body `{ project_id, deployment_ids?, date_from?, date_to? }`, the filters of ww-backend's `export-camtrap-dp`. Returns `{ job_id }`; poll `GET /api/jobs/{id}`. The job calls the function as the caller, so its `project_viewer` check decides (viewers and organisation managers export too, ww-backend #331); `404` here when the project is in another organisation. Each original goes into the ZIP at the `media/<deploymentID>/<mediaID>.<ext>` path media.csv gives it, read from Drive with three tries; one that cannot be read stays in media.csv and is named in `datapackage.json`'s description, and the job ends `completed_with_errors`. The ZIP goes to the private Azure Blob container `CAMTRAPDP_EXPORT_CONTAINER` (default `camtrapdp-exports`) as `<job_id>.zip`, `result_url` is a read-only link valid for 24 hours that needs no sign-in, and the storage account's lifecycle rule deletes the ZIP 7 days after it is written. Without `AZURE_STORAGE_CONNECTION_STRING` the route answers `FEATURE_DISABLED`, as with the flag off, and the website falls back to the metadata-only package. Refused above `CAMTRAPDP_EXPORT_MAX_BYTES` (default 4 GiB). Rate limit 5/minute |
+| `POST /api/exports/camtrapdp` | Start an export of one project with its original photos (#328). Body `{ project_id, deployment_ids?, date_from?, date_to? }`, the filters of ww-backend's `export-camtrap-dp`. Returns `{ job_id }`; poll `GET /api/jobs/{id}`. The job calls the function as the caller, so its `project_viewer` check decides (viewers and organisation managers export too, ww-backend #331); `404` here when the project is in another organisation. Each original goes into the ZIP at the `media/<deploymentID>/<mediaID>.<ext>` path media.csv gives it, read from the archive (Google Drive, or S3 on AWS) with three tries; one that cannot be read stays in media.csv and is named in `datapackage.json`'s description, and the job ends `completed_with_errors`. The ZIP goes to the private Azure Blob container `CAMTRAPDP_EXPORT_CONTAINER` (default `camtrapdp-exports`) as `<job_id>.zip` (on S3, `exports/<job_id>.zip` in `S3_BUCKET`), `result_url` is a read-only link valid for 24 hours that needs no sign-in (a SAS link on Azure; on S3 the signed download route below, or a presigned GET while `EXPORT_LINK_SECRET` is unset), and a lifecycle rule deletes the ZIP 7 days after it is written. Without an object store for the ZIP (`AZURE_STORAGE_CONNECTION_STRING` on `azure`, `S3_BUCKET` on `s3`; `settings.camtrapdp_export_enabled`) the route answers `FEATURE_DISABLED`, as with the flag off, and the website falls back to the metadata-only package. Refused above `CAMTRAPDP_EXPORT_MAX_BYTES` (default 4 GiB). Rate limit 5/minute |
+| `GET /api/exports/camtrapdp/{job_id}/download` | The export's `result_url` on S3 once `EXPORT_LINK_SECRET` is set (#462). No sign-in: the query `name`, `expires` (Unix seconds) and `sig` are the authorisation, `sig` being the hex HMAC-SHA256, keyed with `EXPORT_LINK_SECRET`, of the job id, `name` and `expires`. Each open answers `307` to a fresh presigned GET of `exports/<job_id>.zip` that saves as `name` and lasts `S3_PRESIGN_GET_SECONDS` (300 s), so the link works its whole 24 hours even though a presigned URL dies with the Lambda role session that signed it. `403` for an expired, altered or malformed link, with no reason; `404` on another backend or with the secret unset |
 
 ---
 
@@ -331,7 +348,7 @@ Prefix `/api/reports`. JWT required, the demo account included: it only reads. G
 
 | Method · Path | Description |
 |---|---|
-| `GET /api/reports/gbf?project_ids=<id>,<id>&from=<date>&to=<date>` | The GBF contribution report (#371): what the projects contribute to targets 6, 4, 20 and 22 of the Global Biodiversity Framework over UTC days `from` to `to`, both included. Needs read access to every project, `404` otherwise and for a deleted one; `422` for a malformed id or `from` after `to`. Returns `{ method_version, period: { from, to }, projects: [{ id, name }], camera_nights_by_month: [{ month, camera_nights }], target_6, target_4, target_20, target_21, target_22 }`. `target_6` (invasive species) and `target_4` (IUCN Vulnerable or worse) are each `{ sites_monitored, species_recorded, species }`, every species `{ taxon_id, scientific_name, common_name, conservation_status, invasive, detections, rate, sites_with, monthly: [{ month, detections, rate }], first_detections: [{ deployment_id, deployment_name, date }] }`, highest rate first; a species can be in both. `target_20` is `{ cameras, sites, camera_nights, photos, photos_with_ai, photos_reviewed }` and `target_22` is `{ reviewers }`, a count. `target_21` is `{ reviewed_detections, datasets }`, a dataset per project `{ project_id, project_name, dataset_key, status, title, doi, published_records, last_published, reviewed_detections }` with `status` `published`, `not_published` (no key), `not_found` or `unavailable`: GBIF's answers are cached for a day and a GBIF failure never fails the report (#373). The definitions (photo verdict, detections by the 30-minute rule, camera-nights, rate per 100 camera-nights, sites) are in `domain/gbf_report.py`. Rate limit 10/minute |
+| `GET /api/reports/gbf?project_ids=<id>,<id>&from=<date>&to=<date>` | The GBF contribution report (#371): what the projects contribute to targets 6, 4, 20, 21 and 22 of the Global Biodiversity Framework over UTC days `from` to `to`, both included. Needs the [project viewer](#access) level on every project, `404` otherwise and for a deleted one; `422` for a malformed id or `from` after `to`. Returns `{ method_version, period: { from, to }, projects: [{ id, name }], camera_nights_by_month: [{ month, camera_nights }], target_6, target_4, target_20, target_21, target_22 }`. `target_6` (invasive species) and `target_4` (IUCN Vulnerable or worse) are each `{ sites_monitored, species_recorded, species }`, every species `{ taxon_id, scientific_name, common_name, conservation_status, invasive, detections, rate, sites_with, monthly: [{ month, detections, rate }], first_detections: [{ deployment_id, deployment_name, date }] }`, highest rate first; a species can be in both. `target_20` is `{ cameras, sites, camera_nights, photos, photos_with_ai, photos_reviewed }` and `target_22` is `{ reviewers }`, a count. `target_21` is `{ reviewed_detections, datasets }`, a dataset per project `{ project_id, project_name, dataset_key, status, title, doi, published_records, last_published, reviewed_detections }` with `status` `published`, `not_published` (no key), `not_found` or `unavailable`: GBIF's answers are cached for a day and a GBIF failure never fails the report (#373). The photos are counted in the database by ww-backend's `gbf_report_counts`, called as the caller (#456); camera-nights, sites and cameras come from every live deployment of the projects. The definitions (photo verdict, detections by the 30-minute rule, first detections, camera-nights, rate per 100 camera-nights, sites) are in `domain/gbf_report.py`. Rate limit 10/minute |
 
 ---
 
@@ -349,15 +366,12 @@ Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE
 > `/api/brain/backup` is now a **no-op** (retained for compatibility): pgvector inherits Supabase PITR, so
 > there is no separate snapshot to take.
 
-> Distinct from [Image Clustering](#image-clustering) (`/api/clustering`), which is the legacy
-> perceptual-hash near-duplicate grouping. `/api/brain` is the semantic DINOv3 clustering the
-> Annotations grid's *Group by → Cluster* uses.
-
 | Method · Path | Description |
 |---|---|
-| `POST /api/brain/embed/{deployment_id}` | **Write** (see [Access](#access)). Embed + cluster a deployment (server mode enqueues a GPU job). A worker that can't embed (no ML stack, `HF_TOKEN` or GPU) fails the job with the reason and writes no run |
+| `POST /api/brain/embed/{deployment_id}` | **Write** (see [Access](#access)). Embed + cluster a deployment, as a GPU job: on the ARQ worker on Azure, in the REANNZ batch under `WORKER_BACKEND=lambda`. A worker that can't embed (no ML stack, `HF_TOKEN` or GPU) fails the job with the reason and writes no run |
 | `GET /api/brain/clusters/{deployment_id}` | Clusters from the deployment's latest embedding run |
-| `POST /api/brain/clusters/multi` | Aggregate clusters across deployments — body `{ "deployment_ids": [...], "min_confidence": 0 }`; returns `clusters`, `media_clusters` (media→cluster map), `outlier_media_ids` |
+| `GET /api/brain/clusters/{deployment_id}/labels` | The species each listed cluster's members carry ([#450](https://github.com/wildlifeai/ww-website/issues/450)): `?ids=` 1 to 50 cluster assignment ids (a cluster of another deployment is left out) → `{ clusters: [{ id, mixed, labels: [{ scientific_name, vernacular_name, taxon_id, photos, unreviewed }] }] }`. A member's label is its photo verdict, animal labels only; `unreviewed` counts the members no person has ruled on, which a confirm relabels; `mixed` when two labels are neither the same taxon nor a broader or narrower name of each other (lineage from `taxa`, by name for a label without a `taxon_id`) |
+| `POST /api/brain/clusters/multi` | Demo refused. Aggregate clusters across deployments, body `{ "deployment_ids": [...], "min_confidence": 0 }`; returns `clusters`, `media_clusters` (media→cluster map), `outlier_media_ids`. On AWS a selection of more than 50,000 photos answers `TOO_MANY_PHOTOS`, to stay inside the 6 MB answer and 30 s, until the grid asks only for its page's clusters ([#474](https://github.com/wildlifeai/ww-website/issues/474)) |
 | `GET /api/brain/umap/{deployment_id}` | Persisted 2-D UMAP scatter coordinates |
 | `GET /api/brain/outliers/{deployment_id}` | HDBSCAN-rejected images (expert-review candidates) |
 | `GET /api/brain/similar/{media_id}` | Nearest neighbours (`?n=20`, 1 to 100) among the photos of the anchor's organisation, in deployments the caller can read. `NOT_FOUND` envelope when the photo has no embedding |
@@ -366,9 +380,9 @@ Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE
 | `GET /api/brain/embedding-runs/{deployment_id}` | List embedding runs (model version, status, image count) |
 | `POST /api/brain/reprocess/deployment/{deployment_id}` | **Write** (see [Access](#access)). Supersede current runs and re-embed a deployment. The worker checks it can embed first, so a failed check leaves the current clusters in place |
 | `POST /api/brain/reprocess/project/{project_id}` | **Write** (see [Access](#access)). Reprocess every deployment in a project |
-| `POST /api/brain/reprocess/all` | Platform-wide re-embed — default dry-run returns a cost estimate; `confirm=true` executes |
+| `POST /api/brain/reprocess/all` | System admins only. Platform-wide re-embed: the default dry run returns a cost estimate; `confirm=true` executes |
 | `GET /api/brain/compare-runs` | Compare cluster assignments between two runs (`?run_a=&run_b=`) |
-| `POST /api/brain/backup` | **No-op** (compat shim) — pgvector inherits Supabase PITR, so there's no separate snapshot; the job completes with nothing to do |
+| `POST /api/brain/backup` | System admins only. **No-op** (compat shim): pgvector inherits Supabase PITR, so there's no separate snapshot; the job completes with nothing to do |
 
 ### Active Learning & Review
 
@@ -380,6 +394,21 @@ Same prefix; the queue/score endpoints are additionally gated by **`FF_ACTIVE_LE
 | `GET /api/brain/review-queue/{deployment_id}` | Media ranked by `active_learning_score` DESC with AI label + score reasons (`?limit=50`) |
 | `POST /api/brain/review/{media_id}` | **Write** (see [Access](#access)), demo refused, `FF_WILDLIFE_BRAIN_ENABLED` only. Record a reviewer decision (`approve` / `reassign` → `human_reviewed`, `expert` → `expert_reviewed`) as the photo's human row: added when it has none, updated when it has one |
 | `POST /api/brain/review/batch` | **Write** per photo, demo refused, `FF_WILDLIFE_BRAIN_ENABLED` only. One decision on up to 500 photos: body `{ media_ids, decision: 'reassign' \| 'expert', taxon_id?, scientific_name?, vernacular_name? }` (`reassign` needs `taxon_id` or `scientific_name`; more than 500 is `422`). The same meaning as the per-photo route, written in chunks of 50. Without a species, `expert` keeps a photo's own label and changes its status. Photos the caller may not change are skipped, `403` when that is all of them. → `{ created, updated, observation_ids, skipped: [{ media_id, reason: 'not_writable' \| 'not_found' }] }` |
+
+---
+
+## Label Checks
+
+Flags on labels that look wrong next to the DINOv3 fingerprints around them
+([#448](https://github.com/wildlifeai/ww-website/issues/448), design and decisions in
+[label checks](../development%20reports/2026-11_label-checks.md)). JWT required; gated by
+**`FF_LABEL_CHECKS_ENABLED`** (off: `FEATURE_DISABLED`). The flags themselves are ww-backend's
+`label_checks` rows, which the website reads and marks checked through PostgREST under their RLS.
+
+| Method · Path | Description |
+|---|---|
+| `GET /api/label-checks/{project_id}` | Read access. The project's flags in numbers → `{ open: { odd_one_out?, look_alike?, more_specific? }, checked, relabelled, computed_at }`: `checked` against `relabelled` is the feedback that sets the slider's default (decision 15). Also the website's probe for the flag |
+| `POST /api/label-checks/{project_id}/recompute` | **Write** (see [Access](#access)), demo refused, 6 a minute. Recompute the project's flags now, as a `label_checks` job (CPU, `IN_PROCESS_JOBS`) → `{ job_id, status: 'queued', project_id }`. It also runs after each Wildlife Brain run and nightly |
 
 ---
 
@@ -447,35 +476,43 @@ account cannot create or revoke. Organisation managers do this in Settings, Inte
 | `DELETE /api/v1/api-keys/{key_id}?organisation_id=` | JWT · organisation manager | Revoke a key (sets `revoked_at`); 404 if the organisation has no such unrevoked key |
 | `GET /api/v1/deployments` | `X-API-Key` · `deployments:read` | Deployments in the organisation's projects, newest first, with `project_name`, `device_name` and `status` (`planned`, `started`, `ended`). Filters `?project_id=&status=&limit=&offset=` |
 | `GET /api/v1/deployments/{deployment_id}` | `X-API-Key` · `deployments:read` | One of those deployments |
-| `GET /api/v1/devices` | `X-API-Key` · `devices:read` | The live cameras with a live deployment, open or ended, in a live project of the organisation. Cameras belong to no organisation (ww-backend#346), so a camera lent to another organisation's project is in both lists. `id`, `name`, `bluetooth_id`, `device_eui`, `created_at`, newest registered first (`created_at`, then `id`). `?limit=&offset=` |
-| `GET /api/v1/devices/{device_eui}/telemetry` | `X-API-Key` · `telemetry:read` | The camera's `lorawan_messages` whose deployment is in one of the organisation's projects (ww-backend#323), newest first, with the parsed `battery_level`, `sd_card_used_capacity` and `model_output`. `?date_from=&date_to=&limit=` (≤ 1,000). An EUI with none answers `[]` |
+| `GET /api/v1/devices` | `X-API-Key` · `devices:read` | The cameras deployed in the organisation's projects: every live camera with at least one deployment, open or ended and not deleted, in a live project of the organisation, the project rule telemetry follows. Cameras belong to no organisation (ww-backend#346), so a camera lent to another organisation's project is in both lists. `id`, `name`, `bluetooth_id`, `device_eui`, `created_at`, newest registered first (`created_at`, then `id`). `?limit=&offset=` |
+| `GET /api/v1/devices/{device_eui}/telemetry` | `X-API-Key` · `telemetry:read` | The camera's `lorawan_messages` whose deployment is in one of the organisation's projects (ww-backend#323), newest first, with each message's decoded values from `lorawan_parsed_messages` (`TELEMETRY_FIELDS` in `domain/public_api.py`): `battery_level`, `battery_mv`, `sd_free_pct`, `temperature_c`, the health fields `self_test_bits`, `last_reset_reason`, `reset_count`, `hours_since_reset` and `ai_failures`, and `model_output`, null where the message did not carry one. No health state: ww-backend works it out per deployment, not per message (#427). `?date_from=&date_to=&limit=` (≤ 1,000). An EUI with none answers `[]` |
 | `GET /api/v1/observations` | `X-API-Key` · `observations:read` | One verdict per live photo with at least one live observation, chosen as the grid's `photoVerdict` chooses it (#170; `photo_verdict` is its port): the label fields of the observation the card shows, `is_empty`, and `human_reviewed` when any observation is reviewed. Photos in `media.created_at` then `id` order, their observations in `created_at` order. `?project_id=&deployment_id=&limit=&offset=` |
-| `POST /api/v1/export/camtrapdp` | `X-API-Key` · `export:camtrapdp` | The [CamtrapDP export](#camtrapdp-export) job for the key's organisation: the same body and package, with `export-camtrap-dp` called with the service role and `organisation_id` (ww-backend#290). 404 for a project outside the organisation, and while `FF_CAMTRAPDP_EXPORT_ENABLED` is off or `AZURE_STORAGE_CONNECTION_STRING` is unset. Returns `{ job_id }` |
+| `POST /api/v1/export/camtrapdp` | `X-API-Key` · `export:camtrapdp` | The [CamtrapDP export](#camtrapdp-export) job for the key's organisation: the same body and package, with `export-camtrap-dp` called with the service role and `organisation_id` (ww-backend#290). 404 for a project outside the organisation, and while `FF_CAMTRAPDP_EXPORT_ENABLED` is off or there is no object store for the ZIP. Returns `{ job_id }` |
 | `GET /api/v1/jobs/{job_id}` | `X-API-Key` · `export:camtrapdp` | A job one of the organisation's keys started (`organisation_id` in `api_jobs.job_data`): `status`, `progress`, `message`, `error`, `result_url`. Any other job answers 404; `/api/jobs/{id}` does not serve these jobs to signed-in users |
 
 ---
 
 ## Error Codes
 
+An `ApiError` code in the envelope comes with HTTP 200 (see Response Format at the top); this table is
+the HTTP statuses.
 
 | HTTP Code | Meaning | Retryable |
 |-----------|---------|-----------|
 | 400 | Bad request (invalid input) | No |
-| 401 | Unauthorized (invalid/missing JWT or webhook secret) | No |
-| 404 | Resource not found | No |
+| 401 | Unauthorized (invalid or missing JWT or API key) | No |
+| 403 | Forbidden: the caller's role (see [Access](#access)), the demo account, a system-admin route, or an API key's scopes | No |
+| 404 | Resource not found, or not visible to the caller | No |
 | 409 | Conflict (e.g., job not yet completed) | Yes |
 | 413 | Payload too large | No |
 | 422 | Validation error (invalid request body) | No |
 | 429 | Rate limit exceeded | Yes (after backoff) |
 | 500 | Internal server error | Yes |
+| 503 | A service the route needs is missing or down: the iNaturalist secret, the object store, GBIF | Yes, once it is back |
 
 ### Rate Limiting
 
-The API enforces per-IP rate limits (default: 60 requests/minute). When exceeded:
+There is no global limit. Limits are per route (`@limiter.limit`, `backend/app/middleware/rate_limit.py`),
+keyed by the signed-in user (the JWT `sub`), else the IP: `POST /api/auth/demo-session` 10,
+`POST /api/exif/parse` 30, `POST /api/pipeline/run` 10, `POST /api/brain/embed/{deployment_id}` 10,
+`POST /api/models/train` 10, `POST /api/exports/camtrapdp` 5 and `GET /api/reports/gbf` 10 a minute.
+The `/api/v1` limits are per API key ([public API guide](public-api-guide.md)). When exceeded:
 
 ```json
 {
-  "error": "Rate limit exceeded: 60 per 1 minute"
+  "error": "Rate limit exceeded: 10 per 1 minute"
 }
 ```
 

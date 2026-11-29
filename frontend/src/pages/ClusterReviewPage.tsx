@@ -1,18 +1,23 @@
 import { useMemo, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Upload } from 'lucide-react'
-import { useClusters, useUmapCoords, useConfirmCluster, useUnconfirmCluster, useEmbedDeployment, useBulkReview } from '../hooks/useBrain'
-import type { ClusterAssignment } from '../hooks/useBrain'
+import { useClusters, useClusterLabels, useUmapCoords, useConfirmCluster, useUnconfirmCluster, useEmbedDeployment, useBulkReview } from '../hooks/useBrain'
+import type { ClusterAssignment, ClusterLabels } from '../hooks/useBrain'
 import { useMediaThumbs } from '../hooks/useMediaThumbs'
 import { useDeploymentProject } from '../hooks/useDeploymentProject'
 import { useProjectRoles } from '../hooks/useProjectRoles'
 import { useINat } from '../hooks/useINat'
+import { useJobHistory } from '../hooks/useJobs'
 import { SpeciesPicker, type SpeciesSelection } from '../components/data/SpeciesPicker'
+import { MixedMark, MixedWarning } from '../components/data/MixedCluster'
 import { FeatureOff } from '../components/common/FeatureOff'
 import { showUndoToast } from '../components/common/undoToastBus'
 import { isFeatureDisabled } from '../lib/featureFlags'
 import { CLUSTERS_PER_PAGE, MEMBERS_PER_STEP, confirmedText, orderClusters, pageOf } from '../lib/clusterReview'
+import { confirmWarning } from '../lib/clusterLabels'
 import { inatBlocker, inatErrorNotice, inatPublishNotice, type CardNotice } from '../lib/inatPublish'
+import { canStartGrouping, groupingStatusText, pendingGrouping } from '../lib/batchWait'
+import type { JobStatusValue } from '../types/job'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Constants
@@ -124,6 +129,96 @@ function PhotoGrid({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// ConfirmStrip: confirm a whole cluster as one species, asking first when it mixes species (#450)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function ConfirmStrip({
+  c,
+  deploymentId,
+  projectId,
+  labels,
+  labelsLoading,
+  onConfirmed,
+  onUndo,
+  onNotice,
+}: {
+  c: ClusterAssignment
+  deploymentId: string
+  projectId?: string | null
+  labels?: ClusterLabels
+  labelsLoading: boolean
+  onConfirmed: (clusterAssignmentId: string) => void
+  /** Takes the confirm back. The panel holds it: this strip is gone once the cluster is confirmed. */
+  onUndo: () => Promise<void>
+  onNotice: (notice: Notice) => void
+}) {
+  const [confirmPick, setConfirmPick] = useState<SpeciesSelection | null>(null)
+  // The reviewer pressed Confirm on a mixed group and is being asked first.
+  const [asking, setAsking] = useState(false)
+  const confirm = useConfirmCluster(deploymentId)
+  const changes = confirmPick ? confirmWarning(labels, confirmPick) : null
+
+  const pickSpecies = (pick: SpeciesSelection | null) => {
+    setConfirmPick(pick)
+    setAsking(false)
+  }
+
+  const handleConfirm = () => {
+    const pick = confirmPick
+    if (!pick) return
+    if (changes && !asking) {
+      setAsking(true)
+      return
+    }
+    onNotice(null)
+    confirm.mutate(
+      {
+        id: c.id,
+        taxon: {
+          taxon_id: pick.taxon_id ?? undefined,
+          scientific_name: pick.scientific_name,
+          vernacular_name: pick.vernacular_name ?? undefined,
+        },
+      },
+      {
+        onSuccess: (r) => {
+          onConfirmed(c.id)
+          pickSpecies(null)
+          showUndoToast({
+            message: confirmedText(r.observations_created, r.skipped, speciesName(pick)),
+            onUndo,
+          })
+        },
+        onError: (err) => onNotice({ ok: false, text: `Not confirmed: ${errorText(err)}` }),
+      },
+    )
+  }
+
+  return (
+    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+      <div style={{ flex: 1, minWidth: 200 }}>
+        <SpeciesPicker placeholder="Confirm the cluster as..." disabled={confirm.isPending} onSelect={pickSpecies}
+          projectIds={projectId ? [projectId] : undefined} />
+      </div>
+      <button
+        className="btn"
+        disabled={!confirmPick || confirm.isPending || labelsLoading || (asking && !!changes)}
+        onClick={handleConfirm}
+        style={{ fontSize: '0.8125rem', backgroundColor: 'var(--primary)' }}
+      >
+        {confirm.isPending ? 'Confirming…' : confirmPick ? `Confirm as ${speciesName(confirmPick)}` : 'Confirm'}
+      </button>
+      {asking && changes && confirmPick && (
+        <div style={{ flexBasis: '100%' }}>
+          <MixedWarning changes={changes} pickName={speciesName(confirmPick)} pending={confirm.isPending}
+            onConfirm={handleConfirm} onCancel={() => setAsking(false)} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // ClusterPanel: one cluster with its confirm strip, expandable photos and actions
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -136,6 +231,8 @@ function ClusterPanel({
   canWrite,
   inat,
   hasLocation,
+  labels,
+  labelsLoading,
   onConfirmed,
 }: {
   c: ClusterAssignment
@@ -149,21 +246,24 @@ function ClusterPanel({
   inat: ReturnType<typeof useINat>
   /** The deployment has coordinates, which iNaturalist needs; undefined while unknown. */
   hasLocation?: boolean
+  /** The species its members carry (#450); unset while loading, or for a confirmed or outlier cluster. */
+  labels?: ClusterLabels
+  labelsLoading: boolean
   onConfirmed: (clusterAssignmentId: string) => void
 }) {
   const [expanded, setExpanded] = useState(false)
   const [shown, setShown] = useState(MEMBERS_PER_STEP)
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [confirmPick, setConfirmPick] = useState<SpeciesSelection | null>(null)
   const [reassignPick, setReassignPick] = useState<SpeciesSelection | null>(null)
   const [mode, setMode] = useState<Mode>('idle')
   const [notice, setNotice] = useState<Notice>(null)
 
-  const confirm = useConfirmCluster(deploymentId)
   const unconfirm = useUnconfirmCluster(deploymentId)
   const review = useBulkReview(deploymentId)
-  // No query cache holds iNaturalist state, so publishing is a plain call, not a mutation.
-  const [publishing, setPublishing] = useState(false)
+  // No query cache holds iNaturalist state, so publishing is a plain call, not a mutation. The
+  // button's label while it runs, with the photos reached after each round; null when idle.
+  const [publishLabel, setPublishLabel] = useState<string | null>(null)
+  const publishing = publishLabel !== null
   // Offered once the status check has answered and iNaturalist is switched on.
   const canPublish = canWrite && inat.enabled && inat.connected !== null
   const publishBlocker = inatBlocker({ connected: inat.connected, hasLocation, selected: selected.size })
@@ -178,33 +278,6 @@ function ClusterPanel({
     if (next.has(id)) { next.delete(id) } else { next.add(id) }
     return next
   })
-
-  const handleConfirm = () => {
-    const pick = confirmPick
-    if (!pick) return
-    setNotice(null)
-    confirm.mutate(
-      {
-        id: c.id,
-        taxon: {
-          taxon_id: pick.taxon_id ?? undefined,
-          scientific_name: pick.scientific_name,
-          vernacular_name: pick.vernacular_name ?? undefined,
-        },
-      },
-      {
-        onSuccess: (r) => {
-          onConfirmed(c.id)
-          setConfirmPick(null)
-          showUndoToast({
-            message: confirmedText(r.observations_created, r.skipped, speciesName(pick)),
-            onUndo: async () => { await unconfirm.mutateAsync(c.id) },
-          })
-        },
-        onError: (err) => setNotice({ ok: false, text: `Not confirmed: ${errorText(err)}` }),
-      },
-    )
-  }
 
   const runReview = (decision: 'reassign' | 'expert') => {
     const pick = reassignPick
@@ -229,15 +302,16 @@ function ClusterPanel({
   const runPublish = async () => {
     if (selected.size === 0 || publishBlocker || publishing) return
     setNotice(null)
-    setPublishing(true)
+    setPublishLabel('Publishing…')
     try {
-      setNotice(inatPublishNotice(await inat.publish([...selected])))
+      const onProgress = (reached: number, total: number) => setPublishLabel(`Publishing ${reached} of ${total}…`)
+      setNotice(inatPublishNotice(await inat.publish([...selected], { onProgress })))
       setMode('idle')
       setSelected(new Set())
     } catch (err) {
       setNotice(inatErrorNotice(err))
     } finally {
-      setPublishing(false)
+      setPublishLabel(null)
     }
   }
 
@@ -283,6 +357,7 @@ function ClusterPanel({
                 {DEPTH_LABEL[c.review_depth || 'full']}
               </span>
             )}
+            {labels?.mixed && <MixedMark cluster={labels} />}
             {c.review_state === 'confirmed' && (
               <span style={{ fontSize: '0.75rem', color: 'var(--primary)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                 <Check size={12} aria-hidden /> {c.scientific_name}
@@ -306,20 +381,8 @@ function ClusterPanel({
 
       {/* Confirm the whole cluster (members only, unconfirmed non-outlier clusters) */}
       {canConfirm && mode === 'idle' && (
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-          <div style={{ flex: 1, minWidth: 200 }}>
-            <SpeciesPicker placeholder="Confirm the cluster as..." disabled={confirm.isPending} onSelect={setConfirmPick}
-              projectIds={projectId ? [projectId] : undefined} />
-          </div>
-          <button
-            className="btn"
-            disabled={!confirmPick || confirm.isPending}
-            onClick={handleConfirm}
-            style={{ fontSize: '0.8125rem', backgroundColor: 'var(--primary)' }}
-          >
-            {confirm.isPending ? 'Confirming…' : confirmPick ? `Confirm as ${speciesName(confirmPick)}` : 'Confirm'}
-          </button>
-        </div>
+        <ConfirmStrip c={c} deploymentId={deploymentId} projectId={projectId} labels={labels} labelsLoading={labelsLoading}
+          onConfirmed={onConfirmed} onUndo={async () => { await unconfirm.mutateAsync(c.id) }} onNotice={setNotice} />
       )}
 
       {notice && (
@@ -405,7 +468,7 @@ function ClusterPanel({
                     onClick={runPublish}
                     style={{ fontSize: '0.8125rem', backgroundColor: 'var(--primary)' }}
                   >
-                    {publishing ? 'Publishing…' : 'Publish'}
+                    {publishLabel ?? 'Publish'}
                   </button>
                 </>
               )}
@@ -413,6 +476,50 @@ function ClusterPanel({
             </div>
           )}
         </div>
+      )}
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// NoBrainRun: no clusters yet. Starts a run, and keeps saying so while one this
+// user started waits or runs, after a refresh too (#460)
+// ─────────────────────────────────────────────────────────────────────────────
+
+// At module scope, so the jobs query key stays the same between renders.
+const RUNNING: JobStatusValue[] = ['queued', 'processing']
+
+function NoBrainRun({ deploymentId, canWrite }: { deploymentId?: string; canWrite: boolean }) {
+  const embed = useEmbedDeployment()
+  const running = useJobHistory(RUNNING)
+  const pending = pendingGrouping(running.data?.pages.flatMap(p => p.jobs) ?? [], deploymentId)
+  const status = groupingStatusText(pending, embed.isSuccess ? embed.data?.job_id : undefined)
+
+  return (
+    <div className="card" style={{ padding: '2rem', textAlign: 'center', maxWidth: 560, margin: '2rem auto' }}>
+      <h3 style={{ marginTop: 0 }}>No Wildlife Brain run yet</h3>
+      {canWrite ? (
+        <>
+          <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
+            Run DINOv3 embedding and clustering on this deployment to group its photos for review.
+          </p>
+          <button
+            className="btn"
+            disabled={!canStartGrouping(deploymentId, embed.isPending, pending)}
+            onClick={() => deploymentId && embed.mutate(deploymentId)}
+            style={{ backgroundColor: 'var(--primary)' }}
+          >
+            {embed.isPending ? 'Queuing…' : 'Run Wildlife Brain'}
+          </button>
+        </>
+      ) : (
+        <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>This deployment has no clusters yet.</p>
+      )}
+      {status && <p style={{ color: 'var(--primary)', fontSize: '0.85rem' }}>{status}</p>}
+      {embed.isError && (
+        <p style={{ color: 'var(--error)', fontSize: '0.85rem' }}>
+          {embed.error instanceof Error ? embed.error.message : 'Failed to start Wildlife Brain.'}
+        </p>
       )}
     </div>
   )
@@ -430,7 +537,6 @@ export function ClusterReviewPage() {
   const roles = useProjectRoles()
   // One iNaturalist status check for the page, not one per cluster.
   const inat = useINat()
-  const embed = useEmbedDeployment()
   const [showConfirmed, setShowConfirmed] = useState(false)
   const [page, setPage] = useState(0)
   // Clusters confirmed during this visit stay in place, showing their result.
@@ -454,6 +560,8 @@ export function ClusterReviewPage() {
   const ordered = useMemo(() => orderClusters(clusters, showConfirmed, confirmedHere), [clusters, showConfirmed, confirmedHere])
   const shownPage = pageOf(ordered, page, CLUSTERS_PER_PAGE)
   const stripThumbs = useMediaThumbs(shownPage.items.flatMap(c => (membersByCluster[c.cluster_id] || []).slice(0, 5)))
+  // The species of the page's open clusters, for the mixed mark and the confirm warning (#450).
+  const labelsQ = useClusterLabels(deployment_id, shownPage.items.flatMap(c => (!c.is_outlier_cluster && c.review_state !== 'confirmed' ? [c.id] : [])))
 
   const confirmed = clusters.filter(c => c.review_state === 'confirmed').length
   const total = clusters.filter(c => !c.is_outlier_cluster).length
@@ -469,40 +577,7 @@ export function ClusterReviewPage() {
     return <div style={{ padding: '2rem', color: 'var(--error)' }}>Could not load clusters: {errorText(clustersQ.error)}</div>
   }
 
-  if (!clustersQ.data?.embedding_run_id) {
-    return (
-      <div className="card" style={{ padding: '2rem', textAlign: 'center', maxWidth: 560, margin: '2rem auto' }}>
-        <h3 style={{ marginTop: 0 }}>No Wildlife Brain run yet</h3>
-        {canWrite ? (
-          <>
-            <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-              Run DINOv3 embedding and clustering on this deployment to group its photos for review.
-            </p>
-            <button
-              className="btn"
-              disabled={embed.isPending || !deployment_id}
-              onClick={() => deployment_id && embed.mutate(deployment_id)}
-              style={{ backgroundColor: 'var(--primary)' }}
-            >
-              {embed.isPending ? 'Queuing…' : 'Run Wildlife Brain'}
-            </button>
-          </>
-        ) : (
-          <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>This deployment has no clusters yet.</p>
-        )}
-        {embed.isSuccess && embed.data?.job_id && (
-          <p style={{ color: 'var(--primary)', fontSize: '0.85rem' }}>
-            Queued (job {embed.data.job_id.slice(0, 8)}). Refresh shortly.
-          </p>
-        )}
-        {embed.isError && (
-          <p style={{ color: 'var(--error)', fontSize: '0.85rem' }}>
-            {embed.error instanceof Error ? embed.error.message : 'Failed to start Wildlife Brain.'}
-          </p>
-        )}
-      </div>
-    )
-  }
+  if (!clustersQ.data?.embedding_run_id) return <NoBrainRun deploymentId={deployment_id} canWrite={canWrite} />
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', color: 'var(--text-color)' }}>
@@ -546,6 +621,8 @@ export function ClusterReviewPage() {
           canWrite={canWrite}
           inat={inat}
           hasLocation={projectQ.data?.hasLocation}
+          labels={labelsQ.data?.[c.id]}
+          labelsLoading={labelsQ.isLoading}
           onConfirmed={id => setConfirmedHere(prev => new Set(prev).add(id))}
         />
       ))}

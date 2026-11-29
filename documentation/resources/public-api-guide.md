@@ -39,11 +39,26 @@ curl -s -H "X-API-Key: $WW_KEY" "$WW_API/api/v1/deployments"
 
 - **Deployments** in the organisation's projects. Deleted deployments, and those of a deleted
   project, are left out.
-- **Devices**: the cameras with a deployment, open or ended, in one of the organisation's
-  projects. Cameras belong to no organisation, so a camera lent to another organisation's
-  project is in both lists. Deleted cameras are left out.
+- **Devices**: the cameras deployed in the organisation's projects, meaning every camera with at
+  least one deployment, open or ended and not deleted, in a project of the organisation. It is
+  the project rule telemetry follows. Cameras belong to no organisation, so a camera lent to
+  another organisation's project is in both lists. Deleted cameras, and deployments in a deleted
+  project, are left out.
 - **Telemetry**: the LoRaWAN messages a camera sent while deployed in one of the organisation's
   projects. A camera lent to another organisation's project sends that organisation's messages.
+  Each message has the values it carried, and null for the rest: the camera can send its battery
+  and SD card in one message and its health in another.
+
+  | Field | Meaning |
+  |---|---|
+  | `battery_mv` | Battery voltage in millivolts |
+  | `battery_level` | Battery as a percentage of the camera's battery scale, not of charge. Older firmware sends only this |
+  | `sd_free_pct` | SD card free space, percent. Null when the camera could not tell |
+  | `temperature_c` | The temperature of the camera's Bluetooth chip, degrees C |
+  | `self_test_bits` | The camera's self-test, 0 when all is well. Bit 0 is a low battery; bits 1 (AI processor not responding), 8 (main camera), 9 (HM0360 camera) and 11 (SD card missing) are faults |
+  | `last_reset_reason`, `reset_count`, `hours_since_reset` | Why the camera last restarted (a firmware code), how often since the battery went in, and how long ago |
+  | `ai_failures` | Times the AI processor did not respond since the battery went in |
+  | `model_output` | The camera's on-device model output, as the message carried it |
 - **Observations**: one row per photo, with the verdict the website's photo grid shows. A
   person's verdict comes first, then the consensus of the AI models, then the first AI label.
   `is_empty` is true for a photo with no animal, person or vehicle. Only photos with at least one
@@ -106,10 +121,11 @@ while :; do
   sleep 30
 done
 
-curl -s -o export.zip "$(echo "$state" | jq -r .data.result_url)"
+curl -sL -o export.zip "$(echo "$state" | jq -r .data.result_url)"
 ```
 
 The job reports `status`, `progress` (0 to 1) and a `message`. Once it is `completed`,
-`result_url` is a signed link that works for 24 hours. `completed_with_errors` means some
-originals could not be read: `media.csv` still lists them and the package's description names
-them. `failed` carries the reason in `error`. Only the organisation's keys can read its jobs.
+`result_url` is a signed link that works for 24 hours and may answer with a redirect to the file,
+so follow redirects (`curl -L`). `completed_with_errors` means some originals could not be read:
+`media.csv` still lists them and the package's description names them. `failed` carries the
+reason in `error`. Only the organisation's keys can read its jobs.

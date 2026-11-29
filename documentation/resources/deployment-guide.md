@@ -2,6 +2,8 @@
 
 How to deploy the Wildlife Watcher V2 platform (backend + frontend) to production.
 
+> **AWS:** a move to AWS, with the GPU work as batches on the REANNZ cluster, is built behind settings whose defaults keep the Azure path ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). The dev site calls the AWS dev API since 2026-11-26; everything else below describes the Azure deployment production uses. Status, design and the AWS deploy steps: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md); signing in to AWS: [cloud-infrastructure.md](cloud-infrastructure.md#signing-in-to-aws).
+
 ## Table of Contents
 
 - [Environments](#environments)
@@ -24,12 +26,12 @@ How to deploy the Wildlife Watcher V2 platform (backend + frontend) to productio
 
 | Component | Dev | Staging (current "prod") |
 |-----------|-----|--------------------------|
-| **Supabase** | `qegeovogqxiouqbrxmnh` (Dev_Wildlife_Watcher) | `nuhwmubvygxyddkycmpa` (Stag_Wildlife_Watcher) |
-| **Azure Container App** | `ww-backend-dev` (WW-AE RG) | `ww-backend` (WW-AE RG) |
-| **Azure Blob Container** | `wildlife-watcher-uploads-dev` | `wildlife-watcher-uploads` (storage account `wwuploadsae`) |
-| **CamtrapDP export ZIPs** | `camtrapdp-exports`, shared with staging | `camtrapdp-exports` (same account) |
-| **Frontend** | Cloudflare Pages preview deploys (per branch) | Cloudflare Pages (`ww-website.pages.dev` + `wildlifewatcher.ai`) |
-| **Google Drive** | `Data/dev` — `1-F6cQc5lpYOJNSPKRs7i79Gh539N5hUT` | `Data/Production` — `1apf13KX075Fv4K0A2nbaTqOmCwZ9vJzr` |
+| **Supabase** | Dev_Wildlife_Watcher ([project refs](cloud-infrastructure.md#supabase)) | Stag_Wildlife_Watcher |
+| **Backend** | AWS stack `ww-dev`, the API and CPU jobs on Lambda, GPU batches on REANNZ ([cloud-infrastructure](cloud-infrastructure.md#aws)) | Azure Container App `ww-backend` (WW-AE RG) |
+| **Upload buffer** | S3 bucket `wildlifewatcher-dev-media` | Azure Blob container `wildlife-watcher-uploads` (storage account `wwuploadsae`) |
+| **CamtrapDP export ZIPs** | `exports/` in `wildlifewatcher-dev-media` | `camtrapdp-exports` (same account) |
+| **Frontend** | Cloudflare Pages build of `dev` (`dev.ww-website.pages.dev`); no other branch is built, see [Preview Deployments](#preview-deployments) | Cloudflare Pages (`ww-website.pages.dev` + `wildlifewatcher.ai`) |
+| **Original archive** | `originals/` in `wildlifewatcher-dev-media`; local dev uses Drive `Data/dev` ([folder IDs](cloud-infrastructure.md#google-drive)) | Drive `Data/Production` |
 
 > **Seed data**: The dev Supabase project is seeded with test users, organisations, projects, devices
 > and deployments. Counts and credentials are **not** duplicated here —
@@ -42,7 +44,7 @@ How to deploy the Wildlife Watcher V2 platform (backend + frontend) to productio
 
 ## Backend Deployment (Azure Container Apps)
 
-The backend runs as a containerised FastAPI application on **Azure Container Apps** (Consumption plan), deployed via **Azure Container Registry (ACR)**.
+The production backend runs as a containerised FastAPI application on **Azure Container Apps** (Consumption plan), deployed via **Azure Container Registry (ACR)**.
 
 ### Architecture
 
@@ -54,16 +56,17 @@ GitHub Actions (CI/CD)
   └── Update Azure Container App
         │
         ▼
-Azure Container App ("ww-backend" / "ww-backend-dev")  ──REDIS_URL set──▶  ARQ GPU worker
-  ├── FastAPI API Server (port 8000)                                       ("ww-embedding-worker[-dev]",
+Azure Container App ("ww-backend", production)         ──REDIS_URL set──▶  ARQ GPU worker
+  ├── FastAPI API Server (port 8000)                                       ("ww-embedding-worker",
   ├── Job dispatch: ARQ when REDIS_URL is set, else in-process asyncio       --target worker, serverless T4)
   └── Supabase sync for job persistence (api_jobs table)
 ```
 
 > **Note**: heavy ML work (SpeciesNet, BioCLIP, DINOv3) runs in a **separate ARQ GPU worker**, not in
-> the API container, because the lean `--target api` image carries no ML deps. Each environment has its
-> own worker (serverless T4, scale-to-zero): **dev since 2026-07-03, production since 2026-07-26**.
-> With `REDIS_URL` unset, `dispatch.py` falls back to running jobs in-process.
+> the API container, because the lean `--target api` image carries no ML deps. Production has its
+> worker (serverless T4, scale-to-zero) since 2026-07-26; dev's GPU work runs as REANNZ batches
+> ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). With `REDIS_URL` unset, `dispatch.py`
+> falls back to running jobs in-process.
 > Live state: [cloud-infrastructure.md](cloud-infrastructure.md) · how the prod worker was built:
 > [prod-worker-provisioning-runbook.md](prod-worker-provisioning-runbook.md).
 
@@ -101,7 +104,7 @@ curl "https://${FQDN}/health"
 
 ## Frontend Deployment (Cloudflare Pages)
 
-The frontend is a static React+Vite app deployed to **Cloudflare Pages** with automatic preview deployments per branch.
+The frontend is a static React+Vite app deployed to **Cloudflare Pages**, which builds `main` and `dev` only ([Preview Deployments](#preview-deployments)).
 
 ### Setup (One-Time)
 
@@ -114,7 +117,7 @@ The frontend is a static React+Vite app deployed to **Cloudflare Pages** with au
    | **Build command** | `cd frontend && npm install && npm run build` |
    | **Build output directory** | `frontend/dist` |
    | **Root directory** | `/` (repository root) |
-   | **Node.js version** | `20` (match [00-GETTING-STARTED](../onboarding/00-GETTING-STARTED.md#prerequisites)) |
+   | **Node.js version** | `22` (match [00-GETTING-STARTED](../onboarding/00-GETTING-STARTED.md#prerequisites) and CI) |
 
 4. Set environment variables (in Cloudflare Pages settings):
 
@@ -122,11 +125,7 @@ The frontend is a static React+Vite app deployed to **Cloudflare Pages** with au
    |----------|-------|
    | `SUPABASE_URL` | `https://nuhwmubvygxyddkycmpa.supabase.co` |
    | `SUPABASE_ANON_KEY` | _(from Supabase Dashboard)_ |
-   | `VITE_API_BASE_URL` | `https://ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io` |
-
-   > The dev-preview equivalent is `https://ww-backend-dev.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io`.
-   > Re-check both against `cloud-infrastructure.md` before pasting — the FQDNs changed with the
-   > 2026-06-30 move to `WW-AE` / Australia East.
+   | `VITE_API_BASE_URL` | the production API's base URL, `https://` and its FQDN ([cloud-infrastructure.md](cloud-infrastructure.md#azure)); the dev preview takes the AWS dev API's, the `ww-dev` stack's `ApiUrl` output ([cloud-infrastructure.md](cloud-infrastructure.md#aws)) |
 
 5. Assign custom domain: `wildlifewatcher.ai` (DNS is already on Cloudflare)
 
@@ -161,7 +160,6 @@ See [00-GETTING-STARTED.md](../onboarding/00-GETTING-STARTED.md#environment-vari
 - [ ] `ALLOWED_ORIGINS` is set to your exact frontend domain(s)
 - [ ] `SENTRY_DSN` is set for error tracking
 - [ ] `LOG_LEVEL` is `info` (not `debug`)
-- [ ] `RATE_LIMIT_PER_MINUTE` is appropriate for your traffic
 - [ ] `AZURE_STORAGE_CONNECTION_STRING` is set for image buffering and the CamtrapDP export ZIPs
 - [ ] `GOOGLE_DRIVE_ENABLED` is set to `true` if Drive uploads are needed
 
@@ -196,11 +194,11 @@ A **fresh container only has the env you explicitly set** — feature flags and 
 | `GENERAL_ORG_ID` | Default org for auto-assignment. |
 | `REDIS_URL` | **ARQ job queue.** Empty → in-memory fallback (no durable/cross-container jobs). The **worker needs the same value.** |
 
-**Original-image storage** — *missing → uploads "complete" but produce no usable media; `GET /api/media/:id/image` returns **422** ("cannot be resolved"):*
+**Original-image storage**: *missing → uploads "complete" but produce no usable media; `GET /api/media/:id/image` answers **404** ("the file path cannot be resolved to a hosted image"). On AWS the bucket does this job: [AWS and the REANNZ batch](#aws-and-the-reannz-batch).*
 
 | Var | Enables |
 |-----|---------|
-| `AZURE_STORAGE_CONNECTION_STRING` (+ `AZURE_STORAGE_CONTAINER_NAME`) | Blob buffering of originals. **This is the one that bites.** The container *name* alone does nothing; without the **connection string** every upload logs `azure_storage_not_configured_for_store` and no media rows are created. It also stores the CamtrapDP export ZIPs (`CAMTRAPDP_EXPORT_CONTAINER`); without it the export answers `FEATURE_DISABLED`. |
+| `AZURE_STORAGE_CONNECTION_STRING` (+ `AZURE_STORAGE_CONTAINER_NAME`) | Blob buffering of originals. **This is the one that bites.** The container *name* alone does nothing; without the **connection string** every upload logs `azure_storage_not_configured_for_store` and no media rows are created. It also stores the CamtrapDP export ZIPs (`CAMTRAPDP_EXPORT_CONTAINER`); on Azure, without it the export answers `FEATURE_DISABLED`. |
 | `SUPABASE_MEDIA_BUCKET` | Supabase Storage bucket for media. |
 | `GOOGLE_DRIVE_ENABLED=true` + `GOOGLE_SERVICE_ACCOUNT_JSON` + `GOOGLE_DRIVE_FOLDER_ID` | Drive archival. **Folder ID alone does nothing** — without `ENABLED` + the service account, queued uploads stay `pending_drive_uploads` and the images never become servable. |
 
@@ -212,8 +210,10 @@ A **fresh container only has the env you explicitly set** — feature flags and 
 | `FF_SPECIESNET_ENABLED=true` (+ `SPECIESNET_RUN_MODE`) | SpeciesNet detector+classifier. **Runs in the ARQ worker, not the API image (`--target api`)** — confirm the worker container is deployed with the same flags + `REDIS_URL` + GPU. |
 | `FF_MEDIA_REGISTRY_ENABLED=true` | Thumbnails / animal crops (the **Labels** view is empty without crops). |
 | `FF_BIOCLIP_ENABLED`, `FF_WILDLIFE_BRAIN_ENABLED` (+ `HF_TOKEN` for the gated DINOv3 weights, `EMBEDDING_*`; the vector store is **pgvector** in Supabase — no `QDRANT_*` vars, Qdrant is removed) | BioCLIP + DINOv3 embeddings / clustering. See [Vector Store](#vector-store--pgvector-supabase) and [Wildlife Brain on a deployed worker](#wildlife-brain-on-a-deployed-worker). |
-| `FF_MODEL_TRAINING_ENABLED` (+ `EDGE_IMPULSE_API_KEY`, `EDGE_IMPULSE_PROJECT_ID`) | Species Brain training from the Annotations page. The job runs on the **worker** when `REDIS_URL` is set, so set all three there as well as on the API; without the credentials the action only exports a dataset ZIP. |
+| `FF_MODEL_TRAINING_ENABLED` (+ `EDGE_IMPULSE_API_KEY`, `EDGE_IMPULSE_PROJECT_ID`) | Species Brain training from the Media page. The job runs on the **worker** when `REDIS_URL` is set, so set all three there as well as on the API; without the credentials the action only exports a dataset ZIP. Keep it off on AWS until training runs on the REANNZ cluster ([#463](https://github.com/wildlifeai/ww-website/issues/463)). |
+| `FF_GEMINI_PRESENCE_ENABLED` + `GEMINI_API_KEY` (+ `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `GEMINI_PRESENCE_CONCURRENCY`) | The Gemini presence step, wherever the pipeline runs (the worker on Azure, the `cpu` function's ingest on AWS). `GEMINI_PRESENCE_CONCURRENCY`, default 4, is the calls in flight at once in one step run, each with its own 429 and 5xx backoff; on AWS up to five `cpu` instances run at once, so 4 puts up to 20 calls in flight. 1 is one call at a time ([#531](https://github.com/wildlifeai/ww-website/issues/531)). |
 | `FF_PER_CROP_CLASSIFY_ENABLED` | Per-detection (per-crop) species — one observation per animal, BioCLIP refines each crop. **Requires the GPU worker**; default off (collapses per image when off). |
+| `BIOCLIP_MIN_SCORE` (default 0.5) | BioCLIP's own floor: a crop it scores below this gets no BioCLIP row, whatever the run's `confidence_threshold`, which is SpeciesNet's box cutoff (#433). A run's `config` can override it as `bioclip_min_score`, and `annotation_runs.config` records the value used. The code default needs no cloud change; to override it, set it on the ARQ worker on Azure, or as `/ww/<env>/BIOCLIP_MIN_SCORE` in SSM on AWS, where the `cpu` function's ingest writes the rows. 0.5 is SpeciesNet's species bar (`SPECIES_CONFIDENCE`), chosen on 27 Nov 2026 ([04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md#per-detection-classification-ff_per_crop_classify_enabled)). |
 
 **Demo account** — *missing → "Try the demo" self-disables (`DEMO_DISABLED`):*
 
@@ -225,16 +225,60 @@ A **fresh container only has the env you explicitly set** — feature flags and 
 
 | Var | Enables |
 |-----|---------|
-| `INAT_CLIENT_ID`, `INAT_CLIENT_SECRET`, `INAT_REDIRECT_URI` + `FF_INAT_ENABLED` | iNaturalist publish and sync, on the API only. Steps: [iNaturalist](#inaturalist). |
+| `FF_INAT_ENABLED` + `INAT_TOKEN_KEY` (the optional OAuth app adds `INAT_CLIENT_ID`, `INAT_CLIENT_SECRET`, `INAT_REDIRECT_URI`) | iNaturalist publish and sync, on the API only. Steps: [iNaturalist](#inaturalist). |
 | `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` / `SENDGRID_API_KEY` / `ACS_CONNECTION_STRING` | Notification email. |
 | `SENTRY_DSN`, `LOG_LEVEL` | Error tracking / log verbosity. |
 
 > **Quick audit** of a container's current env:
 > ```bash
-> az containerapp show --name ww-backend-dev -g WW-AE \
+> az containerapp show --name ww-backend -g WW-AE \
 >   --query "properties.template.containers[0].env[].name" -o tsv | sort
 > ```
 > If `GOOGLE_DRIVE_ENABLED`, `FF_PIPELINE_ENABLED`, `FF_SPECIESNET_ENABLED`, or `FF_MEDIA_REGISTRY_ENABLED` are absent, that subsystem is off regardless of what the UI seems to show.
+
+### AWS and the REANNZ batch
+
+The settings of the AWS path, checked against `backend/app/config.py` on 2026-11-26. Every default
+keeps the Azure path. On AWS the SAM template (`infra/aws/template.yaml`) sets the backends, the bucket
+and the function names; every other value, secret or not, is an SSM SecureString under `/ww/<env>/`,
+which `backend/app/aws_params.py` loads at each cold start. Status and design:
+[2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md).
+
+| Var | Default | On AWS | What |
+|---|---|---|---|
+| `OBJECT_STORE_BACKEND` | `azure` | `s3` | Where the upload buffer, the export ZIPs and the batch results parts live: `azure` (Blob), `s3`, or `local` (a directory, for dev and tests) |
+| `ARCHIVE_BACKEND` | `gdrive` | `s3` | Where the upload job archives originals: Drive (`GOOGLE_DRIVE_*`), or `originals/` in `S3_BUCKET` as `s3://` paths |
+| `S3_BUCKET`, `S3_REGION` | empty | the stack's bucket and region | The bucket of both `s3` backends, and the only bucket `s3://` originals are read from, so an Azure API that serves them sets it too; an empty region is the SDK's default |
+| `S3_PRESIGN_GET_SECONDS` | 300 | | Lifetime of a presigned GET handed to a browser or the cluster, 30 to 3,600 |
+| `EXPORT_LINK_SECRET` | empty | SSM | HMAC key of the export download route ([API reference](api-reference.md#camtrapdp-export)) on `s3`. Empty, an export link is a plain presigned GET, which dies with the Lambda role's session |
+| `LOCAL_OBJECT_STORE_DIR` | empty, `<system temp>/ww_objects` | | The `local` backend's directory |
+| `WORKER_BACKEND` | `local` | `lambda` | `local`: ARQ when `REDIS_URL` is set, else in-process. `lambda`: the jobs in `BATCH_JOBS` (`backend/app/jobs/dispatch.py`) wait in `api_jobs` for the REANNZ batch, and every other job goes to `CPU_FUNCTION_NAME` |
+| `CPU_FUNCTION_NAME` | empty, the job runs in-process | `ww-<env>-cpu` | The Lambda function for CPU jobs |
+| `WORKER_TOKEN_SHA256` | empty, `/api/worker/*` answers 404 | SSM | Hex SHA-256 of the cluster's lease token |
+| `GPU_IMAGE` | empty | SSM, written by `deploy-aws.yml` | The GPU image (`ghcr.io/...:<sha>`) that `GET /api/worker/pending` tells the cluster to run |
+| `BATCH_MIN_PHOTOS`, `BATCH_MAX_WAIT_MINUTES` | 100, 60 | `BATCH_MAX_WAIT_MINUTES` 0 in SSM (dev and prod since 2026-11-29), so each check takes whatever waits | The submit gate: the cluster is asked to run once this many photos wait, or once the oldest batch job is this old |
+| `BATCH_CRON_INTERVAL_MINUTES` | 240 | 1140 in SSM, the 17:00 to 12:00 gap between the cluster's runs (2026-11-29) | The longest gap between the cluster's scheduled checks (its scrontab); must match it (`cluster/reannz/ww_cron.sh`). Added to the gate's wait for the wait the website states ([`batch_wait`](api-reference.md#jobs-async)) |
+| `BATCH_MAX_QUEUE_HOURS` | 24 | 48 in SSM, so one missed run fails no job | How long the reaper spares a queued batch job |
+| `BATCH_LEASE_MINUTES`, `BATCH_MAX_ATTEMPTS` | 30, 2 | | A lease with no heartbeat for this long is requeued; leases a job may lose before it fails, and tries each results part's ingest gets before the job fails ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)) |
+| `BATCH_LEASE_MAX_PHOTOS`, `BATCH_PART_MAX_PHOTOS` | 2,000, 40 | | Photos per lease and per results part. One `cpu` call of at most 15 minutes ingests a part; with Gemini presence a photo takes up to 12 s (26 Nov 2026 on dev), so 40 leaves room for its retry waits ([#531](https://github.com/wildlifeai/ww-website/issues/531)) |
+| `WW_LAMBDA_ROLE` | empty | `api` or `cpu`, set by the template | Which function this process is: mounts `/events` and the flush middleware, skips the lifespan reaper |
+| `WW_SSM_PREFIX`, `WW_ENV` | unset | `/ww/<env>/`, `<env>`, set by the template | Environment variables, not settings: the SSM path `aws_params.py` loads before `Settings()`, and the environment's name on the tick's metric line |
+| `SUPABASE_*` | empty | SSM | Empty defaults let the GPU image import the app; the API refuses to start without them (`Settings.require_supabase`) |
+
+A changed parameter reaches a function only at its next cold start, so after changing one, restart
+both, `ww-<env>-api` and `ww-<env>-cpu`, with a configuration update (a deploy does it too). On dev:
+
+```bash
+aws lambda update-function-configuration --function-name ww-dev-api --description "reload <date and time>" --profile ww-dev
+aws lambda update-function-configuration --function-name ww-dev-cpu --description "reload <date and time>" --profile ww-dev
+```
+
+**Stack parameter `AllowedOrigins`** (`infra/aws/template.yaml`): the browser origins the media
+bucket's CORS accepts for upload POSTs and original GETs. On `ww-dev` it is the template default
+plus `http://localhost:5175` (2026-11-26), so a local site on 5175 can test against AWS dev while
+another dev server holds 5173. `sam deploy` keeps a parameter it is not passed at the stack's last
+value (SAM CLI 1.173.0, `merge_parameters`), so `deploy-aws.yml` and a workstation deploy keep it;
+passing `AllowedOrigins` replaces the whole list, and a stack created afresh starts from the default.
 
 ### iNaturalist
 
@@ -242,68 +286,98 @@ Publishing photos to a person's own iNaturalist account, and the badge sync (#12
 until `FF_INAT_ENABLED` is set; switch it on in dev first. What publish and sync do:
 [inaturalist-integration](../development%20reports/inaturalist-integration.md).
 
-**1. Register one OAuth app per environment** at <https://www.inaturalist.org/oauth/applications/new>,
-signed in as the iNaturalist account that will own it, confidential if the form asks (the API holds
-the secret). Its redirect URI is the API's `/api/inat/callback`, not the site, and
-`INAT_REDIRECT_URI` must be the same string:
+A person connects by pasting their personal API token from
+<https://www.inaturalist.org/users/api_token> into Toolkit, *Connect* (`POST /api/inat/token`). That
+is the normal way and needs no iNaturalist app. The token lasts about 24 hours; then the account
+shows as not connected and the person pastes a new one. Signing in through an iNaturalist OAuth app
+is an optional second path ([below](#optional-an-oauth-app)).
 
-| Environment | Redirect URI and `INAT_REDIRECT_URI` |
-|---|---|
-| dev (`ww-backend-dev`) | `https://ww-backend-dev.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io/api/inat/callback` |
-| production (`ww-backend`, wildlifewatcher.ai) | `https://ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io/api/inat/callback` |
-| local | `http://localhost:8000/api/inat/callback` |
-
-The code default, `https://wildlifewatcher.ai/inat/callback`, is the site, where no page handles the
-callback, so set the variable everywhere. After the callback the API sends the browser to the first
-`ALLOWED_ORIGINS` entry plus `/toolkit?inat=connected`, so on dev that entry must be the dev site.
-
-**2. Set the variables on the API container only.** The worker needs none: publish and sync run in
-API requests, publish in rounds that each end inside the ingress timeout.
+**1. Set the variables on the API container only.** The worker needs none: publish runs in API
+requests, in rounds that each end inside the ingress timeout, and the sync, `sync_inat_job`, is a job
+that runs in the API process (`IN_PROCESS_JOBS`). On AWS the sync runs on the `cpu` function, which
+reads the same `INAT_*` parameters from SSM.
 
 | Var | Value |
 |---|---|
 | `FF_INAT_ENABLED` | `true` |
-| `INAT_CLIENT_ID` | the app's ID |
-| `INAT_CLIENT_SECRET` | the app's secret, as a `secretref:`. It also keys the encryption of every stored token: missing or shorter than 32 characters, the routes that connect or use an account answer `503` with the reason, and changing it disconnects everyone |
-| `INAT_REDIRECT_URI` | from the table above |
+| `INAT_TOKEN_KEY` | any random value of 32 characters or more, kept secret: a container secret (`secretref:`) on Azure, the SSM SecureString `/ww/<env>/INAT_TOKEN_KEY` on AWS. It encrypts every stored token: missing or shorter than 32 characters, the routes that connect or use an account answer `503` with the reason, and changing it disconnects everyone. While it is unset, `INAT_CLIENT_SECRET` keys the tokens in its place (`config.py::Settings.inat_token_key_name`); to move such a server to `INAT_TOKEN_KEY` without disconnecting anyone, give it the same value |
 
 ```bash
-az containerapp secret set --name ww-backend-dev --resource-group WW-AE \
-  --secrets inat-client-secret=<the app's secret>
-az containerapp update --name ww-backend-dev --resource-group WW-AE \
-  --set-env-vars FF_INAT_ENABLED=true INAT_CLIENT_ID=<the app's ID> \
-    INAT_CLIENT_SECRET=secretref:inat-client-secret \
-    INAT_REDIRECT_URI=https://ww-backend-dev.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io/api/inat/callback
+python -c "import secrets; print(secrets.token_urlsafe(48))"   # one key per environment
+az containerapp secret set --name ww-backend --resource-group WW-AE \
+  --secrets inat-token-key=<the key>
+az containerapp update --name ww-backend --resource-group WW-AE \
+  --set-env-vars FF_INAT_ENABLED=true INAT_TOKEN_KEY=secretref:inat-token-key
 ```
 
 The deploy workflow merges its own variables, so these survive the next deploy. The new revision's
 log has an `inat_settings_problem` line for anything still wrong (`services/inat_oauth.py`). The
 frontend needs nothing: it asks `/api/inat/status`.
 
-**3. Test on dev**, as a project member, on a deployment with a location and labelled photos:
+**2. Test on dev**, as a project member, on a deployment with a location and labelled photos:
 
-1. Settings, Integrations, *Connect iNaturalist*: iNaturalist asks to authorise, then Toolkit shows
-   *Connected as* your login. Disconnect, then connect again from Toolkit with a token pasted from
-   <https://www.inaturalist.org/users/api_token>.
+1. Toolkit, *Connect*, paste a token from <https://www.inaturalist.org/users/api_token>: Toolkit
+   shows *Connected as* your login.
 2. Cluster Review, select a few photos labelled as an animal plus one marked Empty and one with a
    person, *Publish to iNaturalist*: one observation per encounter, location obscured, the two
    skipped, and the grid's dove badge on the published ones.
 3. Publish 100 or more photos of one deployment: the network tab shows several
-   `POST /api/inat/publish`, each under 4 minutes, then one notice; no encounter is split into two
-   observations on iNaturalist.
+   `POST /api/inat/publish`, each under 30 seconds, while the button counts the photos reached,
+   then one notice; no encounter is split into two observations on iNaturalist.
 4. Publish the same selection again: every photo is skipped as already on iNaturalist.
-5. Settings, *Sync now*: the badge follows the quality grade. No identification comes back
-   ([what happens today](../development%20reports/inaturalist-integration.md#what-happens-today-checked-25-oct-2026-123)).
+5. Settings, *Sync now*: `POST /api/inat/sync` answers a job id at once, the panel shows its
+   progress and then the counts, and the badge follows the quality grade. No identification
+   comes back ([what happens today](../development%20reports/inaturalist-integration.md#what-happens-today-checked-25-oct-2026-123)).
 6. Delete the test observations on iNaturalist.
 
 Before production, check the three tables exist there (read-only):
 `select to_regclass('public.inat_observations'), to_regclass('public.inat_observation_media'), to_regclass('public.inat_tokens');`
 They exist on dev (checked 25 Oct 2026).
 
+#### Optional: an OAuth app
+
+`GET /api/inat/auth` and its callback sign a person in through an iNaturalist OAuth app instead.
+The website has no button for it: Settings, Integrations links to the Toolkit paste box (26 Nov
+2026). Without `INAT_CLIENT_ID` the route answers `500 INAT_CLIENT_ID not configured`; the startup
+log does not report a missing app, only a redirect URI that is wrong for one.
+
+**Register one app per environment** at <https://www.inaturalist.org/oauth/applications/new>, signed
+in as the iNaturalist account that will own it, confidential if the form asks. Its redirect URI is
+the API's `/api/inat/callback`, not the site, and `INAT_REDIRECT_URI` must be the same string:
+
+| Environment | Redirect URI and `INAT_REDIRECT_URI` |
+|---|---|
+| production (`ww-backend`, wildlifewatcher.ai) | `https://ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io/api/inat/callback` |
+| local | `http://localhost:8000/api/inat/callback` |
+
+**Dev has no OAuth app.** `/ww/dev/` holds `FF_INAT_ENABLED` and `INAT_TOKEN_KEY` (2026-11-26), which
+the pasted token needs, but no `INAT_CLIENT_ID`. An app for dev takes the AWS dev API's
+`/api/inat/callback` as its redirect URI.
+
+The code default, `https://wildlifewatcher.ai/inat/callback`, is the site, where no page handles the
+callback, so set the variable everywhere. After the callback the API sends the browser to the first
+`ALLOWED_ORIGINS` entry plus `/toolkit?inat=connected`, so on dev that entry must be the dev site.
+
+**Add its three variables to the API**: `INAT_CLIENT_ID` (the app's ID), `INAT_CLIENT_SECRET` (the
+app's secret, as a `secretref:`; with `INAT_TOKEN_KEY` set it keys no stored token) and
+`INAT_REDIRECT_URI` (from the table above).
+
+```bash
+az containerapp secret set --name ww-backend --resource-group WW-AE \
+  --secrets inat-client-secret=<the app's secret>
+az containerapp update --name ww-backend --resource-group WW-AE \
+  --set-env-vars INAT_CLIENT_ID=<the app's ID> INAT_CLIENT_SECRET=secretref:inat-client-secret \
+    INAT_REDIRECT_URI=<the redirect URI from the table above>
+```
+
+**Test**: signed in, call `GET /api/inat/auth` and open its `authorization_url`: iNaturalist asks
+to authorise, then Toolkit shows *Connected as* your login.
+
 > **Known limit:** the OAuth state lives in the memory of the API replica that started the sign-in
 > (`routers/inaturalist.py::_pending_oauth`). A callback that reaches another replica, or one that
-> restarted, answers `400 Invalid or expired OAuth state`. Dev runs one replica; production can run
-> three. Connecting with a pasted token does not use it.
+> restarted, answers `400 Invalid or expired OAuth state`. Production can run more than one replica
+> ([replica counts](cloud-infrastructure.md#azure)), and on AWS each Lambda instance has its own
+> memory. Connecting with a pasted token does not use it.
 
 ---
 
@@ -347,10 +421,9 @@ The backend reads/writes these tables (schema managed by `ww-backend` repo):
 
 ### Realtime
 
-Enable Realtime on `lorawan_parsed_messages` so the mobile app receives live updates:
-
-1. Supabase Dashboard → Database → Replication
-2. Enable `lorawan_parsed_messages` table for Realtime
+The website's Realtime page (`/field`) listens for inserts on `lorawan_messages` and
+`lorawan_parsed_messages`. ww-backend's migration `20260711043000_lorawan_realtime_publication.sql`
+adds both to the `supabase_realtime` publication; nothing is set by hand.
 
 ---
 
@@ -368,11 +441,10 @@ vector database.
 > ✅ **Migration complete (2026-07-09) — pgvector is live; Qdrant is removed.** The Brain runs
 > end-to-end on dev (embed → cluster → similarity). The Qdrant *service* is gone: `qdrant_client.py`,
 > the compose container, `QDRANT_*` config and the `qdrant-client` dependency have all been deleted.
-> **The name survives in one place** — `qdrant_collection` is still the field naming the logical vector
-> space in `registries/embedding_registry.py`, `domain/wildlife_brain.py` and `embedding_runs`. It is a
-> label, not a dependency; renaming it to `vector_space` needs a coordinated ww-backend column change.
+> The logical vector space is `embedding_runs.vector_space` (renamed from `qdrant_collection` on
+> 2026-11-26, ww-backend#396 with #510), set from `registries/embedding_registry.py`.
 
-**As built** (schema owned by [`ww-backend`](https://github.com/wildlifeai/wildlife-watcher-backend)):
+**As built** (schema owned by [`ww-backend`](https://github.com/wildlifeai/ww-backend)):
 1. **`ww-backend`:** the `vector` extension is enabled (in the `extensions` schema) and the vector lives
    on **`media_embeddings.embedding`** — declared **unbounded** `extensions.vector` (not `vector(1280)`)
    so one column holds both DINOv3 variants (384-d `dinov3-vits` / 1280-d `dinov3-vith`). Search is the
@@ -387,8 +459,9 @@ vector database.
    incompatible vector dims. DR is automatic — the vectors are a Postgres table under Supabase PITR, so
    the `/api/brain/backup` job is now a **no-op**.
 
-> The heavy ML inference (DINOv3/SpeciesNet on GPU) is a separate concern. In both cloud environments
-> it runs on the ARQ GPU worker (see [Scaling](#scaling)); locally it is the `gpu` profile's
+> The heavy ML inference (DINOv3/SpeciesNet on GPU) is a separate concern. On Azure (production)
+> it runs on the ARQ GPU worker (see [Scaling](#scaling)), on AWS as REANNZ batches
+> ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)); locally it is the `gpu` profile's
 > `embedding-worker` in `docker-compose.yml`, which gets jobs only when the API has `REDIS_URL` set.
 
 ---
@@ -397,17 +470,18 @@ vector database.
 
 ### Backend: GitHub Actions → ACR → Azure Container App
 
-The workflow `.github/workflows/deploy-backend.yml` triggers on pushes to `dev` and `main` that touch
-what the images are built from: `backend/app/`, `backend/requirements*.txt`, `backend/Dockerfile`,
+The workflow `.github/workflows/deploy-backend.yml` deploys production: it triggers on pushes to `main`
+that touch what the images are built from: `backend/app/`, `backend/requirements*.txt`, `backend/Dockerfile`,
 `backend/.dockerignore` or the workflow itself. A frontend, docs or test push does not rebuild or
 redeploy anything; `workflow_dispatch` forces a run. The filter exists because every push used to
 rebuild the worker image in the registry, about 12 minutes of paid build time each (NZ$34 in
 October 2026).
 
-| Branch | Target Container App | Image Tag |
+| Branch | Target Container Apps | Image Tag |
 |--------|---------------------|-----------|
-| `dev` | `ww-backend-dev` | `dev-latest` + `<sha>` |
-| `main` | `ww-backend` | `latest` + `<sha>` |
+| `main` | `ww-backend` + `ww-embedding-worker` | `latest` + `<sha>` |
+
+Dev deploys to AWS by hand until a release puts [`deploy-aws.yml`](#aws-deploy-awsyml) on `main`, then with it.
 
 ### Required GitHub Secrets
 
@@ -417,11 +491,16 @@ October 2026).
 | `ACR_USERNAME` | ACR admin username |
 | `ACR_PASSWORD` | ACR admin password |
 | `AZURE_CREDENTIALS` | Azure service principal JSON (for `az login`) |
-| `SUPABASE_URL` | Supabase project URL (for model deployment) |
-| `SUPABASE_ANON_KEY` | Supabase anon key (for model deployment) |
-| `GENERAL_ORG_ID` | `b0000000-0000-0000-0000-000000000001` |
+| `DEMO_EMAIL`, `DEMO_PASSWORD` | Set on the API at each deploy, for *Try the demo* ([demo-account.md](demo-account.md)) |
+| `HF_TOKEN` | Synced to the worker's `hf-token` secret for the gated DINOv3 weights; the workflow warns when it is missing |
 
+### AWS: `deploy-aws.yml`
 
+`.github/workflows/deploy-aws.yml` builds the `lambda` and `gpu` images and deploys `ww-<env>` with SAM.
+It runs only by `workflow_dispatch`, from a workflow on `main`, when the repository variable
+`AWS_DEPLOY_ENABLED` is `true`, with the GitHub environment's OIDC role `AWS_DEPLOY_ROLE_ARN`
+(environments `dev` and `staging`). Its variables and the first deploy from a workstation:
+[2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
 
 ---
 
@@ -493,15 +572,15 @@ This automatically captures:
 ### Azure Container Apps
 
 > `min-replicas` for the API is **set by [`deploy-backend.yml`](../../.github/workflows/deploy-backend.yml)
-> on every deploy** (dev 0, prod 1). A manual `az containerapp update --min-replicas …` is overwritten by
-> the next deploy of that branch — change the workflow's *Determine target* step instead.
+> on every deploy** (1). A manual `az containerapp update --min-replicas …` is overwritten by the next
+> deploy, so change the workflow's *Determine target* step instead.
 
-| Setting | Dev | Staging/Prod |
-|---------|-----|--------------|
-| `min-replicas` | 0 (scale to zero) | 1 (keeps the public demo button warm) |
-| `max-replicas` | 1 | 3 |
-| CPU | 0.25 vCPU | 0.5 vCPU |
-| Memory | 0.5 Gi | 1 Gi |
+| Setting | Staging/Prod |
+|---------|--------------|
+| `min-replicas` | 1 (keeps the public demo button warm) |
+| `max-replicas` | see [cloud-infrastructure.md](cloud-infrastructure.md#azure) |
+| CPU | 0.5 vCPU |
+| Memory | 1 Gi |
 
 ```bash
 # Scale staging
@@ -535,8 +614,8 @@ fourth copy is what let this section drift out of date:
 
 Three facts differ from the obvious guess, so check them before you touch anything:
 
-- **Redis is a Container App, not Azure Cache for Redis.** `ww-redis-dev` runs `redis:7-alpine` with
-  internal TCP ingress on 6379. Reach it app-to-app by **short name** — `redis://ww-redis-dev:6379`;
+- **Redis is a Container App, not Azure Cache for Redis.** `ww-redis` runs `redis:7-alpine` with
+  internal TCP ingress on 6379. Reach it app-to-app by **short name**, `redis://ww-redis:6379`;
   the `.internal.*` FQDN times out for TCP.
 - **The worker does not scale on Redis.** The ACA KEDA operator cannot reach that internal Redis, so
   scaling uses a **KEDA PostgreSQL scaler** querying `api_jobs` on the matching Supabase project, over
@@ -563,7 +642,8 @@ so **the worker must already be consuming the queue before you set it**, or jobs
 ### Wildlife Brain on a deployed worker
 
 `FF_WILDLIFE_BRAIN_ENABLED` defaults to `true` (#344), but an app that sets the variable keeps its
-value, so check the API and the worker (`scripts/parity_audit.py` prints the `FF_*` values). The
+value, so check the API and the worker
+(`az containerapp show -n <app> -g WW-AE --query "properties.template.containers[0].env"`). The
 embed step runs on the worker, after the pipeline, and needs:
 
 | Setting | Why |
@@ -599,17 +679,17 @@ a cold run pays it again. Neither is measured on the T4 yet, nor is the per-seco
 lists it as unknown). Measure one deployment with a known crop count on staging and take the rate
 from Cost Management for that hour. The `POST /api/brain/reprocess/all` dry run uses placeholder
 constants (75 ms per image, US$3 an hour in `embedding_lifecycle.py`), not measurements. The
-[GCP pilot report §6.2](../development%20reports/2026-09_gcp-pilot-and-migration/README.md#62-the-worker-cost-per-photo)
+[GCP pilot report §6.2](../development%20reports/_archive/2026-09_gcp-pilot-and-migration/README.md#62-the-worker-cost-per-photo)
 has the same method worked through for the whole pipeline.
 
 ### Verifying the split works
 
 1. Trigger an AI run (upload, or `POST /api/brain/reprocess/deployment/{id}`). API logs should show **`job_enqueued_arq`** (not `job_enqueued_local`).
-2. `az containerapp replica list --name ww-embedding-worker-dev -g WW-AE` shows the worker scaling **0 → 1**.
+2. `az containerapp replica list --name ww-embedding-worker -g WW-AE` shows the worker scaling **0 → 1**.
 3. Worker logs show `arq_worker_startup` then `auto_embed_complete` with a cluster count.
 4. Annotations → **Group → Cluster (embeddings)** populates; the worker scales back to **0** when idle.
 
-> Status polling already works cross-process: `recover_stuck_jobs()` + the Supabase `api_jobs` mirror mean the API reports progress on jobs the worker ran. No extra wiring needed.
+> Status polling already works cross-process: the Supabase `api_jobs` mirror means the API reports progress on jobs the worker ran, and the age-based reaper (`reap_stale_jobs`) fails a job that stops reporting. No extra wiring needed.
 
 ---
 
@@ -632,10 +712,13 @@ az containerapp show \
 **Jobs stuck in `queued` status**
 
 With `REDIS_URL` **unset**, jobs run in-process as asyncio background tasks; with it set, they are
-offloaded to the ARQ worker — so first check *which* process should have run the job. A job stuck in
+offloaded to the ARQ worker, so first check *which* process should have run the job. The jobs in
+`IN_PROCESS_JOBS` always run in the API process, where one can be cut off when the replica scales in;
+which jobs those are: [03-DATA-AND-SYNC](../onboarding/03-DATA-AND-SYNC.md#async-job-system). A job stuck in
 `queued` on a `REDIS_URL`-configured API usually means the worker isn't running or KEDA never woke it
-(see [GPU Worker](#gpu-worker--scale-to-zero-the-ml-worker)). If a container restarts mid-job, the job
-store's `recover_stuck_jobs()` marks interrupted jobs as `failed` on next boot. Check restart logs:
+(see [GPU Worker](#gpu-worker--scale-to-zero-the-ml-worker)). Nothing is failed at boot: if a container
+restarts mid-job, the age-based reaper (`reap_stale_jobs`, `backend/app/jobs/store.py`) fails the job once
+it has stopped reporting. Check restart logs:
 
 ```bash
 az containerapp logs show \
@@ -650,11 +733,8 @@ The `ethos-u-vela` package needs to be installed in the container. Verify it's i
 
 **Rate limiting is too aggressive**
 
-Increase the limit via environment variable:
-
-```
-RATE_LIMIT_PER_MINUTE=120
-```
+The limits are per route, in code (`@limiter.limit`); no setting changes them. The
+list: [API reference, Rate Limiting](api-reference.md#rate-limiting).
 
 **CORS errors from frontend**
 

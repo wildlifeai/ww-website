@@ -21,7 +21,6 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
-import httpx
 import structlog
 from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
@@ -30,18 +29,23 @@ from app.authz import assert_write, classify_deployment_access, deployment_id_pr
 from app.config import settings
 from app.dependencies import get_optional_user, is_email_confirmed
 from app.domain.exif import is_test_photo, parse_exif_from_bytes, resolve_deployment_source
-from app.jobs.definitions import upload_drive_images_job
-from app.jobs.runner import enqueue_local_job
+from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job
 from app.middleware.rate_limit import limiter
 from app.schemas.common import ApiMeta, ApiResponse
-from app.services.azure_storage import store_blob
 from app.services.db_utils import rows_of
-from app.services.supabase_client import create_service_client, reset_service_client
+from app.services.incoming import IncomingError, incoming_files
+from app.services.object_store import store_blob
+from app.services.supabase_client import create_service_client, is_dropped_connection, reset_service_client
 
 logger = structlog.get_logger()
 
 router = APIRouter(prefix="/api/exif", tags=["exif"])
+
+# On Lambda a request has 30 s, and keys are read from S3, parsed and buffered one photo after
+# another. 25 photos of up to 5 MB (#457) keep that well inside the limit with a cold start,
+# and stay 2.5 times the 10 the frontend sends per call (UploadContext BATCH_SIZE).
+LAMBDA_MAX_IMAGES_PER_REQUEST = 25
 
 # Regex to extract the 8-char deployment prefix from the SD card folder path
 # e.g.  MEDIA/655BC4E5/IMAGES.000/file.JPG  →  655BC4E5
@@ -126,7 +130,8 @@ async def _auto_create_deployments(deployment_ids: List[str], project_id: str, u
 @limiter.limit("30/minute")
 async def parse_exif(
     request: Request,
-    files: List[UploadFile] = File(...),
+    files: List[UploadFile] = File([]),
+    files_key: List[str] = Form([]),
     paths: List[str] = Form([]),
     project_id: Optional[str] = Form(None),
     deployment_id: Optional[str] = Form(None),
@@ -171,6 +176,32 @@ async def parse_exif(
     MAX_AUTH_IMAGES = settings.MAX_UPLOAD_IMAGES_PER_REQUEST
     user = await get_optional_user(authorization)
 
+    # Counted before any key is read, so an oversized request is refused at once.
+    cap = MAX_ANON_IMAGES if not user else MAX_AUTH_IMAGES
+    if settings.WW_LAMBDA_ROLE:
+        cap = min(cap, LAMBDA_MAX_IMAGES_PER_REQUEST)
+    sent = len(files) + len(files_key)
+    if sent > cap:
+        who = "Unauthenticated users" if not user else "Each upload request"
+        suffix = " Please log in to raise this limit." if not user and cap == MAX_ANON_IMAGES else " Split the upload into smaller batches."
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": {
+                    "code": "IMAGE_LIMIT_EXCEEDED",
+                    "message": (f"{who} can submit up to {cap} images per request. You sent {sent}.{suffix}"),
+                }
+            },
+        )
+
+    # Files sent straight to S3 arrive as keys (services/incoming.py), after any in the body.
+    try:
+        files = await incoming_files(getattr(user, "id", None) if user else None, files, files_key)
+    except IncomingError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+    if not files:
+        raise HTTPException(status_code=422, detail="Send at least one file.")
+
     # Block storage-consuming uploads for authenticated-but-unverified accounts
     # (anonymous EXIF-only parsing without Drive is still allowed up to the cap).
     if user and upload_to_drive and not is_email_confirmed(user):
@@ -180,20 +211,6 @@ async def parse_exif(
                 "error": {
                     "code": "EMAIL_NOT_CONFIRMED",
                     "message": "Please confirm your email address before uploading images.",
-                }
-            },
-        )
-
-    cap = MAX_ANON_IMAGES if not user else MAX_AUTH_IMAGES
-    if len(files) > cap:
-        who = "Unauthenticated users" if not user else "Each upload request"
-        suffix = " Please log in to raise this limit." if not user else " Split the upload into smaller batches."
-        return JSONResponse(
-            status_code=403,
-            content={
-                "error": {
-                    "code": "IMAGE_LIMIT_EXCEEDED",
-                    "message": (f"{who} can submit up to {cap} images per request. You sent {len(files)}.{suffix}"),
                 }
             },
         )
@@ -306,7 +323,7 @@ async def parse_exif(
     # ── 3. Drive upload pipeline ─────────────────────────────────
     # user is already resolved from step 0 (image limit check)
 
-    if not settings.GOOGLE_DRIVE_ENABLED:
+    if not settings.archive_enabled:
         drive_upload_info = {"enabled": False, "reason": "server_disabled"}
     elif not upload_to_drive:
         drive_upload_info = {"enabled": False, "reason": "not_requested"}
@@ -352,20 +369,6 @@ async def parse_exif(
     )
 
 
-def _is_transient_transport_error(exc: BaseException) -> bool:
-    """A dropped or protocol-broken HTTP connection to Supabase, worth one retry.
-
-    The shared service client keeps a single HTTP/2 connection; when the server
-    closes it, the request handler and a background Drive job sharing it both
-    see ``ConnectionTerminated``. On the 2026-09-05 bench run that cost a whole
-    batch its Drive job (and so its media rows) while the response still read
-    200 with ``drive_upload.status = "error"``.
-    """
-    if isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError, httpx.ConnectError)):
-        return True
-    return "ConnectionTerminated" in repr(exc)
-
-
 async def _enqueue_drive_upload_with_retry(**kwargs) -> dict:
     """Enqueue the Drive job, retrying once with a fresh Supabase client after a
     transient transport error. Re-running is safe: a second Azure buffer copy is
@@ -373,7 +376,7 @@ async def _enqueue_drive_upload_with_retry(**kwargs) -> dict:
     try:
         return await _enqueue_drive_upload(**kwargs)
     except Exception as exc:
-        if not _is_transient_transport_error(exc):
+        if not is_dropped_connection(exc):
             raise
         logger.warning("drive_enqueue_retry", error=str(exc))
         reset_service_client()
@@ -633,7 +636,7 @@ async def _enqueue_drive_upload(
     }
 
     try:
-        enqueue_local_job(upload_drive_images_job(job_id, payload))
+        await enqueue_job("upload_drive_images_job", job_id, payload)
     except Exception as exc:
         logger.error("arq_enqueue_failed", job_id=job_id, error=str(exc))
         return {

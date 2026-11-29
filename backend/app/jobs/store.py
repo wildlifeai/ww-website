@@ -18,10 +18,11 @@ import asyncio
 import contextlib
 import json
 import uuid
-from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Callable, Dict, List, Optional, TypeVar
 
 import structlog
+from postgrest import CountMethod, ReturnMethod
 
 from app.schemas.job import (
     EventType,
@@ -31,7 +32,7 @@ from app.schemas.job import (
     ProgressPhase,
 )
 from app.services.db_utils import rows_of
-from app.services.supabase_client import create_service_client
+from app.services.supabase_client import create_service_client, is_dropped_connection, reset_service_client
 
 logger = structlog.get_logger()
 
@@ -51,8 +52,14 @@ _summary_locks: Dict[str, asyncio.Lock] = {}
 # it; the worker teardown drains all (flush_pending_syncs()).
 _pending_sync_tasks: dict[str, set[asyncio.Task]] = {}
 
-# Statuses after which no further work happens — their sync must be durable.
-_TERMINAL_STATUSES = frozenset({JobStatus.COMPLETED.value, JobStatus.COMPLETED_WITH_ERRORS.value, JobStatus.FAILED.value})
+# Statuses after which no further work happens: their sync must be durable, and their rows are
+# deleted FINISHED_JOB_RETENTION_DAYS after their last update.
+_TERMINAL_STATUSES = (JobStatus.COMPLETED.value, JobStatus.COMPLETED_WITH_ERRORS.value, JobStatus.FAILED.value)
+
+# The reaper deletes a finished job's api_jobs row once its updated_at is this many days old
+# (#486), so the database needs no pg_cron job for it (ww-backend#364). The contract is
+# ww-backend's documentation/resources/DATABASE_REFERENCE.md (Other tables, api_jobs).
+FINISHED_JOB_RETENTION_DAYS = 90
 
 # How often job_heartbeat() refreshes api_jobs.updated_at during a long pipeline step.
 # Must stay well under the shortest consumer window: the KEDA scaler's query
@@ -60,6 +67,35 @@ _TERMINAL_STATUSES = frozenset({JobStatus.COMPLETED.value, JobStatus.COMPLETED_W
 _HEARTBEAT_INTERVAL_SECONDS = 60
 
 MAX_EVENTS_RETURNED = 50
+
+T = TypeVar("T")
+
+
+def _once_more_if_dropped(call: Callable[[], T], job_id: str, what: str) -> T:
+    """``call()``, and once more on a fresh service client when the connection had dropped.
+
+    The server closes the shared client's connection while a Lambda environment sits frozen
+    between invocations, so the first request after a pause fails (#459). ``call`` builds its
+    request afresh, so a retried write carries the job as it is then.
+    """
+    try:
+        return call()
+    except Exception as exc:
+        if not is_dropped_connection(exc):
+            raise
+        logger.info("supabase_sync_retry", what=what, job_id=job_id, error=str(exc))
+        reset_service_client()
+    return call()
+
+
+def _read_job_data(job_id: str, what: str) -> Optional[dict]:
+    """The job's ``job_data`` as Supabase holds it, or None when it has no row."""
+
+    def _read() -> list:
+        return rows_of(create_service_client().table("api_jobs").select("job_data").eq("id", job_id).execute())
+
+    rows = _once_more_if_dropped(_read, job_id, what)
+    return (rows[0]["job_data"] or {}) if rows else None
 
 
 def _hydrate_from_supabase(job_id: str) -> Optional[str]:
@@ -72,17 +108,16 @@ def _hydrate_from_supabase(job_id: str) -> Optional[str]:
     "Processing" banner never cleared. Mirrors the lazy load in :func:`get_job`.
     """
     try:
-        client = create_service_client()
-        resp = client.table("api_jobs").select("job_data").eq("id", job_id).execute()
-        if resp.data:
-            db_data = rows_of(resp)[0]["job_data"] or {}
+        db_data = _read_job_data(job_id, "hydrate")
+        if db_data is not None:
             events = db_data.pop("events", [])
             _memory_events[f"job:{job_id}:events"] = [json.dumps(e) for e in events]
             raw = json.dumps(db_data)
             _memory_store[f"job:{job_id}"] = raw
             return raw
     except Exception as e:
-        logger.debug("job_hydrate_failed", job_id=job_id, error=str(e))
+        # The job now looks missing: update_job skips the update and get_job answers None.
+        logger.warning("job_hydrate_failed", job_id=job_id, error=str(e))
     return None
 
 
@@ -104,11 +139,9 @@ def _refresh_if_newer(job_id: str, local_updated_at: Optional[str]) -> Optional[
     first, then synced), so the strict ISO-timestamp comparison never clobbers in-flight state.
     """
     try:
-        client = create_service_client()
-        resp = client.table("api_jobs").select("job_data").eq("id", job_id).execute()
-        if not resp.data:
+        db_data = _read_job_data(job_id, "refresh")
+        if db_data is None:
             return None
-        db_data = rows_of(resp)[0]["job_data"] or {}
         db_updated = db_data.get("updated_at") or ""
         if local_updated_at and db_updated <= local_updated_at:
             return None  # memory is current (or newer — this process owns the job)
@@ -118,6 +151,7 @@ def _refresh_if_newer(job_id: str, local_updated_at: Optional[str]) -> Optional[
         _memory_store[f"job:{job_id}"] = raw
         return raw
     except Exception as e:
+        # The caller keeps serving its memory copy, so the job does not look missing.
         logger.debug("job_refresh_failed", job_id=job_id, error=str(e))
         return None
 
@@ -130,12 +164,15 @@ async def _sync_to_supabase(job_id: str, *, flush: bool = False) -> None:
     returns and the event loop settles (exactly what stranded ARQ-worker jobs at
     'processing'). Otherwise the write is detached for speed, but tracked in
     ``_pending_sync_tasks`` so it isn't garbage-collected mid-flight.
+
+    A write that meets a dropped connection is retried once on a fresh service client, as the
+    reads in :func:`_hydrate_from_supabase` and :func:`_refresh_if_newer` are.
     """
     key = f"job:{job_id}"
     if key not in _memory_store:
         return
 
-    def _run_sync():
+    def _write() -> None:
         # Snapshot the LATEST memory state at *write* time, not when this sync was
         # scheduled. A detached sync queued mid-run (status 'processing') would
         # otherwise carry that stale snapshot and, if it lands after the awaited
@@ -152,12 +189,18 @@ async def _sync_to_supabase(job_id: str, *, flush: bool = False) -> None:
         # comprehension then iterates our private copy.
         events_raw = list(_memory_events.get(f"{key}:events", []))
         data_json["events"] = [json.loads(e) for e in events_raw]
+        client = create_service_client()
+        status_val = data_json.get("status", "queued")
+        client.table("api_jobs").upsert({"id": job_id, "status": status_val, "job_data": data_json}).execute()
+
+    def _run_sync():
         try:
-            client = create_service_client()
-            status_val = data_json.get("status", "queued")
-            client.table("api_jobs").upsert({"id": job_id, "status": status_val, "job_data": data_json}).execute()
+            _once_more_if_dropped(_write, job_id, "write")
         except Exception as e:
-            logger.debug("supabase_sync_skipped", error=str(e))
+            # An awaited write is a final status or a dispatch record. Lost, it leaves a finished
+            # job looking unfinished until the reaper fails it an hour later, so it is a warning.
+            log = logger.warning if flush else logger.debug
+            log("supabase_sync_skipped", job_id=job_id, error=str(e))
 
     if flush:
         await asyncio.to_thread(_run_sync)
@@ -204,27 +247,66 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
     The threshold is deliberately generous: active jobs refresh ``updated_at`` on every
     progress/status write (at minimum once per deployment for AI jobs), so anything silent
     for an hour is genuinely dead. Returns the number of jobs reaped.
+
+    Then it deletes the finished jobs past their retention (:func:`delete_finished_jobs`),
+    whether or not the first step worked.
+
+    A batch job whose lease the cluster released is asked about first by
+    ``jobs/ingest.released_lease_decision``, which queues again each results part whose ingest
+    stopped (#531): the job is kept while a part's ingest runs or has tries left, and failed
+    with its own message once a part is out of them.
     """
-    from datetime import timedelta  # noqa: PLC0415
-
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)).isoformat()
+    stalled_message = "❌ Failed: the job stalled and was cleaned up automatically."
 
-    def _run() -> int:
-        client = create_service_client()
+    def _rows() -> list[dict]:
         resp = (
-            client.table("api_jobs").select("id, job_data, updated_at").in_("status", [JobStatus.QUEUED.value, JobStatus.PROCESSING.value]).execute()
+            create_service_client()
+            .table("api_jobs")
+            .select("id, status, job_data, updated_at")
+            .in_("status", [JobStatus.QUEUED.value, JobStatus.PROCESSING.value])
+            .execute()
         )
+        return rows_of(resp)
+
+    def _write(job_id: str, jd: dict) -> None:
+        create_service_client().table("api_jobs").update({"status": jd["status"], "job_data": jd}).eq("id", job_id).execute()
+
+    async def _decide(row: dict, jd: dict, last: str) -> tuple[Optional[str], str, str]:
+        """``(action, reason, message)``; a job waiting for, or leased to, the REANNZ batch has its own clock."""
+        action, reason = await asyncio.to_thread(batch_reap_decision, row.get("status") or jd.get("status") or "", jd)
+        if action != "ingest":
+            return action, reason, stalled_message
+        from app.jobs.ingest import INGEST_FAILED_MESSAGE, released_lease_decision  # noqa: PLC0415 - ingest imports this module
+
+        try:
+            action, reason = await released_lease_decision(str(jd["lease"]["id"]), row["id"], last_update=last or None)
+        except Exception as exc:  # noqa: BLE001 - one unreadable lease must not stop the reaper; the 60-minute rule applies
+            logger.warning("batch_ingest_check_failed", job_id=row["id"], error=str(exc))
+            action, reason = None, ""
+        return action, reason, INGEST_FAILED_MESSAGE
+
+    async def _run() -> int:
         reaped = 0
-        for row in rows_of(resp):
+        for row in await asyncio.to_thread(_rows):
             jd = row.get("job_data") or {}
             last = jd.get("updated_at") or row.get("updated_at") or ""
-            if not last or last >= cutoff:
+            action, reason, message = await _decide(row, jd, last)
+            if action == "keep":
+                continue
+            if action == "requeue":
+                jd = requeued_job_data(jd, reason)
+                await asyncio.to_thread(_write, row["id"], jd)
+                _remember(row["id"], jd)
+                logger.warning("batch_job_requeued", job_id=row["id"], attempts=jd["dispatch"].get("attempts"))
+                continue
+            if action != "fail" and (not last or last >= cutoff):
                 continue
             jd["status"] = JobStatus.FAILED.value
-            jd["error"] = f"Stalled: no progress for over {max_age_minutes} minutes."
-            jd["message"] = "❌ Failed: the job stalled and was cleaned up automatically."
+            jd["error"] = reason if action == "fail" else f"Stalled: no progress for over {max_age_minutes} minutes."
+            jd["message"] = message if action == "fail" else stalled_message
             jd["updated_at"] = datetime.now(timezone.utc).isoformat()
-            client.table("api_jobs").update({"status": jd["status"], "job_data": jd}).eq("id", row["id"]).execute()
+            await asyncio.to_thread(_write, row["id"], jd)
             # Keep this process's memory copy consistent so polls don't resurrect it.
             _memory_store[f"job:{row['id']}"] = json.dumps(jd)
             reaped += 1
@@ -232,10 +314,206 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
         return reaped
 
     try:
-        return await asyncio.to_thread(_run)
+        reaped = await _run()
     except Exception as e:
         logger.warning("reap_stale_jobs_failed", error=str(e))
+        reaped = 0
+    await delete_finished_jobs()
+    return reaped
+
+
+async def delete_finished_jobs(older_than_days: int = FINISHED_JOB_RETENTION_DAYS) -> int:
+    """Delete the finished jobs whose ``updated_at`` is over ``older_than_days`` old; returns how many.
+
+    The filter names the finished statuses only (``_TERMINAL_STATUSES``), so a queued or
+    processing job, one waiting for or leased to the REANNZ batch, and a lock row
+    (``status = 'lock'``, ``services/locks.py``) are kept whatever their age. ``updated_at`` is
+    the column, set to now() on insert and by ww-backend's trigger ``trg_api_jobs_updated_at``
+    on every update.
+
+    One DELETE, with no rows sent back. The first run deletes every finished job already past
+    the retention, at most the whole table; each later run only those that crossed it since.
+    It runs from every API replica and from the Lambda tick: a second run finds nothing, and a
+    failed one is retried by the next.
+    """
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=older_than_days)).isoformat()
+
+    def _run() -> int:
+        resp = (
+            create_service_client()
+            .table("api_jobs")
+            .delete(count=CountMethod.exact, returning=ReturnMethod.minimal)
+            .in_("status", list(_TERMINAL_STATUSES))
+            .lt("updated_at", cutoff)
+            .execute()
+        )
+        return resp.count or 0
+
+    try:
+        deleted = await asyncio.to_thread(_run)
+    except Exception as e:
+        logger.warning("delete_finished_jobs_failed", error=str(e))
         return 0
+    if deleted:
+        logger.info("finished_jobs_deleted", count=deleted, older_than_days=older_than_days)
+    return deleted
+
+
+def batch_lease_name(lease_id: str) -> str:
+    """The ``services.locks`` name of one cluster lease."""
+    return f"batch-lease:{lease_id}"
+
+
+def batch_reap_decision(status: str, jd: dict, now: Optional[datetime] = None) -> tuple[Optional[str], str]:
+    """What the reaper does with a row of the REANNZ batch: ``keep``, ``requeue``, ``fail``,
+    ``ingest`` or None (the 60-minute rule).
+
+    A queued batch job waits for a window and the cluster's queue, so it is spared for
+    ``BATCH_MAX_QUEUE_HOURS``. A leased job lives while its lease row (``services.locks``)
+    does: an expired lease is requeued until ``BATCH_MAX_ATTEMPTS``, then failed. A released
+    lease means the cluster finished and ingest owns the job: ``ingest``, which the reaper
+    hands to ``jobs/ingest.released_lease_decision``.
+    """
+    from app.config import settings  # noqa: PLC0415
+
+    dispatch = jd.get("dispatch")
+    if not dispatch or dispatch.get("backend") != "batch":
+        return None, ""
+    now = now or datetime.now(timezone.utc)
+    if status == JobStatus.QUEUED.value:
+        queued_at = dispatch.get("queued_at") or jd.get("created_at") or ""
+        limit = (now - timedelta(hours=settings.BATCH_MAX_QUEUE_HOURS)).isoformat()
+        if queued_at and queued_at < limit:
+            return "fail", f"Waited over {settings.BATCH_MAX_QUEUE_HOURS} hours for the GPU cluster."
+        return "keep", ""
+    lease = jd.get("lease") or {}
+    if status != JobStatus.PROCESSING.value or not lease.get("id"):
+        return None, ""
+    from app.services.locks import lease_state  # noqa: PLC0415
+
+    state = lease_state(batch_lease_name(lease["id"]))
+    if state == "held":
+        return "keep", ""
+    if state == "released":
+        return "ingest", ""
+    if int(dispatch.get("attempts") or 0) + 1 < settings.BATCH_MAX_ATTEMPTS:
+        return "requeue", "Requeued: the GPU cluster job stopped reporting."
+    return "fail", "The GPU cluster job stopped reporting, and so did its retry."
+
+
+def usual_batch_wait_minutes() -> int:
+    """The wait the UI states for the next GPU run: the batch's own wait plus the cron's interval.
+
+    The cluster's cron asks for work every ``BATCH_CRON_INTERVAL_MINUTES``, so a batch that is
+    due can wait that long again. Rounded up to whole hours above an hour, else to 15 minutes
+    (90 becomes 120): the defaults, 60 + 240, read "usually within 5 hours".
+    """
+    from app.config import settings  # noqa: PLC0415
+
+    minutes = settings.BATCH_MAX_WAIT_MINUTES + settings.BATCH_CRON_INTERVAL_MINUTES
+    step = 60 if minutes > 60 else 15
+    return -(-minutes // step) * step
+
+
+def wait_in_words(minutes: int) -> str:
+    """A wait in words, "an hour", "5 hours", "45 minutes", as the website's ``waitInWords`` says it.
+
+    The upload job's final message states the batch wait with it (#432), so the message and the
+    upload dock (``frontend/src/lib/batchWait.ts``) say the same wait.
+    """
+    if minutes == 60:
+        return "an hour"
+    if minutes > 60 and minutes % 60 == 0:
+        return f"{minutes // 60} hours"
+    return "a minute" if minutes == 1 else f"{minutes} minutes"
+
+
+def on_gpu_batch(jd: dict) -> bool:
+    """The job runs through the REANNZ batch: it reports every few minutes, not seconds."""
+    return (jd.get("dispatch") or {}).get("backend") == "batch"
+
+
+def batch_wait_of(status: Optional[str], jd: dict) -> Optional[dict]:
+    """``{queued_at, usual_wait_minutes}`` while a job waits in the queue for the REANNZ batch, else None.
+
+    The UI says the job waits for the next GPU run (#460). A leased job is ``processing`` and a
+    job on another backend has no batch dispatch record, so both keep their usual wording.
+    """
+    if status != JobStatus.QUEUED.value or not on_gpu_batch(jd):
+        return None
+    queued_at = jd["dispatch"].get("queued_at") or jd.get("created_at")
+    return {"queued_at": queued_at, "usual_wait_minutes": usual_batch_wait_minutes()}
+
+
+def requeued_job_data(jd: dict, message: str) -> dict:
+    """``jd`` back in the queue for the next lease, with one attempt used."""
+    out = {k: v for k, v in jd.items() if k != "lease"}
+    dispatch = dict(jd.get("dispatch") or {})
+    dispatch["attempts"] = int(dispatch.get("attempts") or 0) + 1
+    out["dispatch"] = dispatch
+    out["status"] = JobStatus.QUEUED.value
+    out["message"] = message
+    out["updated_at"] = datetime.now(timezone.utc).isoformat()
+    return out
+
+
+async def set_job_dispatch(job_id: str, spec: dict) -> bool:
+    """Record how a job is to run (``job_data.dispatch``) and write it through to Supabase.
+
+    The REANNZ batch reads this record from ``api_jobs``: no broker holds the job. Awaited,
+    so the row carries the record before the caller returns.
+    """
+    raw = await _get_raw(job_id)
+    if not raw:
+        logger.warning("set_job_dispatch_not_found", job_id=job_id)
+        return False
+    data = json.loads(raw)
+    data["dispatch"] = spec
+    data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _memory_store[f"job:{job_id}"] = json.dumps(data)
+    await flush_pending_syncs(job_id)
+    await _sync_to_supabase(job_id, flush=True)
+    return True
+
+
+def _remember(job_id: str, jd: dict) -> None:
+    """Keep this process's memory copy equal to a row just written."""
+    data = dict(jd)
+    events = data.pop("events", None)
+    if events is not None:
+        _memory_events[f"job:{job_id}:events"] = [json.dumps(e) for e in events]
+    _memory_store[f"job:{job_id}"] = json.dumps(data)
+
+
+async def patch_job_data(job_id: str, patch: dict, *, status: Optional[JobStatus] = None) -> Optional[dict]:
+    """Merge ``patch`` into the job's row as Supabase holds it now, never a memory copy.
+
+    For writers in another process from the job's runner (the lease endpoints, ingest), whose
+    memory copy may be stale. Returns the new ``job_data``, or None when the row is gone.
+    """
+
+    def _run() -> Optional[dict]:
+        client = create_service_client()
+        rows = rows_of(client.table("api_jobs").select("job_data").eq("id", job_id).execute())
+        if not rows:
+            return None
+        jd = dict(rows[0].get("job_data") or {})
+        jd.update(patch)
+        if status is not None:
+            jd["status"] = status.value
+        jd["updated_at"] = datetime.now(timezone.utc).isoformat()
+        client.table("api_jobs").update({"status": jd.get("status") or JobStatus.QUEUED.value, "job_data": jd}).eq("id", job_id).execute()
+        return jd
+
+    jd = await asyncio.to_thread(_run)
+    if jd is not None:
+        _remember(job_id, jd)
+    return jd
+
+
+async def refresh_job(job_id: str) -> bool:
+    """Reload this process's copy of a job from Supabase, before working on a job another process touched."""
+    return await asyncio.to_thread(_hydrate_from_supabase, job_id) is not None
 
 
 async def create_job(
@@ -313,6 +591,14 @@ def job_cursor(row: dict) -> Optional[str]:
     return f"{at.strftime('%Y-%m-%dT%H:%M:%S.%f')}Z|{row['id']}"
 
 
+# Kinds a person does not start from a page, left out of every job list unless asked for by
+# ``kind``: the iNaturalist sync that runs at each sign-in (``jobs/inat_sync.py``, #455). The
+# page that starts one follows it by id, which still answers.
+UNLISTED_KINDS = ("inat_sync",)
+# PostgREST ``or`` body for the rest: a job with no kind is listed too, which a plain ``neq`` drops.
+_LISTED_KINDS = "job_data->>kind.is.null,and(" + ",".join(f"job_data->>kind.neq.{k}" for k in UNLISTED_KINDS) + ")"
+
+
 async def list_jobs(
     user_id: str,
     limit: int = 50,
@@ -326,9 +612,9 @@ async def list_jobs(
     Scoped by ``job_data->>user_id`` because ``api_jobs`` has no owner column.
     Returns light summaries (no event lists) for the processing-history view;
     callers fetch full events per job via :func:`get_job`. ``statuses`` and ``kind``
-    narrow the read; ``before`` (a :func:`job_cursor`, matching ``JOB_CURSOR_PATTERN``)
-    starts after that job, by created time with ties broken on id. The cursor is None on
-    the last page.
+    narrow the read; without ``kind`` the :data:`UNLISTED_KINDS` are left out. ``before`` (a
+    :func:`job_cursor`, matching ``JOB_CURSOR_PATTERN``) starts after that job, by created
+    time with ties broken on id. The cursor is None on the last page.
     """
 
     def _run() -> tuple[List[dict], Optional[str]]:
@@ -338,6 +624,8 @@ async def list_jobs(
             q = q.in_("status", statuses)
         if kind:
             q = q.eq("job_data->>kind", kind)
+        else:
+            q = q.or_(_LISTED_KINDS)
         if before:
             at, job_id = before.split("|")
             q = q.or_(f"created_at.lt.{at},and(created_at.eq.{at},id.lt.{job_id})")
@@ -360,6 +648,7 @@ async def list_jobs(
                     "created_at": jd.get("created_at") or row.get("created_at"),
                     "updated_at": jd.get("updated_at") or row.get("updated_at"),
                     "event_count": len(jd.get("events") or []),
+                    "batch_wait": batch_wait_of(row.get("status"), jd),
                 }
             )
         return out, next_before
@@ -371,8 +660,8 @@ async def list_jobs(
         return [], None
 
 
-async def find_active_ai_jobs() -> List[dict]:
-    """Queued and processing ``ai_pipeline`` jobs → ``[{job_id, status, deployment_ids}]`` (from Supabase).
+async def find_active_ai_jobs(kind: str = "ai_pipeline") -> List[dict]:
+    """Queued and processing jobs of ``kind`` → ``[{job_id, status, deployment_ids}]`` (from Supabase).
 
     Used to coalesce the upload flow's AI fan-out: a chunked upload (N batches) previously
     enqueued N annotate jobs for the *same* deployment, each paying the model's fixed
@@ -380,6 +669,7 @@ async def find_active_ai_jobs() -> List[dict]:
     media only once it holds the deployment (it turns 'processing' at that moment), so it
     will include the images just registered. A deployment covered only by a
     **processing** job gets one follow-up job, which every later chunk then reuses (#284).
+    ``POST /api/pipeline/run`` also reads its own kind, ``ai_run`` (``jobs/pipeline_run.py``).
     """
 
     def _run() -> List[dict]:
@@ -388,7 +678,7 @@ async def find_active_ai_jobs() -> List[dict]:
             client.table("api_jobs")
             .select("id, status, job_data")
             .in_("status", [JobStatus.QUEUED.value, JobStatus.PROCESSING.value])
-            .eq("job_data->>kind", "ai_pipeline")
+            .eq("job_data->>kind", kind)
             .execute()
         )
         out = []
@@ -424,6 +714,8 @@ async def get_job(job_id: str) -> Optional[JobInfo]:
 
     data["events"] = events
     data["event_count"] = len(mem_events)
+    data["batch_wait"] = batch_wait_of(data.get("status"), data)
+    data["gpu_batch"] = on_gpu_batch(data)
     data.pop("_next_seq", None)
 
     return JobInfo(**data)
@@ -438,6 +730,7 @@ async def update_job(
     error: Optional[str] = None,
     message: Optional[str] = None,
     current_phase: Optional[ProgressPhase] = None,
+    result: Optional[dict] = None,
 ) -> None:
     raw = await _get_raw(job_id)
     if not raw:
@@ -457,6 +750,8 @@ async def update_job(
         data["message"] = message
     if current_phase is not None:
         data["current_phase"] = current_phase.value
+    if result is not None:
+        data["result"] = result
 
     data["updated_at"] = datetime.now(timezone.utc).isoformat()
     _memory_store[f"job:{job_id}"] = json.dumps(data)

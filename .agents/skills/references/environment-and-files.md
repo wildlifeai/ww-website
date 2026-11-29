@@ -1,9 +1,8 @@
-# Environment, Docker and file formats
+# Environment, Docker, file formats and cloud access
 
-One `.env` at the root, both compose files, and the line-ending and encoding rules that a
-PowerShell redirect will quietly break.
-
-# 4a. File Format Rules
+One `.env` at the root, both compose files, the line-ending and encoding rules that a
+PowerShell redirect will quietly break, and working with AWS (`infra/aws/`, SSM parameters,
+deploys) and the REANNZ cluster (`cluster/reannz/`).
 
 ## Line Endings: LF everywhere
 
@@ -47,7 +46,7 @@ redo the edit with a UTF-8-safe tool rather than hand-repairing it.
 
 ---
 
-# 5. Environment Rules
+## Environment rules
 
 Environment configuration is centralized.
 
@@ -60,6 +59,65 @@ Rules:
 * All backend environment variables must be defined in `backend/app/config.py`
 
 The application should fail fast when required configuration is missing.
+
+## AWS access
+
+How the accounts are laid out and how a person signs in:
+[cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws).
+
+* Use an Identity Center profile (`--profile ww-dev`, or `ww-prod`), never the root user, never
+  access keys. `ww-prod` holds the live site from the production window (2026-11-29): a `/ww/prod/`
+  change or a function restart there reaches real users.
+* `workflow_dispatch` and `workflow_run` see only workflows on `main`: a workflow added on `dev`,
+  such as `deploy-aws.yml` before the 29 Nov release, cannot run until a release carries it.
+* The maintainer signs in (`aws sso login --sso-session wildlife`). An agent may start the
+  command in the maintainer's terminal, but the browser step, passwords and multi-factor
+  codes are theirs.
+* Read-only commands are fine. Creating, changing or deleting an AWS resource, an SSM
+  parameter, an account, a quota or an Identity Center user needs the maintainer's yes first.
+* This repository is public: account IDs, the access portal address and ARNs that carry an
+  account ID stay out of it. GitHub variables and `~/.aws/config` hold them.
+* CI does not check `infra/aws/*.yaml`. After a change, run
+  `sam validate --lint --template-file infra/aws/template.yaml --profile ww-dev --region ap-southeast-6`,
+  and before adding a resource type, check Auckland offers it:
+  `aws cloudformation describe-type --type RESOURCE --type-name <type> --profile ww-dev --region ap-southeast-6`.
+  Function URLs (`AWS::Lambda::Url`) and `AWS::Budgets::Budget` are missing there.
+* `deploy-aws.yml` deploys as the role `ww-gha-deploy` (`infra/aws/shared.yaml`), and
+  CloudFormation acts with its rights, which it cannot widen itself. A new resource type in
+  `template.yaml` needs its actions added to that role in `shared.yaml` first, deployed from a
+  workstation, or the next `deploy-aws.yml` run fails.
+* A changed `/ww/<env>/` parameter reaches a function only at its next cold start
+  (`app/aws_params.py`): restart both functions before testing it, with the configuration update in
+  the deployment guide's
+  [AWS and the REANNZ batch](../../../documentation/resources/deployment-guide.md#aws-and-the-reannz-batch),
+  or a deploy.
+  A variable the function already has wins, so a value `template.yaml` sets (its `Globals`
+  environment, such as `WORKER_BACKEND` or `S3_BUCKET`, and each function's `WW_LAMBDA_ROLE`)
+  overrides an SSM parameter of the same name: change the template instead.
+* Deploying from a workstation, including the Windows ECR login trap: the "Setting up step 1"
+  table in the
+  [migration report](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
+
+## REANNZ cluster access
+
+What exists on the cluster and how Victor reaches it:
+[cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#reannz).
+
+* An agent never logs in to the cluster: REANNZ's rules for AI agents (from 2026-11-01) allow
+  supervised use only. Victor runs each command in OnDemand; the agent writes the commands and
+  reads what he pastes back, or checks the results through the API and the database.
+* The lease token and `HF_TOKEN` never pass through an agent. `ww_cache_models.sh` prompts for
+  the Hugging Face token itself.
+* `cluster/reannz/` scripts run from copies in the project's `bin/`: a change reaches the cluster
+  only when Victor copies it there, so give him the copy command with the change.
+* The check runs from Victor's `scrontab`, not `crontab`, which the login nodes refuse: one `#SCRON`
+  entry per environment, each run a small job on a compute node, which may call `sbatch`. The Slurm
+  controller keeps UTC, so 12:00 and 17:00 New Zealand daylight time are `0 4,23`; `squeue --me`
+  lists each entry pending with reason `BeginTime`. The entry:
+  [migration report](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
+* Moving the runs means changing `BATCH_CRON_INTERVAL_MINUTES` (the longest gap) in `/ww/dev/` and
+  `/ww/prod/`, and the stack's `QueueAlarmMinutes`, with them. A test that cannot wait submits
+  `ww_infer.sl` directly.
 
 ## Docker trap: a bind-mount source that does not exist
 

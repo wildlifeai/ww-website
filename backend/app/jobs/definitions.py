@@ -15,6 +15,7 @@ from typing import Any
 
 import structlog
 
+from app.jobs.inat_sync import sync_inat_job
 from app.jobs.store import (
     complete_phase,
     create_job,
@@ -27,10 +28,13 @@ from app.jobs.store import (
     start_phase,
     update_job,
     update_summary,
+    usual_batch_wait_minutes,
+    wait_in_words,
 )
 from app.schemas.job import EventType, JobStatus, ProgressEvent, ProgressPhase
 from app.services.db_utils import rows_of
 from app.services.notifications_service import emit_detection_notifications
+from app.services.object_store import archived_path
 
 logger = structlog.get_logger()
 
@@ -545,13 +549,15 @@ async def generate_manifest_job(job_id: str, params: dict):
         raise
 
 
-async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: dict):
+async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: dict, link_base: str = ""):
     """CamtrapDP package with the original photos (#328), saved privately behind a signed link.
 
     ``selection`` is an ``ExportSelection`` and ``caller`` an ``ExportCaller`` as dicts: a user's
-    token for the Download buttons, or an organisation id for an API key (#327). The work is in
+    token for the Download buttons, or an organisation id for an API key (#327). ``link_base`` is
+    the address the export was started on, for the API's signed download route (#462). The work is in
     ``domain/camtrapdp_export.py``. The ZIP is built in a temporary directory removed at the end,
-    after it is uploaded to the Azure Blob container ``CAMTRAPDP_EXPORT_CONTAINER``.
+    after it is uploaded to the object store (``OBJECT_STORE_BACKEND``: the Azure Blob container
+    ``CAMTRAPDP_EXPORT_CONTAINER`` today, or ``exports/`` in S3).
     """
     import tempfile
     from pathlib import Path
@@ -560,10 +566,15 @@ async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: d
     from app.domain import camtrapdp_export as export
 
     logger.info("job_start", job_type="export_camtrapdp_originals", job_id=job_id)
-    if not settings.AZURE_STORAGE_CONNECTION_STRING:
+    if not settings.object_store_configured:
         # Refuse before reading every original from Drive, not at the end.
         await update_job(job_id, status=JobStatus.FAILED, error="This server has no storage for exports. Try again later.")
-        logger.error("job_failed", job_type="export_camtrapdp_originals", job_id=job_id, error="AZURE_STORAGE_CONNECTION_STRING is not set")
+        logger.error(
+            "job_failed",
+            job_type="export_camtrapdp_originals",
+            job_id=job_id,
+            error=f"no {settings.OBJECT_STORE_BACKEND} object store configured",
+        )
         return
     await update_job(job_id, status=JobStatus.PROCESSING, progress=0.02, message="Reading the project's records…")
     sel = export.ExportSelection(**selection)
@@ -593,7 +604,7 @@ async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: d
                 )
                 await update_job(job_id, progress=0.92, message="Saving the export…")
                 filename = export.export_filename(sel.project_id)
-                url = await export.store_export(zip_path, job_id, filename, settings.CAMTRAPDP_EXPORT_CONTAINER)
+                url = await export.store_export(zip_path, job_id, filename, settings.CAMTRAPDP_EXPORT_CONTAINER, link_base)
     except export.ExportError as e:
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
         logger.warning("job_failed", job_type="export_camtrapdp_originals", job_id=job_id, error=str(e))
@@ -616,6 +627,15 @@ async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: d
     )
     logger.info("job_complete", job_type="export_camtrapdp_originals", job_id=job_id, photos=result.photos, missing=missing, bytes=result.photo_bytes)
     await _notify_export_ready(job_id, sel.project_id, msg)
+
+
+async def import_camtrapdp_job(
+    job_id: str, package_key: str, filename: str, user_id: str, org_id: str, annotation_mode: str = "final", run_ai: bool = False
+):
+    """Import an uploaded CamtrapDP package into a new project (#454): ``jobs/camtrapdp_import.py``."""
+    from app.jobs.camtrapdp_import import run_import
+
+    await run_import(job_id, package_key, filename, user_id, org_id, annotation_mode, run_ai)
 
 
 async def _notify_export_ready(job_id: str, project_id: str, body: str) -> None:
@@ -740,7 +760,7 @@ def unregistered_uploads(svc, candidates: list[dict]) -> list[dict]:
     seen: set[tuple[str, str, str]] = set()
     fresh: list[dict] = []
     for uf in candidates:
-        own = [("path", f"gdrive://{uf['file_id']}")]
+        own = [("path", archived_path(uf))]
         if uf.get("file_hash"):
             own.append(("hash", uf["file_hash"]))
         batch_keys = [(uf["deployment_id"], *k) for k in own]
@@ -764,7 +784,7 @@ def existing_media_keys(svc, candidates: list[dict]) -> set[tuple[str, str]]:
         hashes, paths = by_dep.setdefault(uf["deployment_id"], (set(), set()))
         if uf.get("file_hash"):
             hashes.add(uf["file_hash"])
-        paths.add(f"gdrive://{uf['file_id']}")
+        paths.add(archived_path(uf))
 
     keys: set[tuple[str, str]] = set()
     for dep in sorted(by_dep):
@@ -870,13 +890,20 @@ def build_pipeline_steps() -> list:
 
 
 async def auto_annotate_deployments(
-    deployment_ids: list[str], user_id: str | None = None, job_id: str | None = None, force: bool = False, media_ids: list[str] | None = None
-) -> None:
+    deployment_ids: list[str],
+    user_id: str | None = None,
+    job_id: str | None = None,
+    force: bool = False,
+    media_ids: list[str] | None = None,
+    pipeline: dict | None = None,
+) -> dict[str, str]:
     """Run the AI annotation pipeline on freshly-uploaded deployments (best-effort).
 
     Enqueued (fire-and-forget) by the upload job after media is registered, so species
     observations populate the Annotations grid without a manual trigger. Step set is
-    built from the enabled feature flags; failures are logged, never raised.
+    built from the enabled feature flags, or is ``pipeline``'s (``POST /api/pipeline/run``,
+    ``jobs/pipeline_run.py``); failures are logged and returned as ``{deployment: error}``,
+    never raised.
 
     ``run_pipeline`` scopes itself to unannotated media (idempotency guard), so re-runs
     on an already-annotated deployment are cheap no-ops. When ``job_id`` is given, progress is
@@ -885,10 +912,13 @@ async def auto_annotate_deployments(
     deployment finishes (and the stale-job reaper sees a heartbeat).
     """
     from app.domain.pipeline import run_pipeline
+    from app.jobs.pipeline_run import AnnotateRun
 
-    steps = build_pipeline_steps()
+    run = AnnotateRun.of(pipeline)
+    steps = run.steps
+    failed: dict[str, str] = {}
     if not steps:
-        return
+        return failed
 
     # Drop unresolved folder prefixes (e.g. "00000000") — they're not real deployments.
     deployment_ids = [d for d in deployment_ids if _is_uuid(d)]
@@ -956,13 +986,13 @@ async def auto_annotate_deployments(
                 await reflect_edge_deployment(dep_id)
                 await run_pipeline(
                     deployment_id=dep_id,
-                    steps=steps,
                     user_id=user_id,
                     on_step=_on_step if job_id else None,
                     on_progress=_on_progress if job_id else None,
                     on_start=_on_start,
                     force=force,
                     media_ids=media_ids,
+                    **run.run_kwargs(),
                 )
                 await emit_detection_notifications(dep_id)
                 # Chain DINOv3 embedding + clustering so "Group by Cluster" has data
@@ -972,8 +1002,10 @@ async def auto_annotate_deployments(
                 logger.info("auto_annotate_complete", deployment_id=dep_id)
             except Exception as exc:
                 logger.warning("auto_annotate_failed", deployment_id=dep_id, error=str(exc))
+                failed[dep_id] = str(exc)
             if job_id:
                 await update_job(job_id, progress=(i + 1) / total if total else 1.0)
+    return failed
 
 
 async def auto_embed_deployment(deployment_id: str, user_id: str | None = None) -> None:
@@ -1011,7 +1043,12 @@ async def auto_embed_deployment(deployment_id: str, user_id: str | None = None) 
 
 
 async def annotate_deployments_job(
-    job_id: str, deployment_ids: list[str], user_id: str | None = None, force: bool = False, media_ids: list[str] | None = None
+    job_id: str,
+    deployment_ids: list[str],
+    user_id: str | None = None,
+    force: bool = False,
+    media_ids: list[str] | None = None,
+    pipeline: dict | None = None,
 ) -> None:
     """Registered (ARQ-routable) AI job: annotate + embed a set of deployments.
 
@@ -1019,15 +1056,27 @@ async def annotate_deployments_job(
     set the upload job enqueues this and it runs on the GPU ``embedding-worker`` (the
     heavy ML image); with no Redis it falls back to running in-process. Either way it
     reports status to ``job_id`` so it appears in the user's Processing history.
+    ``POST /api/pipeline/run`` enqueues it too, with its own steps and settings as the
+    ``pipeline`` keyword (``jobs/pipeline_run.py``).
 
     The actual work (``run_pipeline`` per deployment + detection notifications + DINOv3
     embed/cluster) lives in :func:`auto_annotate_deployments`; this is the thin
     job-status wrapper around it. The job stays 'queued' until ``run_pipeline`` holds
-    its first deployment, which then marks it 'processing'.
+    its first deployment, which then marks it 'processing'. A deployment whose run
+    failed ends the job ``completed_with_errors`` with that error.
     """
     try:
-        await auto_annotate_deployments(deployment_ids, user_id=user_id, job_id=job_id, force=force, media_ids=media_ids)
-        await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message="AI analysis complete")
+        failed = await auto_annotate_deployments(deployment_ids, user_id=user_id, job_id=job_id, force=force, media_ids=media_ids, pipeline=pipeline)
+        if failed:
+            await update_job(
+                job_id,
+                status=JobStatus.COMPLETED_WITH_ERRORS,
+                progress=1.0,
+                message=f"AI analysis failed on {len(failed)} deployment(s)",
+                error=next(iter(failed.values())),
+            )
+        else:
+            await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message="AI analysis complete")
     except Exception as exc:
         logger.warning("annotate_deployments_job_failed", job_id=job_id, error=str(exc))
         await update_job(job_id, status=JobStatus.FAILED, error=str(exc))
@@ -1085,8 +1134,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
     )
 
     try:
-        from app.services.azure_storage import delete_blob, retrieve_blob
-        from app.services.google_drive import GoogleDriveService
+        from app.services.object_store import archive_service, delete_blob, retrieve_blob
 
         # Shared mutable state for heartbeat visibility
         last_event_ts = time.monotonic()
@@ -1261,7 +1309,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         # ── Phase 2: DRIVE UPLOAD ────────────────────────────
         await start_phase(job_id, ProgressPhase.DRIVE_UPLOAD)
 
-        drive = GoogleDriveService()
+        drive = archive_service()
         drive_total = len(files_with_bytes)
         drive_completed = 0
         last_event_ts = time.monotonic()
@@ -1379,7 +1427,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             {
                 "id": str(_uuid.uuid4()),
                 "deployment_id": uf["deployment_id"],
-                "file_path": f"gdrive://{uf['file_id']}",
+                "file_path": archived_path(uf),
                 "file_name": uf.get("filename") or "image.jpg",
                 "file_mediatype": "image/jpeg",
                 "timestamp": _normalize_exif_timestamp(uf.get("timestamp")),
@@ -1514,10 +1562,13 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         if _dep_ids and _steps and not _run_ai:
             logger.info("ai_pipeline_skipped_by_request", job_id=job_id, deployments=len(_dep_ids))
         pipeline_errors = 0
-        # Run the AI inline only on a single-container / dev image (no Redis worker).
-        # When REDIS_URL is set, the heavy AI is offloaded to the GPU worker (the
-        # `elif` branch below) so this CPU process never imports torch/SpeciesNet.
-        if _dep_ids and _steps and _run_ai and not settings.REDIS_URL:
+        # (AI job id, enqueue_job's route) when another job runs the AI, for the final message.
+        ai_queued: tuple[str, str] | None = None
+        # Run the AI inline only on a single-container / dev image (no GPU offload).
+        # With REDIS_URL set (the ARQ GPU worker) or WORKER_BACKEND=lambda (the REANNZ
+        # batch), the heavy AI is offloaded (the `elif` branch below) so this CPU
+        # process never imports torch/SpeciesNet.
+        if _dep_ids and _steps and _run_ai and not settings.gpu_offload_configured:
             await start_phase(job_id, ProgressPhase.AI_PIPELINE)
             # Record the resolved deployments so the Annotations grid can show a
             # "being processed" banner for them while this inline AI phase runs.
@@ -1597,7 +1648,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         # process. The upload itself is complete; AI is tracked as its own
         # Processing-history job. enqueue_job falls back to in-process if Redis is
         # unreachable, so this never silently drops the analysis. ──
-        elif _dep_ids and _steps and _run_ai and settings.REDIS_URL:
+        elif _dep_ids and _steps and _run_ai and settings.gpu_offload_configured:
             from datetime import timedelta  # noqa: PLC0415
 
             from app.jobs.dispatch import enqueue_job  # noqa: PLC0415
@@ -1620,13 +1671,14 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             # photos that arrive while it runs.
             ai_job_id, new_dep_ids, covered, following = await reserve_ai_job(_dep_ids, _user_id)
             if ai_job_id:
-                await enqueue_job(
+                route = await enqueue_job(
                     "annotate_deployments_job",
                     ai_job_id,
                     new_dep_ids,
                     _user_id,
                     _defer_by=timedelta(seconds=ANNOTATE_DEBOUNCE_SECONDS),
                 )
+                ai_queued = (ai_job_id, route)
                 follow_note = f", after the run already going (job {next(iter(following.values()))[:8]}) finishes" if following else ""
                 await emit_event(
                     job_id,
@@ -1644,6 +1696,8 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 # Everything is already covered — chain the dock onto the existing job so it
                 # still tracks the analysis to completion instead of enqueuing a duplicate.
                 existing_id = covered[_dep_ids[0]]
+                # The job it joins went where enqueue_job sends this one.
+                ai_queued = (existing_id, "batch" if settings.WORKER_BACKEND == "lambda" else "arq")
                 await emit_event(
                     job_id,
                     ProgressEvent(
@@ -1656,13 +1710,20 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                         ),
                     ),
                 )
-            await complete_phase(job_id, ProgressPhase.AI_PIPELINE)
+            # No complete_phase here: the AI has only been handed on, and an "ai_pipeline complete"
+            # line in the log read as if it had run (#432).
 
-        # ── Thumbnails when the AI does not run: they are its first step, so make them here ──
-        if thumbnails_need_their_own_job(_dep_ids, _steps, _run_ai):
+        # What the AI did, for the final message and the job's result (#432). An upload that did not
+        # run it says why in its log as well, which is what Processing history shows.
+        ai_result, ai_words = upload_ai_outcome(_dep_ids, _steps, _run_ai, ai_queued)
+        if ai_result["ai"] == "not_run":
+            await emit_event(job_id, ProgressEvent(type=EventType.PROGRESS, phase=ProgressPhase.AI_PIPELINE, message=f"⏭️ {ai_words}"))
+
+        # ── Thumbnails when the AI does not run soon: they are its first step, so make them here ──
+        if thumbnails_need_their_own_job(_dep_ids, _steps, _run_ai, ai_queued[1] if ai_queued else None):
             for _dep_id in _dep_ids:
                 await start_thumbnail_backfill(_dep_id, _user_id, delay_s=THUMBNAIL_DEBOUNCE_SECONDS)
-            logger.info("thumbnails_queued_without_ai", job_id=job_id, deployments=len(_dep_ids))
+            logger.info("thumbnails_queued_by_upload", job_id=job_id, deployments=len(_dep_ids), ai_route=ai_queued[1] if ai_queued else None)
 
         # ── Final status (Drive sync + AI pipeline done) ──────────────────
         job_data = await get_job(job_id)
@@ -1681,13 +1742,14 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 issue_parts.append(f"{pipeline_errors} AI error(s)")
             final_msg = f"⚠️ Done with issues — {uploaded_count} uploaded, {skipped_count} skipped, {', '.join(issue_parts)}"
         else:
-            final_msg = f"✅ Done — {drive_total} images synced to Drive, AI analysis complete"
+            final_msg = f"✅ Done: {drive_total} images synced to Drive, {ai_words}"
 
         await update_job(
             job_id,
             status=final_status,
             progress=1.0,
             message=final_msg,
+            result=ai_result,
         )
 
         logger.info(
@@ -1739,15 +1801,45 @@ THUMBNAIL_DEBOUNCE_SECONDS = 20
 _pending_thumbnails: dict[str, str] = {}
 
 
-def thumbnails_need_their_own_job(deployment_ids: list[str], steps: list, run_ai: bool) -> bool:
-    """An upload whose AI does not run (run_ai off, or no AI configured) still needs thumbnails.
+def thumbnails_need_their_own_job(deployment_ids: list[str], steps: list, run_ai: bool, ai_route: str | None = None) -> bool:
+    """Whether an upload makes its thumbnails itself instead of leaving them to the AI run.
 
-    They are the AI pipeline's first step (media_prep), so without this its photos would have
-    none, and the review grid would say "Processing…" with nothing running.
+    They are the AI pipeline's first step (media_prep). An upload whose AI does not run (run_ai
+    off, or no AI configured) has nothing else to make them, and one whose AI waits for the next
+    GPU run (``ai_route == "batch"``, AWS) would have them hours later. Either way the review grid
+    would say "Processing…" with nothing running. The run's media_prep then finds them made.
     """
     from app.config import settings
 
-    return bool(deployment_ids) and settings.FF_MEDIA_REGISTRY_ENABLED and not (steps and run_ai)
+    ai_runs_soon = bool(steps and run_ai) and ai_route != "batch"
+    return bool(deployment_ids) and settings.FF_MEDIA_REGISTRY_ENABLED and not ai_runs_soon
+
+
+def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queued: tuple[str, str] | None = None) -> tuple[dict[str, str], str]:
+    """What an upload's AI did (#432): the job's ``result``, and the words its final message ends with.
+
+    ``queued`` is ``(AI job id, enqueue_job's route)`` when another job runs the AI; without it
+    the AI ran in the upload job, unless one of the conditions for running it failed. The
+    ``result`` is ``{"ai": "ran"}``, ``{"ai": "queued", "ai_job_id": ...}`` or ``{"ai": "not_run",
+    "ai_reason": ...}``; the upload dock reads ``ai_reason``. A job on the GPU batch states the wait
+    as the dock does ("Waiting for the next GPU run, usually within 5 hours").
+    """
+    if not run_ai:
+        reason = "turned off for this upload"
+    elif not deployment_ids:
+        reason = "no photo matched a deployment"
+    elif not steps:
+        reason = "no AI step enabled"
+    elif queued:
+        ai_job_id, route = queued
+        wait = ""
+        if route == "batch":
+            usual = usual_batch_wait_minutes()
+            wait = f" for the next GPU run, usually within {wait_in_words(usual)}" if usual > 0 else " for the next GPU run"
+        return {"ai": "queued", "ai_job_id": ai_job_id}, f"AI analysis queued{wait} (job {ai_job_id[:8]})"
+    else:
+        return {"ai": "ran"}, "AI analysis complete"
+    return {"ai": "not_run", "ai_reason": reason}, f"AI not run ({reason})"
 
 
 async def start_thumbnail_backfill(deployment_id: str, user_id: str | None, delay_s: float = 0) -> str:
@@ -1757,8 +1849,25 @@ async def start_thumbnail_backfill(deployment_id: str, user_id: str | None, dela
     grid's "Processing…" covers that deployment while it waits and runs. A job still waiting for
     the deployment is reused; one that has started gets a follow-up, which picks up the photos it
     missed (the backfill only makes the thumbnails that are missing).
+
+    Under ``WORKER_BACKEND=lambda`` the job goes to the ``cpu`` function at once: a task left
+    running in this process stops when the invocation returns, so it would never start. Each
+    upload chunk then gets its own job, which is harmless for the same reason.
     """
+    from app.config import settings
     from app.jobs.runner import enqueue_local_job
+
+    if settings.WORKER_BACKEND == "lambda":
+        from app.jobs.dispatch import enqueue_job
+
+        job_id = await create_job(
+            user_id=user_id,
+            kind="media_prep",
+            label=f"Thumbnails for deployment {deployment_id[:8]}",
+            deployment_ids=[deployment_id],
+        )
+        await enqueue_job("backfill_thumbnails_job", job_id, deployment_id)
+        return job_id
 
     waiting = _pending_thumbnails.get(deployment_id)
     if waiting:
@@ -1899,11 +2008,113 @@ async def embeddings_backup_job(job_id: str):
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
+async def embed_deployments_job(job_id: str, deployment_ids: list[str], model_name: str | None = None):
+    """Embed and cluster several deployments' crops: the clustering that follows an annotate batch."""
+    logger.info("job_start", job_type="embed_deployments", job_id=job_id, deployments=len(deployment_ids))
+    await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05, message="Starting embedding…")
+    try:
+        from app.domain.wildlife_brain import embed_and_cluster_deployment
+
+        images = clusters = 0
+        for n, deployment_id in enumerate(deployment_ids):
+            result = await embed_and_cluster_deployment(deployment_id, model_name=model_name)
+            images += int(result.get("image_count") or 0)
+            clusters += int(result.get("clusters") or 0)
+            await update_job(job_id, progress=0.05 + 0.9 * (n + 1) / max(len(deployment_ids), 1))
+        await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"Embedded {images} crops → {clusters} clusters")
+    except Exception as e:
+        logger.error("job_failed", job_type="embed_deployments", job_id=job_id, error=str(e))
+        await update_job(job_id, status=JobStatus.FAILED, error=str(e))
+
+
+async def ingest_results_part_job(lease_id: str, job_id: str, part: int):
+    """Write one REANNZ results part's rows (``jobs/ingest.py``); the last part finishes the job."""
+    from app.jobs.ingest import INGEST_FAILED_MESSAGE, IngestError, ingest_results_part, ingest_stopped
+    from app.services.inference_cache import ContractMismatch
+
+    try:
+        outcome = await ingest_results_part(lease_id, job_id, int(part))
+        logger.info("job_complete", job_type="ingest_results_part", job_id=job_id, part=part, outcome=outcome)
+    except Exception as e:
+        # The part stays in the object store without its marker. A part that can never be
+        # written (missing, or another lease's or contract's) fails the job now; any other
+        # error is tried again by the scheduled tick (ingest.released_lease_decision) until
+        # BATCH_MAX_ATTEMPTS. Raised either way, so the dead-letter queue still records it.
+        logger.error("job_failed", job_type="ingest_results_part", job_id=job_id, part=part, error=str(e))
+        if isinstance(e, (IngestError, ContractMismatch)) or await ingest_stopped(lease_id, job_id, int(part), str(e)):
+            await update_job(job_id, status=JobStatus.FAILED, error=f"Results part {part} could not be written: {e}", message=INGEST_FAILED_MESSAGE)
+        else:
+            await update_job(job_id, message=f"Writing results stopped at part {part}; it will be tried again")
+        raise
+
+
+async def finalize_batch_job(lease_id: str, job_id: str):
+    """Finish a REANNZ batch job once the cluster has reported and every part is ingested."""
+    from app.jobs.ingest import finalize_if_complete
+
+    try:
+        await finalize_if_complete(lease_id, job_id)
+    except Exception as e:
+        logger.error("job_failed", job_type="finalize_batch", job_id=job_id, error=str(e))
+        await update_job(job_id, status=JobStatus.FAILED, error=f"The GPU batch results could not be finished: {e}")
+        raise
+
+
+def _label_check_tuning():
+    from app.config import settings
+    from app.domain.label_checks import Tuning
+
+    return Tuning(k=settings.LABEL_CHECK_NEIGHBOURS, min_examples=settings.LABEL_CHECK_MIN_EXAMPLES, odd_z=settings.LABEL_CHECK_ODD_Z)
+
+
+async def label_checks_job(job_id: str, project_id: str):
+    """Recompute a project's label checks from its DINOv3 fingerprints (#448); CPU only."""
+    from app.domain.label_check_runs import recompute_project
+    from app.services.supabase_client import create_service_client
+
+    logger.info("job_start", job_type="label_checks", job_id=job_id, project_id=project_id)
+    await update_job(job_id, status=JobStatus.PROCESSING, progress=0.1, message="Checking labels…")
+    try:
+        r = await asyncio.to_thread(recompute_project, create_service_client(), project_id, _label_check_tuning())
+        await update_job(
+            job_id,
+            status=JobStatus.COMPLETED,
+            progress=1.0,
+            message=f"{r.flagged} labels flagged for a second look",
+            result={"flagged": r.flagged, "written": r.written, "relabelled": r.relabelled, "deleted": r.deleted},
+        )
+    except Exception as e:
+        logger.error("job_failed", job_type="label_checks", job_id=job_id, error=str(e))
+        await update_job(job_id, status=JobStatus.FAILED, error=str(e))
+
+
+async def nightly_label_checks_job(job_id: str, since: str):
+    """Recompute the label checks of every project whose labels changed since ``since`` (#448)."""
+    from app.domain.label_check_runs import projects_with_changed_labels, recompute_project
+    from app.services.supabase_client import create_service_client
+
+    logger.info("job_start", job_type="nightly_label_checks", job_id=job_id)
+    await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05, message="Finding changed projects…")
+    try:
+        svc = create_service_client()
+        projects = await asyncio.to_thread(projects_with_changed_labels, svc, since)
+        flagged = 0
+        for n, project_id in enumerate(projects):
+            flagged += (await asyncio.to_thread(recompute_project, svc, project_id, _label_check_tuning())).flagged
+            await update_job(job_id, progress=0.05 + 0.9 * (n + 1) / len(projects))
+        message = f"{len(projects)} projects checked, {flagged} labels flagged"
+        await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=message, result={"projects": len(projects)})
+    except Exception as e:
+        logger.error("job_failed", job_type="nightly_label_checks", job_id=job_id, error=str(e))
+        await update_job(job_id, status=JobStatus.FAILED, error=str(e))
+
+
 JOBS = [
     convert_model_job,
     train_species_brain_job,
     generate_manifest_job,
     export_camtrapdp_originals_job,
+    import_camtrapdp_job,
     download_pretrained_job,
     download_github_pretrained_job,
     upload_drive_images_job,
@@ -1915,4 +2126,10 @@ JOBS = [
     reprocess_all_job,
     recompute_al_job,
     embeddings_backup_job,
+    embed_deployments_job,
+    ingest_results_part_job,
+    finalize_batch_job,
+    sync_inat_job,
+    label_checks_job,
+    nightly_label_checks_job,
 ]

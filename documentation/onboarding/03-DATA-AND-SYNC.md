@@ -24,7 +24,7 @@ a table has RLS policies for `INSERT`/`UPDATE` but only `GRANT SELECT … TO aut
 fail with *permission denied for table* even though the policy would have allowed the row.
 
 > [!CAUTION]
-> The schema, RLS policies, **and** table GRANTs are owned by the [`ww-backend`](https://github.com/wildlifeai/wildlife-watcher-backend)
+> The schema, RLS policies, **and** table GRANTs are owned by the [`ww-backend`](https://github.com/wildlifeai/ww-backend)
 > repo. The web app never alters them. To enable a new client-side write, add a `ww-backend`
 > migration that grants the privilege to `authenticated` **and** a matching RLS policy.
 > Example (observations): `GRANT INSERT, UPDATE ON public.observations TO authenticated;` plus a
@@ -76,25 +76,32 @@ photos as the user sees them; with the raw BMP on, the app doubles it for op5. A
 camera keeps its old values until its next deployment start. Ranges and the cost note live in
 `frontend/src/lib/burstCapture.ts`.
 
-Beside the burst, `detection_threshold_pct` (50 to 99, default 57, the camera's factory setting) is
-how confident the on-device model must be before a photo counts as a detection; the app writes it
-as op16 (ww-backend#246, ww-mobile-app#342). The input clamps to the column's CHECK range, which
-lives in `frontend/src/lib/detectionThreshold.ts`.
+Beside the burst, `detection_threshold_pct` (a whole percent, 50 to 99, default 57) is how
+confident the on-device model must be before a photo counts as a detection; the app writes it as
+op 16 (ww-backend#246, ww-mobile-app#342 and #524). What op 16 means on each firmware, and the
+firmware's own default: [AI-ARCHITECTURE](../resources/AI-ARCHITECTURE.md#the-contracts-that-must-never-break).
+The input clamps to the column's CHECK range, which lives in `frontend/src/lib/detectionThreshold.ts`.
 
 The same panel edits the capture flash (ww-backend#168, written as op34, op13, op35 and op36 by
 ww-mobile-app#282): `flash_mode` (default `off`, which also turns off the night IR for motion
 detection), `flash_led`, and for `time_of_day` a window stored as UTC minutes
 (`flash_window_start_minutes_utc`, `flash_window_minutes`, null for any other mode). The panel
 shows the window in the browser's timezone beside the UTC the camera runs on; the conversion is
-`frontend/src/lib/flashSettings.ts`. A save asks for the row back, because RLS turns a
-non-admin's update into 0 rows with no error.
+`frontend/src/lib/flashSettings.ts`. It also edits LoRaWAN (#524): `lorawan_required`, which the
+app's LoRaWAN Required tickbox writes too, and while it is on `lorawan_ping_minutes`, the check-in
+period the app writes as op 32 (ww-backend#408: 60 to 1440, default 240; ww-mobile-app#551). The
+panel offers 4, 6, 8, 12 or 24 hours, kept within The Things Network's 10 downlinks a day; the
+choices and the reason live in `frontend/src/lib/lorawanSettings.ts`. A save asks for the row
+back, because RLS turns a non-admin's update into 0 rows with no error
+(`frontend/src/lib/projectDefaults.ts`).
 
 Settings → ✎ Details edits a project's `name`, `description` and `website` as the signed-in user,
 through `frontend/src/lib/projectDetails.ts` (#288). The `projects` UPDATE policy allows a
 project_admin of the project or a ww_admin, so only they see the action, and the save asks for the
-row back in the same way. The columns have no length, format or uniqueness checks. A rename leaves
-the project's Google Drive folder under the old name: later uploads go to a new folder under the
-new name, once the cached folder id expires (24 h, or at once without Redis).
+row back in the same way. The columns have no length, format or uniqueness checks. On the Drive
+archive a rename leaves the project's folder under the old name: later uploads go to a new folder under the
+new name, once the cached folder id expires (24 h, or at once without Redis). S3 originals are keyed by
+project and deployment id, so a rename changes nothing there.
 
 Observation provenance fields (`source_type`, `review_status`, `reviewer_id`, `annotator_id`,
 `classification_method`) are written through one helper, `frontend/src/lib/observations.ts`, so
@@ -102,7 +109,7 @@ every surface records review state consistently. See [05-ANNOTATION-WORKFLOW](./
 
 Deleting photos soft-deletes their `media` rows only; their observations stay readable, because
 the `observations` read policy checks the deployment, not the photo. Every read that counts or
-lists observations (Realtime, the upload summary) goes through
+lists observations (the upload summary) goes through
 `frontend/src/lib/liveObservations.ts`, which drops observations on a deleted photo, keeps those
 with no photo unless asked not to, and pages past the 1,000-row cap (#198). Insights reads no
 observations: ww-backend's `insights_observation_counts` and `deployment_daily_counts` (#334)
@@ -136,11 +143,19 @@ The **service-role key is never exposed to the browser** — it stays in the bac
 
 ## Async job system
 
-Heavy tasks (Drive uploads, model conversion, pipeline runs) run as **in-process `asyncio`
-background tasks** — no Redis required for local dev. Container deploys can switch to ARQ + Redis
-via `jobs/worker.py`. When no Redis is reachable, enqueue logs
-`redis connection error … arq_enqueue_failed_fallback_local` and the job falls back to the
-in-process runner — expected noise in local dev, not a failure.
+`enqueue_job` (`backend/app/jobs/dispatch.py`) decides where each job runs. The job names are the
+constants in that file, `IN_PROCESS_JOBS` and `BATCH_JOBS`; this guide does not copy them.
+
+- **Azure** (`WORKER_BACKEND=local`, what production uses): with `REDIS_URL` set, as in
+  production, a job goes to the ARQ GPU worker (`jobs/worker.py`), except the `IN_PROCESS_JOBS`,
+  which run in the API process, so their settings belong on the API. Such a job can be cut off
+  when the API replica scales in. Without `REDIS_URL`, as in local dev, every
+  job is an in-process `asyncio` task. When no Redis is reachable, enqueue logs
+  `redis connection error … arq_enqueue_failed_fallback_local` and the job falls back to the
+  in-process runner: expected noise in local dev, not a failure.
+- **AWS** (`WORKER_BACKEND=lambda`, what dev uses since 2026-11-26): the `BATCH_JOBS` wait in `api_jobs` for the REANNZ batch, and
+  every other job goes to the `cpu` function
+  ([settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)).
 
 ```
 create_job() → queued → processing → completed
@@ -156,7 +171,14 @@ create_job() → queued → processing → completed
 | `failed` | error — details in `error` |
 
 - **Persistence**: in-memory dict (fast path) + async sync to the Supabase `api_jobs` table (durable).
-- **Crash recovery**: on boot, any `processing` jobs in Supabase are marked `failed`.
+- **Stale jobs**: a `queued` or `processing` job with no update for an hour is marked `failed` by
+  `reap_stale_jobs` (`jobs/store.py`), every 15 minutes from the API on Azure and from the scheduled
+  tick on Lambda. A job waiting for the REANNZ batch keeps its own limits. Nothing is failed at boot.
+- **Finished jobs**: the same run deletes a `completed`, `completed_with_errors` or `failed` job once
+  its `updated_at` is `FINISHED_JOB_RETENTION_DAYS` old (`delete_finished_jobs`, `jobs/store.py`), so
+  Processing history goes back that far. The retention is ww-backend's contract
+  ([`DATABASE_REFERENCE.md`](https://github.com/wildlifeai/ww-backend/blob/dev/documentation/resources/DATABASE_REFERENCE.md),
+  Other tables, `api_jobs`); open jobs and lock rows are never deleted.
 - **Frontend**: polls `GET /api/jobs/{id}` (~2s); responses carry ordered `events[]` for incremental
   UI updates. The global `UploadContext` keeps progress alive across navigation via `ProgressDock`.
 
@@ -167,16 +189,16 @@ Dragging camera images into the website runs this end-to-end. There is one uploa
 button, Home and the three-step guide all link there. (Until Sep 2026 two uploaders coexisted, a
 modal opened from the header and the older `AnalyseImages` page behind `/upload-data`; they had
 drifted, and the modal was too small for the triage step, so both were folded into the page.)
-**Images always sync to Google Drive**, the old "Sync to Google Drive" toggle was removed; Drive is
-the default long-term store. AI analysis runs after upload by default and can be switched off per
+**Images are always archived**, the old "Sync to Google Drive" toggle was removed: to Google Drive by
+default, or to S3 under `ARCHIVE_BACKEND=s3`. AI analysis runs after upload by default and can be switched off per
 upload (`run_ai`); for CamtrapDP imports it is opt-in. Thumbnails are the AI pipeline's first step,
 so an upload whose AI does not run (switched off, or no AI configured) starts the thumbnails job
 itself, one per deployment, which the upload's chunks share (`start_thumbnail_backfill`).
 
 > [!IMPORTANT]
-> Media rows are created **inside the Drive job, only for files bound to a deployment**. Two
+> Media rows are created **inside the upload job, only for files bound to a deployment**. Two
 > consequences drive the client design below: photos without a deployment are never stored anywhere,
-> and a disabled/broken Drive backend means *nothing* is stored. The planned fix is
+> and a disabled or broken archive (Drive or S3) means *nothing* is stored. The planned fix is
 > [decoupled-upload-pipeline-spec](../development%20reports/decoupled-upload-pipeline-spec.md)
 > (media rows at ingest + resumable backup sync).
 
@@ -252,7 +274,8 @@ where creating its deployment collided with the row the list was about to show.
 
 - a batch request throws → `failedFiles` + `uploadError` (per-batch catch in `startUpload`);
 - the server refuses storage → the response's `drive_upload.enabled === false`
-  (e.g. `GOOGLE_DRIVE_ENABLED` unset → `reason: "server_disabled"`) is logged as an error and
+  (nowhere to archive, `settings.archive_enabled` false, e.g. `GOOGLE_DRIVE_ENABLED` unset →
+  `reason: "server_disabled"`) is logged as an error and
   fails the run. Production ran exactly this way for weeks while the dock showed a green tick
   (Jul 2026), the incident this branch guards against;
 - the server took the batch but could not start its Drive job → `drive_upload.status === "error"`
@@ -277,17 +300,26 @@ with a fresh Supabase client after an HTTP/2 `ConnectionTerminated` (`routers/ex
 POST /api/exif/parse  → parse EXIF, drop WW500 test photos (domain/exif.py is_test_photo,
                         counted as `test_photos_skipped` in the response and the job summary),
                         bind deployment (EXIF Deployment_ID, else card-folder prefix;
-                        `deployment_id_source` says which), buffer bytes to Azure blob store,
-                        enqueue upload_drive_images_job
+                        `deployment_id_source` says which), buffer bytes in the object store
+                        (OBJECT_STORE_BACKEND), enqueue upload_drive_images_job
 upload_drive_images_job:
   DOWNLOAD → PREPROCESS (rename/sort into project/deployment folders)
-  → DRIVE_UPLOAD     google_drive.upload_analysis_images — hash-dedup skips files already in Drive
-  → REGISTER MEDIA   insert `media` rows (file_path = gdrive://<id>, file_hash) so images appear in
-                      the Annotations grid and the pipeline has something to run on
+  → DRIVE_UPLOAD     the archive (object_store.archive_service, ARCHIVE_BACKEND): Drive by default,
+                      hash-dedup skips files already there; or S3 under originals/
+  → REGISTER MEDIA   insert `media` rows (file_path = gdrive://<id> or s3://..., file_hash) so images
+                      appear in the Media grid and the pipeline has something to run on
                       (EXIF timestamps are normalised "YYYY:MM:DD HH:MM:SS" → ISO before insert —
                        raw EXIF is rejected by Postgres and would silently create 0 media rows)
-  → AUTO-ANNOTATE    enqueue auto_annotate_deployments (the AI pipeline, async) — see 04-AI-PIPELINE
-  → CLEANUP          delete the Azure blobs; job completes
+  → CLEANUP          delete the buffered objects
+  → AI PIPELINE      run it in this job when no GPU offload is configured, else reserve or join the
+                      deployment's `ai_pipeline` job and hand it on (ARQ worker, or the REANNZ batch
+                      under WORKER_BACKEND=lambda); see 04-AI-PIPELINE
+  → DONE             the final message ends with what the AI did, also the job's `result`
+                      (upload_ai_outcome, #432): "AI analysis complete" (ran in this job),
+                      "AI analysis queued (job <id>)", on the batch "AI analysis queued for the next
+                      GPU run, usually within <wait> (job <id>)" with the dock's wait (batchWait.ts),
+                      or "AI not run (<reason>)": turned off for this upload, no photo matched a
+                      deployment, or no AI step enabled. A Drive or AI error ends "Done with issues"
 ```
 
 ### Backend environment requirements (per environment)
@@ -296,9 +328,12 @@ upload_drive_images_job:
 |-----|-------|
 | `GOOGLE_DRIVE_ENABLED` | Defaults to **`False`** — unset means the API parses EXIF, stores **nothing**, and reports `enabled: false`. |
 | `GOOGLE_DRIVE_FOLDER_ID` | Root Drive folder for that environment's archive. |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | ACA secret `google-sa-json`. The Drive folder must be shared (**Editor**) with the service-account email or uploads 404 at write time. |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | ACA secret `google-sa-json` on Azure; `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` in SSM on AWS, to read `gdrive://` originals. The Drive folder must be shared (**Editor**) with the service-account email or uploads 404 at write time. |
 
-Both ACA apps have all three since **2026-07-26** (prod was missing all of them — the root cause of
+These are the Drive archive's. Under `ARCHIVE_BACKEND=s3` the archive needs only `S3_BUCKET`
+([AWS settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)).
+
+`ww-backend` has all three since **2026-07-26** (prod was missing all of them, the root cause of
 "empty `media` table in production"). Dev and prod currently share one service account
 (`ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`); a prod-only account is planned
 so key rotation can't take down both.
@@ -325,7 +360,7 @@ instant in the **deployment's** timezone at display time.
   schema (display-only; `media.timestamp` stays UTC). It is **app-populated** (no DB trigger):
   `resolve_timezone(lat, lon)` in [`domain/photo_preprocessing.py`](../../backend/app/domain/photo_preprocessing.py)
   derives it from the deployment's GPS via `timezonefinder`. CamtrapDP import sets it automatically.
-  The app creates deployments without one, so My Data and Annotations fill it on first view:
+  The app creates deployments without one, so the Insights and Media pages fill it on first view:
   `useFilledTimezones` sends the shown deployments that have none to
   `POST /api/deployments/fill-timezones`, which stores the zone of each one the caller can see that
   has coordinates, and merges the answer in (#309). `POST /api/deployments/backfill-timezones` does
@@ -353,4 +388,4 @@ instant in the **deployment's** timezone at display time.
 
 - **Storage buckets**: `firmware`, `ai-models` (private); `media-renditions` (public — thumbnails/previews, see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
 - **Auth providers**: GitHub + Google OAuth.
-- **Realtime**: enable on `lorawan_parsed_messages` for live mobile updates.
+- **Realtime**: `lorawan_messages` and `lorawan_parsed_messages` in the `supabase_realtime` publication (ww-backend migration `20260711043000`), for the website's Realtime page.

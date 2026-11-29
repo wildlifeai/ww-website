@@ -3,18 +3,22 @@
 """An in-memory stand-in for the PostgREST calls the public API makes, for scoping tests.
 
 It evaluates ``select`` with embeds (``name!inner(...)``, nested), filters on the table or on
-an embed (``projects.organisation_id``), ``or_`` on the table, ``order`` (also
+an embed (``projects.organisation_id``), ``or_`` and ``not_`` on the table, ``order`` (also
 ``foreign_table``), ``range``, ``limit`` and ``count="exact"``, as PostgREST does for these
 cases: a filter on an embed trims that embed, and drops the parent row only when the embed is
 ``!inner``. Two timestamps with a zone compare as instants, as ``timestamptz`` does. ``update``
-and ``upsert`` are enough for the API key and job stores; ``insert`` and ``delete`` return the
+is enough for the API key and job stores, and ``upsert`` takes a row or a list and matches on
+``on_conflict`` (``id`` by default); ``insert`` and ``delete`` return the
 rows they wrote, as supabase-py asks for by default. Like PostgREST, a read returns at most
-``max_rows`` (1,000) rows, so a read that does not page stops there in a test too.
+``max_rows`` (1,000) rows, so a read that does not page stops there in a test too. A database
+function is ``rpcs[name](params)``, a stand-in the test gives, and each call is kept in ``calls``.
 
 A column the table does not have fails the test, so a query naming a column that is not in
 ww-backend's schema is caught here and not in production. ``COLUMNS`` lists the columns of
 each table the API reads, from ww-backend dev's supabase/schema.sql (10 Oct 2026; the cluster
-and observation provenance columns 25 Oct 2026).
+and observation provenance columns 25 Oct 2026; ``embedding_runs``, observation_events and
+annotation_runs 22 Nov 2026; deployment_moves 26 Nov 2026; media file_name, file_mediatype
+and uploaded_by 27 Nov 2026).
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ import copy
 import re
 from datetime import datetime
 from types import SimpleNamespace
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 COLUMNS = {
     "projects": {"id", "name", "organisation_id", "gbif_dataset_key", "deleted_at", "created_at"},
@@ -41,8 +45,9 @@ COLUMNS = {
         "created_at",
     },
     "deployment_statuses": {"id", "value"},
+    "deployment_moves": {"id", "deployment_id", "from_project_id", "to_project_id", "moved_by", "moved_at"},
     "devices": {"id", "name", "bluetooth_id", "device_eui", "organisation_id", "deleted_at", "created_at"},
-    "media": {"id", "deployment_id", "file_path", "timestamp", "deleted_at", "created_at"},
+    "media": {"id", "deployment_id", "file_path", "file_name", "file_mediatype", "timestamp", "uploaded_by", "deleted_at", "created_at"},
     "observations": {
         "id",
         "deployment_id",
@@ -64,6 +69,7 @@ COLUMNS = {
         "annotator_id",
         "deleted_at",
         "created_at",
+        "updated_at",
         "observation_level",
         "classified_by",
         "classification_timestamp",
@@ -72,8 +78,64 @@ COLUMNS = {
         "confidence",
         "embedding_run_id",
         "cluster_id",
+        "observation_event_id",
+        # The box and its crop (#449).
+        "bbox_x",
+        "bbox_y",
+        "bbox_w",
+        "bbox_h",
+        "crop_url",
     },
-    "media_embeddings": {"media_id", "deployment_id", "embedding_run_id", "cluster_id", "cluster_confidence", "is_outlier", "created_at"},
+    "observation_events": {
+        "id",
+        "deployment_id",
+        "taxon_id",
+        "start_time",
+        "end_time",
+        "event_duration_seconds",
+        "media_count",
+        "primary_media_id",
+        "review_status",
+        "confidence",
+        "empty_event_score",
+        "trigger_type",
+        "created_by",
+        "validated_by",
+        "deleted_at",
+        "created_at",
+    },
+    "annotation_runs": {"id", "deployment_id", "run_type", "model_id", "config", "started_at", "completed_at", "observation_count", "created_by"},
+    "media_embeddings": {
+        "media_id",
+        "deployment_id",
+        "embedding_run_id",
+        "cluster_id",
+        "cluster_confidence",
+        "is_outlier",
+        "embedding",
+        "embedding_model",
+        "created_at",
+    },
+    # 46_media_assets.sql, 27 Nov 2026 (#449).
+    "media_assets": {"media_id", "storage_provider", "storage_key", "thumbnail_url", "preview_url", "animal_crop_url", "created_at"},
+    # 60_label_checks.sql, 27 Nov 2026 (#448).
+    "label_checks": {
+        "id",
+        "observation_id",
+        "project_id",
+        "kind",
+        "score",
+        "other_scientific_name",
+        "other_taxon_id",
+        "reference",
+        "embedding_run_id",
+        "label_scientific_name",
+        "computed_at",
+        "checked_by",
+        "checked_at",
+        "outcome",
+    },
+    "embedding_runs": {"id", "deployment_id", "model_name", "status", "created_at"},
     "cluster_assignments": {
         "id",
         "deployment_id",
@@ -88,9 +150,39 @@ COLUMNS = {
         "confirmed_at",
         "created_at",
     },
-    "taxa": {"id", "scientific_name", "common_name", "conservation_status", "invasive_status", "created_at"},
+    # The lineage columns (rank to species) from 34a_taxa.sql, 27 Nov 2026 (#450).
+    "taxa": {
+        "id",
+        "scientific_name",
+        "common_name",
+        "rank",
+        "kingdom",
+        "phylum",
+        "class",
+        "order_name",
+        "family",
+        "genus",
+        "species",
+        "conservation_status",
+        "invasive_status",
+        "created_at",
+    },
     "lorawan_messages": {"id", "device_eui", "device_id", "deployment_id", "raw_payload", "received_at"},
-    "lorawan_parsed_messages": {"id", "lorawan_message_id", "device_id", "battery_level", "sd_card_used_capacity", "model_output"},
+    "lorawan_parsed_messages": {
+        "id",
+        "lorawan_message_id",
+        "device_id",
+        "battery_level",
+        "battery_mv",
+        "sd_free_pct",
+        "temperature_c",
+        "self_test_bits",
+        "last_reset_reason",
+        "reset_count",
+        "hours_since_reset",
+        "ai_failures",
+        "model_output",
+    },
     "api_keys": {"id", "organisation_id", "name", "key_hash", "key_prefix", "scopes", "expires_at", "last_used_at", "revoked_at", "created_at"},
     "api_jobs": {"id", "status", "job_data", "created_at", "updated_at"},
     "user_roles": {"id", "user_id", "role", "scope_type", "scope_id", "expires_at", "is_active", "deleted_at", "created_at"},
@@ -104,6 +196,8 @@ RELATIONS = {
     ("devices", "deployments"): ("deployments", "id", "device_id", False),
     ("media", "deployments"): ("deployments", "deployment_id", "id", True),
     ("media", "observations"): ("observations", "id", "media_id", False),
+    ("media", "media_assets"): ("media_assets", "id", "media_id", True),
+    ("observations", "media"): ("media", "media_id", "id", True),
     ("lorawan_messages", "deployments"): ("deployments", "deployment_id", "id", True),
     ("lorawan_messages", "lorawan_parsed_messages"): ("lorawan_parsed_messages", "id", "lorawan_message_id", False),
 }
@@ -157,6 +251,7 @@ class Query:
         self.orders: dict[str, list[tuple[str, bool, Optional[bool]]]] = {}
         self.offset, self.limit_n = 0, None
         self.mode, self.payload = "select", None
+        self.negate_next = False
 
     # ── builders ──
     def select(self, columns: str = "*", count: Optional[str] = None):
@@ -164,12 +259,12 @@ class Query:
         self.count = count == "exact"
         return self
 
-    def update(self, payload: dict):
+    def update(self, payload: dict, *, returning: Any = None):
         self.mode, self.payload = "update", payload
         return self
 
-    def upsert(self, payload: dict):
-        self.mode, self.payload = "upsert", payload
+    def upsert(self, payload, on_conflict: str = "id"):
+        self.mode, self.payload, self.on_conflict = "upsert", payload, on_conflict
         return self
 
     def insert(self, payload):
@@ -180,7 +275,15 @@ class Query:
         self.mode = "delete"
         return self
 
+    @property
+    def not_(self):
+        """Negates the next filter, as postgrest-py's ``not_`` does."""
+        self.negate_next = True
+        return self
+
     def _filter(self, path: str, op: str, value: Any):
+        if self.negate_next:
+            op, self.negate_next = f"not.{op}", False
         self.filters.append((path, op, value))
         return self
 
@@ -266,13 +369,19 @@ class Query:
 
     def execute(self):
         if self.mode == "upsert":
+            # A row matching every ``on_conflict`` column is updated, else one is added.
             rows = self.db.tables.setdefault(self.table, [])
-            existing = next((r for r in rows if r["id"] == self.payload["id"]), None)
-            if existing:
-                existing.update(copy.deepcopy(self.payload))
-            else:
-                rows.append(copy.deepcopy(self.payload))
-            return SimpleNamespace(data=[self.payload], count=None)
+            keys = [k.strip() for k in self.on_conflict.split(",")]
+            for item in self.payload if isinstance(self.payload, list) else [self.payload]:
+                existing = next((r for r in rows if all(r.get(k) == item.get(k) for k in keys)), None)
+                if existing:
+                    existing.update(copy.deepcopy(item))
+                else:
+                    if "id" not in item:
+                        self.db.next_id += 1
+                        item = {"id": f"new-{self.db.next_id}", **item}
+                    rows.append(copy.deepcopy(item))
+            return SimpleNamespace(data=self.payload if isinstance(self.payload, list) else [self.payload], count=None)
         if self.mode == "update":
             for column in self.payload:
                 _check_column(self.table, column)
@@ -360,6 +469,8 @@ def _instants(actual: Any, value: Any) -> tuple[Any, Any]:
 
 
 def _test(row: dict, table: str, column: str, op: str, value: Any) -> bool:
+    if op.startswith("not."):
+        return not _test(row, table, column, op[4:], value)
     if "->>" in column:  # job_data->>user_id
         col, key = column.split("->>")
         actual = (row.get(col) or {}).get(key)
@@ -373,18 +484,21 @@ def _test(row: dict, table: str, column: str, op: str, value: Any) -> bool:
     if actual is None:
         return False
     actual, value = _instants(actual, value)
-    if op == "eq":
-        return actual == value if isinstance(actual, datetime) else str(actual) == str(value)
+    if op in ("eq", "neq"):  # NULL is neither equal nor unequal, so neq drops it too (above)
+        same = actual == value if isinstance(actual, datetime) else str(actual) == str(value)
+        return same if op == "eq" else not same
     return {"gte": actual >= value, "lte": actual <= value, "gt": actual > value, "lt": actual < value}[op]
 
 
 class FakeDB:
     """``create_service_client()`` for tests: ``FakeDB(tables).client``."""
 
-    def __init__(self, tables: dict[str, list[dict]], max_rows: int = 1000):
+    def __init__(self, tables: dict[str, list[dict]], max_rows: int = 1000, rpcs: Optional[dict[str, Callable[[dict], Any]]] = None):
         self.tables = {name: [dict(r) for r in rows] for name, rows in tables.items()}
         self.requests: list[SimpleNamespace] = []
         self.writes: list[SimpleNamespace] = []
+        self.calls: list[tuple[str, dict]] = []
+        self.rpcs = rpcs or {}
         self.max_rows = max_rows
         self.next_id = 0
 
@@ -394,6 +508,12 @@ class FakeDB:
     def table(self, name: str) -> Query:
         assert name in COLUMNS, f"unknown table {name}"
         return Query(self, name)
+
+    def rpc(self, name: str, params: dict) -> SimpleNamespace:
+        """``rpc(name, params).execute()``: what the test's stand-in returns, as PostgREST's body."""
+        assert name in self.rpcs, f"no stand-in for the function {name}"
+        self.calls.append((name, copy.deepcopy(params)))
+        return SimpleNamespace(execute=lambda: SimpleNamespace(data=copy.deepcopy(self.rpcs[name](params)), count=None))
 
     def client(self) -> "FakeDB":
         return self

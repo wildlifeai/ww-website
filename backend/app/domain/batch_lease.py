@@ -1,0 +1,538 @@
+# Copyright (c) 2026
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The REANNZ batch: what is queued, leasing it to the cluster, and where its results go.
+
+GPU jobs dispatched under ``WORKER_BACKEND=lambda`` wait in ``api_jobs`` with a
+``job_data.dispatch`` record (``jobs/dispatch.py``). The cluster's cron asks
+:func:`pending_summary`, its Slurm job takes work with :func:`claim`, reports with
+:func:`heartbeat`, uploads results parts (:func:`part_target`, :func:`store_part`),
+announces each (:func:`part_complete`, which starts ingest) and ends with :func:`finish`.
+
+State lives where no stale copy can overwrite it:
+
+- the lease is a ``services.locks`` lease row, renewed by heartbeats and released by
+  :func:`finish`; an expired one is requeued by the reaper (``jobs/store.py``);
+- each job's row gets ``status = processing`` and ``job_data.lease = {"id": ...}`` once, at claim;
+- parts and their progress are objects under ``results/{lease}/{job}/`` in the object store:
+  the part, a ``.attempt`` and a ``.ingested`` marker per part, ``_done.json`` from the
+  cluster and ``_finalized`` once the job is complete (``jobs/ingest.py``).
+
+The cluster never gets a database credential and never fetches a URL a user could have
+written: an original in its own S3 folder (``media_resolver.in_own_folder``) comes as a
+presigned GET, everything else through ``/api/worker/lease/{id}/media/{media_id}``, which
+resolves through the SSRF-guarded resolver and, on S3, redirects to a copy when the original
+is too large for Lambda's answer.
+
+A cluster that asks for a ``paged`` lease gets each job's ``items_total`` instead of its
+``items`` and reads them a part at a time from :func:`items_page`, signed just before use: at
+1.5 to 3 KB a presigned URL, a job of 2,000 to 4,000 photos (a job goes whole into a lease)
+passes Lambda's 6 MB answer, and a URL signed at claim can expire before a late part of a long
+job is downloaded. The photos of a paged job are kept at ``results/{lease}/{job}/_items.json``,
+because the job's own query would no longer return the photos ingest has already annotated. A
+cluster that does not ask gets today's manifest.
+
+An annotate job's photos are leased burst by burst (``burst_evidence.group_bursts``, the grouper
+evidence fusion runs on each part at ingest), and :func:`items_page` ends a page between two
+bursts, so no burst is fused in two halves (#531). The cluster already reads the next page from
+where the last one ended, so a shorter page needs no change on its side; only a burst longer than
+a part is still cut at the part size.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any, Optional
+
+import structlog
+
+from app.config import settings
+from app.domain.media_resolver import MediaRef, ServedMedia, in_own_folder, original_projects, serve_media
+from app.jobs.store import batch_lease_name, patch_job_data
+from app.schemas.job import JobStatus
+from app.services import object_store
+from app.services.db_utils import rows_of
+from app.services.inference_cache import INFERENCE_CONTRACT
+from app.services.supabase_client import create_service_client
+
+if TYPE_CHECKING:
+    from app.jobs.pipeline_run import AnnotateRun
+
+logger = structlog.get_logger()
+
+# Seconds of L4 time budgeted per photo for the Slurm --time (twice the measured 1.5 s).
+SECONDS_PER_PHOTO_BUDGET = 3
+PART_UPLOAD_TTL_SECONDS = 900
+PART_CONTENT_TYPE = "application/gzip"
+# Photos in one items page. A presigned item is 1.5 to 3 KB, most of it the Lambda role's
+# session token, so a page stays at 3 MB at most, half of Lambda's 6 MB answer.
+ITEMS_PAGE_MAX = 1000
+
+
+class LeaseError(Exception):
+    """The lease is unknown or no longer held, or the job or media is not part of it."""
+
+
+# ── keys in the object store ─────────────────────────────────────────
+
+
+def part_key(lease_id: str, job_id: str, part: int) -> str:
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/part-{int(part):04d}.jsonl.gz"
+
+
+def ingested_key(lease_id: str, job_id: str, part: int) -> str:
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/part-{int(part):04d}.ingested"
+
+
+def attempt_key(lease_id: str, job_id: str, part: int) -> str:
+    """The part's latest ingest try: its number and when it was queued, started or stopped (``jobs/ingest.py``)."""
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/part-{int(part):04d}.attempt"
+
+
+def done_key(lease_id: str, job_id: str) -> str:
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/_done.json"
+
+
+def finalized_key(lease_id: str, job_id: str) -> str:
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/_finalized"
+
+
+def items_key(lease_id: str, job_id: str) -> str:
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/_items.json"
+
+
+# ── reading the queue ────────────────────────────────────────────────
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _batch_rows(status: JobStatus) -> list[dict]:
+    """``api_jobs`` rows of the batch in ``status``, oldest first. Blocking."""
+    client = create_service_client()
+    resp = (
+        client.table("api_jobs")
+        .select("id, status, job_data, created_at")
+        .eq("status", status.value)
+        .eq("job_data->dispatch->>backend", "batch")
+        .order("created_at")
+        .execute()
+    )
+    return rows_of(resp)
+
+
+def _ready(row: dict, now: datetime) -> bool:
+    """Past its debounce (``not_before``), so later upload chunks have joined it (#284)."""
+    dispatch = (row.get("job_data") or {}).get("dispatch") or {}
+    return str(dispatch.get("not_before") or "") <= now.isoformat()
+
+
+def _job_deployments(dispatch: dict) -> list[str]:
+    """The deployments a batch job covers, from its arguments."""
+    args = dispatch.get("args") or []
+    name = dispatch.get("name")
+    if name == "annotate_deployments_job" or name == "embed_deployments_job":
+        return [d for d in (args[0] if args else []) if d]
+    return [args[0]] if args and args[0] else []
+
+
+def _count_media(deployment_ids: list[str]) -> int:
+    """Photos in the deployments, an upper bound on the work (some may be annotated already). Blocking."""
+    if not deployment_ids:
+        return 0
+    resp = (
+        create_service_client()
+        .table("media")
+        .select("id", count="exact", head=True)  # pyright: ignore[reportArgumentType]
+        .in_("deployment_id", deployment_ids)
+        .is_("deleted_at", "null")
+        .execute()
+    )
+    return int(getattr(resp, "count", 0) or 0)
+
+
+def _estimate_photos(dispatch: dict) -> int:
+    kwargs = dispatch.get("kwargs") or {}
+    args = dispatch.get("args") or []
+    media_ids = kwargs.get("media_ids") or (args[3] if dispatch.get("name") == "annotate_deployments_job" and len(args) > 3 else None)
+    if media_ids:
+        return len(media_ids)
+    return _count_media(_job_deployments(dispatch))
+
+
+async def pending_summary() -> dict:
+    """What the cron needs: whether to submit a Slurm job, which image, and for how long."""
+
+    def _run() -> dict:
+        now = _now()
+        rows = [r for r in _batch_rows(JobStatus.QUEUED) if _ready(r, now)]
+        photos = sum(_estimate_photos((r.get("job_data") or {}).get("dispatch") or {}) for r in rows)
+        oldest = min((str((r.get("job_data") or {}).get("dispatch", {}).get("queued_at") or "") for r in rows), default="")
+        oldest_minutes = (now - datetime.fromisoformat(oldest)).total_seconds() / 60 if oldest else 0.0
+        submit = bool(rows) and (photos >= settings.BATCH_MIN_PHOTOS or oldest_minutes >= settings.BATCH_MAX_WAIT_MINUTES)
+        minutes = 10 + math.ceil(photos * SECONDS_PER_PHOTO_BUDGET / 60)
+        return {
+            "jobs": len(rows),
+            "photos": photos,
+            "oldest_minutes": round(oldest_minutes, 1),
+            "submit": submit,
+            "image": settings.GPU_IMAGE,
+            "time_limit_minutes": max(20, min(minutes, 6 * 60)),
+            "contract": INFERENCE_CONTRACT,
+        }
+
+    return await asyncio.to_thread(_run)
+
+
+# ── building a lease ─────────────────────────────────────────────────
+
+
+def _media_item(lease_id: str, media: dict, projects: dict[str, frozenset[str]]) -> dict:
+    """Where the cluster fetches one original: a presigned GET for an S3 original in its own
+    folder (``projects``: :func:`original_projects`), else the API, which answers any other
+    ``s3://`` path as a missing original."""
+    item = {"media_id": media["id"], "deployment_id": media.get("deployment_id")}
+    path = str(media.get("file_path") or "")
+    deployment_id = str(media.get("deployment_id") or "")
+    if in_own_folder(path, deployment_id, projects.get(deployment_id, frozenset())):
+        bucket, key = object_store.parse_s3_path(path)
+        item["url"] = object_store.presign_get(key, settings.BATCH_LEASE_MINUTES * 60, bucket=bucket)
+    else:
+        item["path"] = f"/api/worker/lease/{lease_id}/media/{media['id']}"
+    return item
+
+
+def _public_rendition(url: str) -> bool:
+    return url.startswith(f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/public/")
+
+
+def _crop_item(lease_id: str, crop: dict) -> dict:
+    item = {"media_id": crop["id"], "deployment_id": crop.get("deployment_id")}
+    if _public_rendition(str(crop.get("crop_url") or "")):
+        item["url"] = crop["crop_url"]
+    else:
+        item["path"] = f"/api/worker/lease/{lease_id}/media/{crop['id']}?crop=1"
+    return item
+
+
+async def _items(lease_id: str, kind: Optional[str], sources: list[dict]) -> list[dict]:
+    """The manifest items of a job's photos (``_annotate_work``, ``_embed_work``), URLs signed now."""
+    if kind == "embed":
+        return [_crop_item(lease_id, s) for s in sources]
+    in_s3 = {str(s.get("deployment_id") or "") for s in sources if str(s.get("file_path") or "").startswith("s3://")}
+    try:
+        projects = await original_projects(in_s3) if in_s3 else {}
+    except Exception as exc:  # noqa: BLE001 - the API route checks each original again
+        logger.warning("batch_lease_folders_unread", lease_id=lease_id, error=str(exc))
+        projects = {}
+    return [_media_item(lease_id, s, projects) for s in sources]
+
+
+def _annotate_config(run: AnnotateRun) -> dict:
+    """The settings the cluster's models need, as ``run_pipeline`` will use them for ``run`` at ingest."""
+    from app.domain.pipeline import DetectionCutoffs
+
+    config: dict[str, Any] = {"confidence_threshold": run.confidence_threshold}
+    config.update(DetectionCutoffs.from_config(run.config).as_config())
+    config["per_detection"] = settings.FF_PER_CROP_CLASSIFY_ENABLED
+    config["bioclip_rank"] = run.config.get("bioclip_rank", settings.BIOCLIP_RANK)
+    config["bioclip_labels"] = run.config.get("bioclip_labels")
+    return config
+
+
+def _burst_sources(media: list[dict], gap_seconds: float, first_burst: int) -> list[dict]:
+    """``media`` (``fetch_pipeline_media`` rows with the sequence tag) as lease sources, burst by
+    burst, each with its burst's number from ``first_burst`` on.
+
+    The bursts keep the order of their first photo in ``media`` (timestamp order), so the photos
+    move only to join their burst.
+    """
+    from app.domain.burst_evidence import group_bursts
+
+    position = {m["id"]: n for n, m in enumerate(media)}
+    rows = [{**m, "exif_metadata": {"trigger_id": m.get("trigger_id"), "frame_index": m.get("frame_index")}} for m in media]
+    bursts = sorted(group_bursts(rows, gap_seconds), key=lambda burst: min(position[m["id"]] for m in burst))
+    return [
+        {"id": m["id"], "deployment_id": m.get("deployment_id"), "file_path": m.get("file_path"), "burst": first_burst + n}
+        for n, burst in enumerate(bursts)
+        for m in burst
+    ]
+
+
+def part_end(sources: list[dict], start: int, end: int) -> int:
+    """Where a page of ``sources`` from ``start`` stops instead of ``end``, so no burst spans two parts.
+
+    Before the first photo of the burst ``end`` would cut, unless that burst fills the page from
+    ``start`` (a burst longer than a part is cut at the part size). Sources with no burst number,
+    in an ``_items.json`` written before #531, are cut at ``end``.
+    """
+    if end <= start or end >= len(sources):
+        return end
+    burst = sources[end].get("burst")
+    if burst is None or sources[end - 1].get("burst") != burst:
+        return end
+    edge = end - 1
+    while edge > start and sources[edge - 1].get("burst") == burst:
+        edge -= 1
+    return edge if edge > start else end
+
+
+async def _annotate_work(dispatch: dict) -> Optional[dict]:
+    """The photos (``sources``) and models of one annotate job, or None when the pipeline has nothing to run."""
+    from app.domain.pipeline import fetch_pipeline_media
+    from app.jobs.pipeline_run import AnnotateRun
+    from app.schemas.pipeline import PipelineStepType
+
+    # The job's own steps and settings (POST /api/pipeline/run), or the flags' for an upload.
+    run = AnnotateRun.of_dispatch(dispatch)
+    steps = run.steps
+    speciesnet = PipelineStepType.SPECIESNET in steps
+    bioclip = PipelineStepType.BIOCLIP in steps and settings.FF_BIOCLIP_ENABLED
+    if not steps:
+        return None
+    args = dispatch.get("args") or []
+    kwargs = dispatch.get("kwargs") or {}
+    force = bool(kwargs.get("force", args[2] if len(args) > 2 else False))
+    media_ids = kwargs.get("media_ids", args[3] if len(args) > 3 else None)
+    # The burst gap evidence fusion uses at ingest for this run (EvidenceFusionStep).
+    gap = float(run.config.get("burst_gap_seconds", settings.BURST_GAP_SECONDS))
+    svc = create_service_client()
+    sources: list[dict] = []
+    for dep in _job_deployments(dispatch):
+        media = await asyncio.to_thread(
+            fetch_pipeline_media, svc, dep, steps, only_unannotated=run.only_unannotated, force=force, media_ids=media_ids, sequence_tag=True
+        )
+        sources.extend(_burst_sources(media, gap, sources[-1]["burst"] + 1 if sources else 0))
+    return {"models": {"speciesnet": speciesnet, "bioclip": bioclip}, "config": _annotate_config(run), "sources": sources}
+
+
+async def _embed_work(dispatch: dict) -> dict:
+    """The hero crops (``sources``) of one embed job: DINOv3 embeds the same bytes the website stored."""
+    from app.domain.wildlife_brain import _fetch_crops
+
+    args = dispatch.get("args") or []
+    model = (dispatch.get("kwargs") or {}).get("model_name") or (args[1] if len(args) > 1 else None) or settings.EMBEDDING_DEFAULT_MODEL
+    sources: list[dict] = []
+    for dep in _job_deployments(dispatch):
+        sources.extend({"id": c["id"], "deployment_id": c.get("deployment_id"), "crop_url": c.get("crop_url")} for c in await _fetch_crops(dep))
+    return {"models": {"dinov3": model}, "config": {}, "sources": sources}
+
+
+async def claim(max_photos: Optional[int] = None, slurm_job_id: str = "", paged: bool = False) -> Optional[dict]:
+    """Lease queued batch jobs to the cluster, oldest first, up to ``max_photos`` photos.
+
+    Returns the manifest, or None when nothing is ready. A job always goes whole into one
+    lease (parts split it), so a lease may run over ``max_photos`` by one job. A job with
+    nothing left to run is completed on the spot. ``paged``: each job carries ``items_total``
+    and its photos come from :func:`items_page`; otherwise they are inline as ``items``.
+    """
+    from app.services.locks import acquire_lease, exclusive, release_lease
+
+    limit = max_photos or settings.BATCH_LEASE_MAX_PHOTOS
+    lease_id = str(uuid.uuid4())
+    name = batch_lease_name(lease_id)
+    ttl = settings.BATCH_LEASE_MINUTES * 60
+    async with exclusive("batch-claim", ttl_seconds=120):
+        now = _now()
+        rows = [r for r in await asyncio.to_thread(_batch_rows, JobStatus.QUEUED) if _ready(r, now)]
+        if not rows:
+            return None
+        if not await asyncio.to_thread(acquire_lease, name, lease_id, ttl):
+            raise LeaseError("could not take a new lease row")
+        jobs: list[dict] = []
+        total = 0
+        for row in rows:
+            if total >= limit:
+                break
+            dispatch = (row.get("job_data") or {}).get("dispatch") or {}
+            kind = dispatch.get("kind")
+            try:
+                work = await (_embed_work(dispatch) if kind == "embed" else _annotate_work(dispatch))
+            except Exception as exc:  # noqa: BLE001 - one bad job must not block the queue
+                logger.error("batch_claim_job_failed", job_id=row["id"], error=str(exc))
+                await patch_job_data(row["id"], {"error": f"Could not prepare the GPU batch: {exc}"}, status=JobStatus.FAILED)
+                continue
+            if not work or not work["sources"]:
+                await _complete_empty(row["id"], dispatch)
+                continue
+            sources = work.pop("sources")
+            if paged:
+                await object_store.put_object(items_key(lease_id, row["id"]), json.dumps(sources).encode("utf-8"), "application/json")
+                work["items_total"] = len(sources)
+            else:
+                work["items"] = await _items(lease_id, kind, sources)
+            await patch_job_data(
+                row["id"],
+                {
+                    "lease": {"id": lease_id, "leased_at": now.isoformat(), "slurm_job_id": slurm_job_id},
+                    "message": f"Running on the GPU cluster ({len(sources)} photos)",
+                    "progress": 0.05,
+                },
+                status=JobStatus.PROCESSING,
+            )
+            jobs.append({"job_id": row["id"], "kind": kind, **work})
+            total += len(sources)
+        if not jobs:
+            await asyncio.to_thread(release_lease, name, lease_id)
+            return None
+    logger.info("batch_leased", lease_id=lease_id, jobs=len(jobs), photos=total, slurm_job_id=slurm_job_id, paged=paged)
+    return {
+        "lease_id": lease_id,
+        "contract": INFERENCE_CONTRACT,
+        "expires_at": (now + timedelta(seconds=ttl)).isoformat(),
+        "heartbeat_seconds": max(60, ttl // 6),
+        "part_max_photos": settings.BATCH_PART_MAX_PHOTOS,
+        "jobs": jobs,
+    }
+
+
+async def _complete_empty(job_id: str, dispatch: dict) -> None:
+    """A batch job with no photos left: close it as its in-process run would have."""
+    message = "No new photos to analyse" if dispatch.get("kind") == "annotate" else "No crops to embed"
+    await patch_job_data(job_id, {"progress": 1.0, "message": message}, status=JobStatus.COMPLETED)
+
+
+# ── a live lease ─────────────────────────────────────────────────────
+
+
+def _lease_rows(lease_id: str) -> list[dict]:
+    resp = (
+        create_service_client()
+        .table("api_jobs")
+        .select("id, status, job_data")
+        .eq("status", JobStatus.PROCESSING.value)
+        .eq("job_data->lease->>id", lease_id)
+        .execute()
+    )
+    return rows_of(resp)
+
+
+async def _lease_jobs(lease_id: str) -> list[dict]:
+    rows = await asyncio.to_thread(_lease_rows, lease_id)
+    if not rows:
+        raise LeaseError(f"unknown lease {lease_id}")
+    return rows
+
+
+async def _require_job(lease_id: str, job_id: str) -> dict:
+    for row in await _lease_jobs(lease_id):
+        if row["id"] == job_id:
+            return row
+    raise LeaseError(f"job {job_id} is not in lease {lease_id}")
+
+
+async def heartbeat(lease_id: str, done: int = 0, total: int = 0) -> dict:
+    """Renew the lease and show the cluster's progress on its jobs. ``cancel`` tells the job to stop."""
+    from app.services.locks import renew_lease
+
+    ttl = settings.BATCH_LEASE_MINUTES * 60
+    if not await asyncio.to_thread(renew_lease, batch_lease_name(lease_id), lease_id, ttl):
+        return {"cancel": True}
+    progress = 0.05 + 0.6 * (done / total) if total else 0.05
+    for row in await asyncio.to_thread(_lease_rows, lease_id):
+        await patch_job_data(row["id"], {"progress": round(min(progress, 0.65), 3), "message": f"GPU cluster: {done} of {total} photos"})
+    return {"cancel": False, "expires_at": (_now() + timedelta(seconds=ttl)).isoformat()}
+
+
+async def items_page(lease_id: str, job_id: str, offset: int = 0, limit: int = ITEMS_PAGE_MAX) -> dict:
+    """Photos ``offset`` onwards of a paged job, at most ``limit`` (and :data:`ITEMS_PAGE_MAX`), URLs signed now.
+
+    The cluster asks for one results part at a time, and the page ends between two bursts
+    (:func:`part_end`), so it can hold fewer photos than ``limit`` with more to come.
+    """
+    row = await _require_job(lease_id, job_id)
+    found = await object_store.get_object(items_key(lease_id, job_id))
+    if not found:
+        raise LeaseError(f"job {job_id} of lease {lease_id} was not leased in pages")
+    sources = json.loads(found[0])
+    end = part_end(sources, offset, offset + min(limit, ITEMS_PAGE_MAX))
+    if 0 < end < len(sources) and sources[end - 1].get("burst") is not None and sources[end - 1].get("burst") == sources[end].get("burst"):
+        logger.warning("batch_part_splits_burst", lease_id=lease_id, job_id=job_id, offset=offset, limit=limit)
+    page = sources[offset:end]
+    kind = ((row.get("job_data") or {}).get("dispatch") or {}).get("kind")
+    return {"items": await _items(lease_id, kind, page), "offset": offset, "total": len(sources)}
+
+
+async def part_target(lease_id: str, job_id: str, part: int) -> dict:
+    """Where the cluster PUTs one results part: S3 directly, or the API on other backends."""
+    await _require_job(lease_id, job_id)
+    headers = {"Content-Type": PART_CONTENT_TYPE}
+    if settings.OBJECT_STORE_BACKEND == "s3":
+        return {
+            "method": "PUT",
+            "url": object_store.presign_put(part_key(lease_id, job_id, part), PART_UPLOAD_TTL_SECONDS, PART_CONTENT_TYPE),
+            "headers": headers,
+        }
+    return {"method": "PUT", "path": f"/api/worker/lease/{lease_id}/part/{job_id}/{int(part)}", "headers": headers}
+
+
+async def store_part(lease_id: str, job_id: str, part: int, data: bytes) -> None:
+    """The API-side upload of a part, for the azure and local backends."""
+    await _require_job(lease_id, job_id)
+    await object_store.put_object(part_key(lease_id, job_id, part), data, PART_CONTENT_TYPE)
+
+
+async def part_complete(lease_id: str, job_id: str, part: int) -> None:
+    """A part is uploaded: start its ingest (``jobs/ingest.py``)."""
+    from app.jobs.dispatch import enqueue_job
+
+    await _require_job(lease_id, job_id)
+    if not await object_store.object_exists(part_key(lease_id, job_id, part)):
+        raise LeaseError(f"part {part} of job {job_id} was not uploaded")
+    await enqueue_job("ingest_results_part_job", lease_id, job_id, int(part))
+
+
+async def finish(lease_id: str, reports: list[dict]) -> None:
+    """The cluster is done with the lease: record each job's part count, free the lease, finalise.
+
+    ``reports`` is ``[{"job_id", "parts_total", "failed_media": [...]}]``. A job whose parts
+    are all ingested already is finalised now; otherwise the last ingest finalises it.
+    """
+    from app.jobs.dispatch import enqueue_job
+    from app.services.locks import release_lease
+
+    rows = {r["id"] for r in await _lease_jobs(lease_id)}
+    for report in reports:
+        job_id = str(report.get("job_id"))
+        if job_id not in rows:
+            raise LeaseError(f"job {job_id} is not in lease {lease_id}")
+        body = {
+            "parts_total": int(report.get("parts_total") or 0),
+            "failed_media": list(report.get("failed_media") or []),
+            # From here a part with no ingest try waits for a free cpu instance (jobs/ingest.py).
+            "finished_at": _now().isoformat(),
+        }
+        await object_store.put_object(done_key(lease_id, job_id), json.dumps(body).encode("utf-8"), "application/json")
+    await asyncio.to_thread(release_lease, batch_lease_name(lease_id), lease_id)
+    for report in reports:
+        await enqueue_job("finalize_batch_job", lease_id, str(report.get("job_id")))
+    logger.info("batch_lease_finished", lease_id=lease_id, jobs=len(reports))
+
+
+async def media_served(lease_id: str, media_id: str, crop: bool = False) -> Optional[ServedMedia]:
+    """One original (or hero crop) of a leased job, through the SSRF-guarded resolver: its bytes, or a link on S3."""
+    deployments: set[str] = set()
+    for row in await _lease_jobs(lease_id):
+        deployments.update(_job_deployments((row.get("job_data") or {}).get("dispatch") or {}))
+
+    def _media() -> Optional[dict]:
+        resp = (
+            create_service_client().table("media").select("id, deployment_id, file_path, media_assets(animal_crop_url)").eq("id", media_id).execute()
+        )
+        found = rows_of(resp)
+        return found[0] if found else None
+
+    media = await asyncio.to_thread(_media)
+    if not media or media.get("deployment_id") not in deployments:
+        raise LeaseError(f"media {media_id} is not in lease {lease_id}")
+    source = media.get("file_path")
+    if crop:
+        assets = media.get("media_assets")
+        if isinstance(assets, list):
+            assets = assets[0] if assets else None
+        source = (assets or {}).get("animal_crop_url")
+    return await serve_media(str(source or ""), size="full", media=MediaRef.of(media)) if source else None

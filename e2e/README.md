@@ -11,7 +11,7 @@ drive the real UI against a real database.
 | `01-smoke` | Site + API up; public pages (`/`, `/guides`, `/faq`, `/resources`) render clean; seeded user can log in and every authed page (`/toolkit`, `/field`, `/annotations`, `/insights`, `/settings`) renders without errors or auth bounces |
 | `02-demo` | "Try the demo" opens a signed-in session via `/api/auth/demo-session`; DemoGuard keeps it read-only (upload gated) |
 | `03-upload-exif` | Real SD-card folder upload through `/upload-data` (webkitdirectory), AI off; the deployment UUIDs the WW500 stamps in EXIF bind exact-match to seeded deployments; a stamped UUID with **no** deployments row goes through triage and is created under that id (#92), so nothing lands unassigned and every touched deployment is one of the card's folders |
-| `04-lorawan-realtime` | With the Field page open, a synthetic `lorawan_messages`+`lorawan_parsed_messages` insert appears in the UI **without reload** — verifies both the FieldPage subscription (#94) and that the realtime publication SQL is applied to the dev DB |
+| `04-lorawan-realtime` | With the Realtime page (`/field`) open: the seed camera, given a ping and no DevEUI for the run, first says "Not registered for LoRaWAN" (#525); a synthetic `lorawan_messages`+`lorawan_parsed_messages` insert with a fault bit then appears in the Cameras table as Fault with the fault named (#427) and its temperature, and on top of the Messages tab, **without reload**, followed by a settings reply (`op_set`) shown in words (#516); with the camera picked, a synthetic `lorawan_downlinks` request shows in its check-in period panel while it waits and once answered (#521; no downlink reaches TTN). Verifies the page's subscription to the decoded row (#94, `hooks/useFieldLive.ts`), that the realtime publication SQL is applied to the dev DB, and that `deployment_latest_lorawan` gives the health state |
 | `05-a11y` | The public pages (`/`, `/login`, `/signup`, `/guides`, `/faq`, `/resources`) have no serious or critical axe-core violations (WCAG 2.0 and 2.1, A and AA). No account needed |
 
 ## Running
@@ -28,10 +28,6 @@ useful (smaller) run. Point `E2E_BASE_URL`/`E2E_API_URL` at either the local
 stack (`docker-compose.dev.yml` + `frontend: npm run dev`) or the deployed dev
 site. The upload and realtime specs **write to the target database** — run them
 against dev only, never production.
-
-First run note: the selectors use roles/text and were written from the source;
-if the UI has drifted, expect one calibration pass (traces/screenshots are
-retained on failure — `npm run report`).
 
 ## In CI
 
@@ -61,30 +57,37 @@ The jobs:
 - **E2E Smoke** runs `01-smoke` and `02-demo` against the preview, signed in as
   `E2E_EMAIL` (a repository variable, `tui@ww.org` by default) with the `dev` environment's
   `E2E_PASSWORD` secret, falling back to its `DEMO_PASSWORD`: every seeded user shares
-  ww-backend's seed password, which the backend deploy already keeps there for the demo
-  account. The job stops with a clear message when neither is set, except on a Dependabot pull
-  request: a run Dependabot triggers sees only Dependabot secrets, and the seed password stays
+  ww-backend's seed password, which that environment already holds for the demo account. The
+  job stops with a clear message when neither is set, except on a Dependabot pull request: a run Dependabot triggers sees only Dependabot secrets, and the seed password stays
   out of them because that run executes the package versions being bumped. There the sign-in
   check is skipped with a notice, the other smoke and demo checks still gate the bump, and the
   sign-in check runs on dev once the merge deploys.
 - **E2E Full**, the same job with the `full` suite, adds `03` and `04`, which write to the dev
   database and storage; the LoRaWAN spec takes the `dev` environment's `SUPABASE_URL` and
-  `SUPABASE_SERVICE_ROLE_KEY`. It runs against the dev preview and the dev API after each
-  successful push deploy of the dev backend (`deploy-backend.yml`), nightly at 14:17 UTC
-  (03:17 NZDT, 02:17 NZST), and by hand. Both automatic triggers fire only from the copy of the
+  `SUPABASE_SERVICE_ROLE_KEY`. It runs against the dev preview and the AWS dev API (the
+  `E2E_API_URL` repository variable) after each successful "Deploy Backend to AWS" run on `dev`
+  (`deploy-aws.yml`), nightly at 14:17 UTC (03:17 NZDT, 02:17 NZST), and by hand. Both automatic triggers fire only from the copy of the
   workflow on `main`. Full runs queue rather than overlap. Each one ends with
   `cleanup.mjs`, pass or fail, and writes the test counts and what it deleted to the job
   summary. A red full run is a notification, nothing waits on it.
 
   The cleanup finds a run's rows by markers the run owns. LoRaWAN rows carry the run's tag
   (`e2e-ci-<run id>-<attempt>`) as their `device_eui`; marked rows over an hour old from a
-  run that died go too. The upload's media rows cannot carry a tag (the backend names them),
-  so they are the rows created since the run started, on Drive, in a deployment whose id starts
-  with one of the fixture SD card's folder names; their observations, events and renditions go
-  with them. The Drive originals stay: the `dev` environment has no Drive credentials, and Drive
-  dedups by content, so runs do not add copies. The script refuses any Supabase project but
-  dev, and `npm run test:cleanup` unit-tests its filters (on a pull request that changes `e2e/`).
-  `node cleanup.mjs --dry-run` lists what it would delete.
+  run that died go too. Its settings request is a `lorawan_downlinks` row with no requester on the
+  seed deployment, which the spec itself deletes before and after. The spec gives the seed
+  deployment a 240-minute ping and takes its camera's DevEUI for the run, and puts both back as it
+  found them; a run that dies first leaves them changed until the next run or reset. The upload's media rows cannot carry a tag (the backend names them),
+  so they are the rows created since the run started in a deployment whose id starts with one
+  of the fixture SD card's folder names; their observations, events and renditions go with
+  them. The originals stay in S3: the `dev` environment holds no AWS credential. The archive
+  does not grow with the runs: an S3 original's key is the SHA-256 of its bytes and deployment id
+  (`object_store.original_key`), so a run lands on the keys the last one wrote and
+  `wildlifewatcher-dev-media` holds one copy of each fixture frame under `originals/` (the card
+  has 94 JPEGs, under 2 MB, plus 73 BMP frames that are re-compressed only where
+  `FF_BMP_INGEST_ENABLED` is on), a bounded leftover accepted on 26 Nov 2026
+  ([#470](https://github.com/wildlifeai/ww-website/issues/470)). The script refuses any Supabase
+  project but dev, and `npm run test:cleanup` unit-tests its filters (on a pull request that
+  changes `e2e/`). `node cleanup.mjs --dry-run` lists what it would delete.
 - **E2E Full Stack** (`.github/workflows/e2e-full-stack.yml`, #216) runs `01-smoke` and
   `02-demo` against a stack started on the runner, on every pull request (skipped, which counts
   as passing, when it changes none of `backend/`, `frontend/`, `e2e/` or the workflow): a local
@@ -128,14 +131,13 @@ Locally, `CI=true npx playwright test ...` gives the same reporter and settings.
 
 ## Manual checklist (not automatable from here)
 
-- [ ] Realtime publication SQL applied to the **live dev** DB after #94 merges
-      (apply manually — a `supabase/**` push to backend dev resets the DB)
 - [ ] CF Pages build env still injects the intended Supabase anon key (no
       service-role key in the public bundle)
-- [ ] Dev uploads storage account (`wwuploadsae`) reachable from the backend
+- [ ] The dev upload buffer, bucket `wildlifewatcher-dev-media`, reachable from the AWS dev API
 - [ ] Demo account enabled on the dev backend (`/api/auth/demo-session` 200)
 - [ ] After a backend-dev DB reseed: re-run `03-upload-exif` (seeds restore the
-      fixture deployment UUIDs) and re-apply the publication SQL if the reset
-      dropped it
+      fixture deployment UUIDs). The Realtime publication needs nothing: ww-backend's
+      migration `20260711043000_lorawan_realtime_publication.sql` adds both LoRaWAN tables at
+      every reset
 - [ ] LoRaWAN end-to-end with real hardware: bench WW500 uplink → TTN →
       lorawan-ingest → Field page (the spec only covers DB → UI)

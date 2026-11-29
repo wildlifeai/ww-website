@@ -24,13 +24,13 @@ from app.routers import (
     auth,
     brain,
     camtrapdp,
-    clustering,
     deployments,
     exif,
     exports,
     inaturalist,
     intelligence,
     jobs,
+    label_checks,
     manifest,
     media,
     models,
@@ -39,9 +39,14 @@ from app.routers import (
     public_api,
     qa,
     reports,
+    uploads,
+    worker,
 )
 
 logger = structlog.get_logger()
+
+# The API needs its database; the settings default empty only for the GPU image.
+settings.require_supabase()
 
 
 @asynccontextmanager
@@ -71,25 +76,31 @@ async def lifespan(app: FastAPI):
         for problem in inat_settings_problems():
             logger.error("inat_settings_problem", problem=problem)
 
-    # Stale-job reaper: age-based, so it only fails jobs with no progress for an hour.
-    # (The old recover_stuck_jobs failed EVERY 'processing' job at startup — wrong now
-    # that AI jobs legitimately run on the separate worker process across API restarts.)
+    # Stale-job reaper: age-based, so it only fails jobs with no progress for an hour, and it
+    # deletes finished jobs FINISHED_JOB_RETENTION_DAYS after their last update. (The old
+    # recover_stuck_jobs failed EVERY 'processing' job at startup, wrong now that AI jobs
+    # legitimately run on the separate worker process across API restarts.)
+    from app.jobs.label_checks import maybe_queue_nightly
     from app.jobs.store import reap_stale_jobs
 
     async def _reaper_loop():
         while True:
             try:
                 await reap_stale_jobs(max_age_minutes=60)
+                await maybe_queue_nightly()
             except Exception as e:  # never let the loop die
                 logger.warning("reaper_iteration_failed", error=str(e))
             await asyncio.sleep(15 * 60)
 
-    reaper_task = asyncio.create_task(_reaper_loop())
+    # On Lambda the environment is frozen between requests, so the scheduled tick
+    # (lambda_events) runs the reaper instead of this loop.
+    reaper_task = asyncio.create_task(_reaper_loop()) if not settings.WW_LAMBDA_ROLE else None
 
     yield
 
     # Shutdown
-    reaper_task.cancel()
+    if reaper_task is not None:
+        reaper_task.cancel()
     logger.info("app_shutdown")
 
 
@@ -125,6 +136,19 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# On Lambda, finish every detached job-status sync before the response returns: a
+# frozen environment would otherwise drop it (the ARQ adapter's finally does the same).
+if settings.WW_LAMBDA_ROLE:
+
+    @app.middleware("http")
+    async def flush_job_syncs(request, call_next):
+        from app.jobs.store import flush_pending_syncs
+
+        response = await call_next(request)
+        await flush_pending_syncs()
+        return response
+
 
 # Rate limiting
 app.state.limiter = limiter
@@ -170,7 +194,16 @@ app.include_router(models.router)
 app.include_router(media.router)
 app.include_router(public_api.router)
 app.include_router(inaturalist.router)
-app.include_router(clustering.router)
+app.include_router(uploads.router)
+# Answers FEATURE_DISABLED while FF_LABEL_CHECKS_ENABLED is off, which the website's probe reads.
+app.include_router(label_checks.router)
+# The REANNZ batch's lease endpoints: 404 until WORKER_TOKEN_SHA256 is set, not in the OpenAPI document.
+app.include_router(worker.router)
+# Lambda Web Adapter hands non-HTTP events (job invokes, the scheduled tick) to POST /events.
+if settings.WW_LAMBDA_ROLE:
+    from app import lambda_events
+
+    app.include_router(lambda_events.router)
 if settings.FF_CAMTRAPDP_IMPORT_ENABLED:
     app.include_router(camtrapdp.router)
 if settings.FF_PIPELINE_ENABLED:

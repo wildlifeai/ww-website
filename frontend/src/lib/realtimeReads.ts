@@ -1,21 +1,31 @@
 /**
- * The reads behind the Realtime page (/field): the active deployments of the selected projects,
- * each one's newest LoRaWAN check-in, and its animal detections in the last 48 hours.
+ * The reads behind the Realtime page (/field): the deployments it shows, each one's newest LoRaWAN
+ * check-in, and the detections its camera counted in the last 48 hours. The Messages tab's reads
+ * are in `lorawanFeed.ts`.
+ *
+ * - The page shows LoRaWAN cameras only (`isLorawanCamera`): deployed with LoRaWAN on, or heard
+ *   from. A camera deployed with no ping period recorded that has never sent a message is taken
+ *   not to use LoRaWAN, so it is left out (Victor, 27 Nov 2026). The header's Realtime tab opens
+ *   on the same rule for the selected projects (`hasLorawanCameras`).
  *
  * - Deployments page past PostgREST's 1,000-row cap (`readAllPages`).
  * - Deployment ids go to the database in chunks of `ID_CHUNK`, so an `in.(...)` list stays well
  *   inside the URL limit however many cameras are out.
+ * - Each deployment comes with its ping period (`lorawan_ping_minutes`, ww-backend#372) and the
+ *   versions of the firmware it started with (`ble_firmware_id`, `himax_firmware_id`, read from
+ *   `firmware`, which every signed-in user may read).
  * - Telemetry is one read of the view `deployment_latest_lorawan` per chunk: one row per
- *   deployment with its newest message's battery level and SD card use (ww-backend #333), so a
- *   chatty camera cannot crowd a quiet one out (UI audit 04 #10). The view runs as the caller,
- *   so `lorawan_messages`' read policy decides which deployments come back.
+ *   deployment with the time of its newest message, the latest battery and SD free space, the
+ *   temperature and health state and reasons (ww-backend #333, #358, #381), so a chatty camera
+ *   cannot crowd a quiet one out (UI audit 04 #10). The view runs as the caller, so
+ *   `lorawan_messages`' read policy decides which deployments come back.
  * - A new message re-reads only its own deployment (`fetchDeploymentUpdate`).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { fetchLiveObservations } from './liveObservations'
 import { chunk, readAllPages } from './readAllPages'
+import { toHealthState, type HealthState } from './cameraState'
 
-export interface ActiveDeployment {
+export interface FieldDeployment {
   id: string
   project_id: string
   device_id: string | null
@@ -24,50 +34,149 @@ export interface ActiveDeployment {
   longitude: number | null
   deployment_start: string | null
   deployment_end: string | null
+  /** Minutes between the camera's pings: 0 is LoRaWAN off, null not recorded. */
+  lorawan_ping_minutes: number | null
   project_name: string
   device_name: string
+  /**
+   * The camera is on record with no LoRaWAN DevEUI, so lorawan-ingest cannot link its messages
+   * (#525). False when the camera cannot be read (the demo account reads no devices).
+   */
+  no_dev_eui: boolean
+  /** The versions of the firmware the deployment started with. */
+  ble_firmware: string | null
+  himax_firmware: string | null
 }
 
 export interface Telemetry {
-  battery: number | null
-  sdUsed: number | null
+  /** The newest message of any kind. */
   lastSeen: string | null
+  batteryMv: number | null
+  /** Percent of the battery byte's scale, for older firmware with no `batteryMv`. */
+  batteryPct: number | null
+  sdFreePct: number | null
+  /** The camera's Bluetooth chip, degrees C, sent with its health report (new firmware only). */
+  temperatureC: number | null
+  health: HealthState | null
+  /** `health_reasons` codes, worst first. */
+  healthReasons: string[]
 }
 
-export interface RecentDetections {
-  count: number
-  latest: string | null
-  /** The species of the latest detection. */
-  top: string | null
+/** A deployment with no message yet. */
+export const NO_MESSAGE: Telemetry = {
+  lastSeen: null, batteryMv: null, batteryPct: null, sdFreePct: null, temperatureC: null, health: null,
+  healthReasons: [],
 }
 
 /** Deployment ids per request. */
 export const ID_CHUNK = 100
 export const DETECTION_HOURS = 48
 
-type DeploymentRow = Omit<ActiveDeployment, 'project_name' | 'device_name'> & {
-  projects: { name: string } | null
-  devices: { name: string } | null
+/** The query keys of the page's reads; a live update writes into the same entries. */
+export const realtimeKeys = {
+  all: ['realtime'] as const,
+  deployments: (userId: string | undefined, projectIds: string[] | null) =>
+    ['realtime', 'deployments', userId, projectIds] as const,
+  telemetry: (ids: string[]) => ['realtime', 'telemetry', ids] as const,
+  detections: (ids: string[]) => ['realtime', 'detections', ids] as const,
+  feed: (ids: string[]) => ['realtime', 'feed', ids] as const,
+  /** A picked camera's settings request and check-in period (lib/lorawanDownlinks.ts). */
+  checkIn: (deploymentId: string) => ['realtime', 'check-in', deploymentId] as const,
 }
 
-/** Active means no end date, or an end date still to come. */
-export async function fetchActiveDeployments(
+type DeploymentRow = Omit<FieldDeployment, 'project_name' | 'device_name' | 'no_dev_eui' | 'ble_firmware' | 'himax_firmware'> & {
+  projects: { name: string } | null
+  devices: { name: string; device_eui: string | null } | null
+  ble: { version: string } | null
+  himax: { version: string } | null
+}
+
+/** Two keys from `deployments` to `firmware`, so each embed names its own. */
+const FIELD_DEPLOYMENT_COLUMNS = 'id, project_id, device_id, location_name, latitude, longitude, deployment_start, '
+  + 'deployment_end, lorawan_ping_minutes, projects(name), devices(name, device_eui), '
+  + 'ble:firmware!deployments_ble_firmware_id_fkey(version), himax:firmware!deployments_himax_firmware_id_fkey(version)'
+
+/** "BLE 0.30.62 · Himax 1.2.0", whichever the deployment recorded; a dash for neither. */
+export function firmwareText(d: Pick<FieldDeployment, 'ble_firmware' | 'himax_firmware'>): string {
+  const parts = [d.ble_firmware && `BLE ${d.ble_firmware}`, d.himax_firmware && `Himax ${d.himax_firmware}`]
+  return parts.filter(Boolean).join(' · ') || '-'
+}
+
+/** "16 °C"; a dash for none. */
+export function temperatureText(t: Pick<Telemetry, 'temperatureC'>): string {
+  return t.temperatureC == null ? '-' : `${t.temperatureC} °C`
+}
+
+/** Midnight at the start of `now`'s day, in the viewer's zone. */
+export function startOfLocalDay(now: Date): Date {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+}
+
+/** No end date, or one today or later: the deployments the page shows, as a PostgREST `or`. */
+function currentFilter(now: Date): string {
+  return `deployment_end.is.null,deployment_end.gte.${startOfLocalDay(now).toISOString()}`
+}
+
+/** A camera the page shows: deployed with LoRaWAN on (a ping period over 0), or heard from. */
+export function isLorawanCamera(
+  d: Pick<FieldDeployment, 'lorawan_ping_minutes'>, t: Pick<Telemetry, 'lastSeen'> | undefined,
+): boolean {
+  return (d.lorawan_ping_minutes ?? 0) > 0 || t?.lastSeen != null
+}
+
+/**
+ * Whether the projects have a camera the page would show: a deployment shown today with a ping
+ * period over 0, or one with a message. Two reads of one row each; a read the database refuses
+ * counts as none.
+ */
+export async function hasLorawanCameras(
   db: SupabaseClient, projectIds: string[], now = new Date(),
-): Promise<ActiveDeployment[]> {
+): Promise<boolean> {
+  if (projectIds.length === 0) return false
+  const current = currentFilter(now)
+  const [pinging, heard] = await Promise.all([
+    db.from('deployments')
+      .select('id')
+      .is('deleted_at', null)
+      .in('project_id', projectIds)
+      .gt('lorawan_ping_minutes', 0)
+      .or(current)
+      .limit(1),
+    db.from('lorawan_messages')
+      .select('id, deployments!inner(project_id, deployment_end, deleted_at)')
+      .in('deployments.project_id', projectIds)
+      .is('deployments.deleted_at', null)
+      .or(current, { referencedTable: 'deployments' })
+      .limit(1),
+  ])
+  const found = (r: { data: unknown[] | null; error: unknown }) => !r.error && (r.data?.length ?? 0) > 0
+  return found(pinging) || found(heard)
+}
+
+/**
+ * The deployments the page may show: no end date, or one that falls today (the viewer's day) or
+ * later. One that ended today stays on the page as Finished; older ones do not show. The page
+ * keeps the LoRaWAN cameras among them (`isLorawanCamera`) once their telemetry has answered.
+ */
+export async function fetchFieldDeployments(
+  db: SupabaseClient, projectIds: string[], now = new Date(),
+): Promise<FieldDeployment[]> {
   // No projects, no request, as the chunked reads below do.
   if (projectIds.length === 0) return []
-  const nowIso = now.toISOString()
+  const current = currentFilter(now)
   const rows = await readAllPages((from, to) => db
     .from('deployments')
-    .select('id, project_id, device_id, location_name, latitude, longitude, deployment_start, deployment_end, projects(name), devices(name)')
+    .select(FIELD_DEPLOYMENT_COLUMNS)
     .is('deleted_at', null)
-    .or(`deployment_end.is.null,deployment_end.gt.${nowIso}`)
+    .or(current)
     .in('project_id', projectIds)
     .order('deployment_start', { ascending: true })
     .order('id')
     .range(from, to))
-  return (rows as unknown as DeploymentRow[]).map(({ projects, devices, ...d }) => ({
+  return (rows as unknown as DeploymentRow[]).map(({ projects, devices, ble, himax, ...d }) => ({
     ...d, project_name: projects?.name ?? '-', device_name: devices?.name ?? '-',
+    no_dev_eui: devices != null && !devices.device_eui?.trim(),
+    ble_firmware: ble?.version ?? null, himax_firmware: himax?.version ?? null,
   }))
 }
 
@@ -75,7 +184,21 @@ interface LatestMessageRow {
   deployment_id: string
   received_at: string
   battery_level: number | null
-  sd_card_used_capacity: number | null
+  battery_mv: number | null
+  sd_free_pct: number | null
+  temperature_c: number | null
+  health_state: string | null
+  health_reasons: string[] | null
+}
+
+const TELEMETRY_COLUMNS =
+  'deployment_id, received_at, battery_level, battery_mv, sd_free_pct, temperature_c, health_state, health_reasons'
+
+function toTelemetry(m: LatestMessageRow): Telemetry {
+  return {
+    lastSeen: m.received_at, batteryMv: m.battery_mv, batteryPct: m.battery_level, sdFreePct: m.sd_free_pct,
+    temperatureC: m.temperature_c, health: toHealthState(m.health_state), healthReasons: m.health_reasons ?? [],
+  }
 }
 
 /** The newest check-in of each deployment that has one. */
@@ -84,52 +207,57 @@ export async function fetchLatestTelemetry(
 ): Promise<Record<string, Telemetry>> {
   const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => db
     .from('deployment_latest_lorawan')
-    .select('deployment_id, received_at, battery_level, sd_card_used_capacity')
+    .select(TELEMETRY_COLUMNS)
     .in('deployment_id', ids)))
   const out: Record<string, Telemetry> = {}
   for (const { data, error } of reads) {
     if (error) throw new Error(error.message)
     for (const m of (data ?? []) as LatestMessageRow[]) {
-      out[m.deployment_id] = { battery: m.battery_level, sdUsed: m.sd_card_used_capacity, lastSeen: m.received_at }
+      out[m.deployment_id] = toTelemetry(m)
     }
   }
   return out
 }
 
-interface DetectionRow {
+interface DetectionMessageRow {
   deployment_id: string
-  scientific_name: string | null
-  created_at: string
+  lorawan_parsed_messages: { nn_detections: number | null }[]
 }
 
-export function summariseDetections(rows: DetectionRow[]): Record<string, RecentDetections> {
-  const out: Record<string, RecentDetections> = {}
-  for (const o of rows) {
-    const e = out[o.deployment_id] ?? { count: 0, latest: null, top: null }
-    e.count += 1
-    if (!e.latest || o.created_at > e.latest) { e.latest = o.created_at; e.top = o.scientific_name ?? e.top }
-    out[o.deployment_id] = e
+/** Detections per deployment: the sum of `nn_detections` over its messages. */
+export function sumDetections(rows: DetectionMessageRow[]): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const m of rows) {
+    for (const p of m.lorawan_parsed_messages) {
+      if (p.nn_detections) out[m.deployment_id] = (out[m.deployment_id] ?? 0) + p.nn_detections
+    }
   }
   return out
 }
 
-/** Animal detections of each deployment in the last `DETECTION_HOURS`. */
-export async function fetchRecentDetections(
+/**
+ * What each deployment's camera counted in the last `DETECTION_HOURS`, from its LoRaWAN messages
+ * (`lorawan_parsed_messages.nn_detections`, the rise in the AI processor's positive count, set by
+ * ww-backend's trigger). Only messages with a detection are read.
+ */
+export async function fetchLorawanDetections(
   db: SupabaseClient, deploymentIds: string[], now = Date.now(),
-): Promise<Record<string, RecentDetections>> {
+): Promise<Record<string, number>> {
   const since = new Date(now - DETECTION_HOURS * 3_600_000).toISOString()
-  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => fetchLiveObservations<DetectionRow>(db, {
-    columns: 'deployment_id, scientific_name, created_at',
-    filter: q => q.in('deployment_id', ids).eq('observation_type', 'animal').gte('created_at', since),
-  })))
-  const failed = reads.find(r => r.error)
-  if (failed?.error) throw new Error(failed.error.message)
-  return summariseDetections(reads.flatMap(r => r.data ?? []))
+  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => readAllPages((from, to) => db
+    .from('lorawan_messages')
+    .select('id, deployment_id, lorawan_parsed_messages!inner(nn_detections)')
+    .in('deployment_id', ids)
+    .gte('received_at', since)
+    .gt('lorawan_parsed_messages.nn_detections', 0)
+    .order('id')
+    .range(from, to))))
+  return sumDetections(reads.flat() as unknown as DetectionMessageRow[])
 }
 
 export interface DeploymentUpdate {
   telemetry: Telemetry | undefined
-  detections: RecentDetections | undefined
+  detections: number | undefined
 }
 
 /** One deployment's newest check-in and recent detections, read again after it sends a message. */
@@ -138,7 +266,7 @@ export async function fetchDeploymentUpdate(
 ): Promise<DeploymentUpdate> {
   const [telemetry, detections] = await Promise.all([
     fetchLatestTelemetry(db, [deploymentId]),
-    fetchRecentDetections(db, [deploymentId], now),
+    fetchLorawanDetections(db, [deploymentId], now),
   ])
   return { telemetry: telemetry[deploymentId], detections: detections[deploymentId] }
 }
@@ -149,4 +277,17 @@ export function withEntry<T>(map: Record<string, T>, id: string, value: T | unde
   if (value === undefined) delete next[id]
   else next[id] = value
   return next
+}
+
+/**
+ * `map` with deployment `id`'s last message at `receivedAt`, when that is newer. Any message counts,
+ * an empty frame too, which has no decoded values for a re-read to find.
+ */
+export function withLastSeen(
+  map: Record<string, Telemetry>, id: string, receivedAt: string,
+): Record<string, Telemetry> {
+  const at = Date.parse(receivedAt)
+  const old = map[id]
+  if (Number.isNaN(at) || (old?.lastSeen && Date.parse(old.lastSeen) >= at)) return map
+  return { ...map, [id]: { ...(old ?? NO_MESSAGE), lastSeen: receivedAt } }
 }

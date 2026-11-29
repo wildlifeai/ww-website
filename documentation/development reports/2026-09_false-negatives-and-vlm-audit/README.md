@@ -12,7 +12,7 @@ This report analyses what happens when object detection models (MegaDetector / S
 2. **Existing Platform Fallbacks:**
    * **Motion ROI Fallback (`domain/motion_roi.py`):** Pure NumPy frame-differencing across bursts isolates moving regions even when the detector fails.
    * **Dual AI Disagreement (`domain/edge_reflection.py`):** Compares on-device Camera AI (`ai_origin='edge'`) with Cloud AI (`ai_origin='cloud'`) to surface missed animals.
-   * **Wildlife Brain (`domain/wildlife_brain.py` & `domain/active_learning.py`):** DINOv3 feature embeddings and HDBSCAN density clustering identify outliers and rank uncertain or conflicting frames into the active learning review queue.
+   * **Wildlife Brain (`domain/wildlife_brain.py` & `domain/active_learning.py`):** DINOv3 feature embeddings and HDBSCAN density clustering identify outliers and rank uncertain or conflicting frames for review (the Review Queue page is retired, UI audit decision 6; the ranking is now the grid's "Needs review first" sort, `components/data/GridRibbon.tsx`).
 3. **Auditing with Modern VLMs (Gemma, GPT-4o / Omni, Qwen-VL):**
    * Multimodal foundation models excel at open-world reasoning, camouflage detection, and partial-occlusion detection where rigid bounding-box detectors stumble.
    * Because running VLMs across all raw images is cost-prohibitive, we propose a **Cascaded Blank Audit Pipeline** that routes suspicious `blank` frames (e.g. burst-isolated blanks or edge-cloud disagreements) to lightweight or frontier VLMs.
@@ -205,6 +205,7 @@ What is on this branch, how to run it, what it measured, what is still open. The
 | 2026-10-09 | Production stays on prompt v1 (`PROMPT_VERSION`); v2 and v3 are selectable in the eval and through the run's `gemini_prompt_version`. v1's own confidence is still stored and still never a fusion input; fusion scores a v1 answer as a plain yes or no |
 | 2026-10-09 | `Tommy_WW_Tests` leaves the labelled set (see the labelled set below) |
 | 2026-10-09 | Prompt v3: animals only, a person is never an animal (`has_person` on its own), answers short enough to cost about what v1 does |
+| 2026-11-27 | The step's `single` and `contact_sheet` calls run `GEMINI_PRESENCE_CONCURRENCY` at a time (default 4), each in its own thread with its own 429 and 5xx backoff, and their rows are written every 10 verdicts as they answer, so a run stopped part way (the AWS `cpu` function's 15-minute timeout) keeps what it paid for and its next try skips those photos ([#531](https://github.com/wildlifeai/ww-website/issues/531)). `batch` is unchanged |
 
 ### 6.2 Files
 
@@ -219,7 +220,7 @@ What is on this branch, how to run it, what it measured, what is still open. The
 | `backend/app/domain/pipeline.py` | `GeminiPresenceStep` and `build_gemini_presence_observation`; `SpeciesNetStep` records `speciesnet_max_conf` before the threshold filter; `EvidenceFusionStep` and `build_consensus_observation` |
 | `backend/app/schemas/pipeline.py` | `PipelineStepType.GEMINI_PRESENCE`, `EVIDENCE_FUSION`; `PipelineStepResult.input_tokens`, `output_tokens`, `cost_usd`, `counts` |
 | `backend/app/jobs/definitions.py` | `build_pipeline_steps`: Gemini before SpeciesNet, fusion last |
-| `backend/app/config.py` | `FF_GEMINI_PRESENCE_ENABLED`, `GEMINI_API_KEY`, `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `FF_EVIDENCE_FUSION_ENABLED`, `EVIDENCE_FUSION_THRESHOLD`, `BURST_GAP_SECONDS` |
+| `backend/app/config.py` | `FF_GEMINI_PRESENCE_ENABLED`, `GEMINI_API_KEY`, `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `GEMINI_PRESENCE_CONCURRENCY`, `FF_EVIDENCE_FUSION_ENABLED`, `EVIDENCE_FUSION_THRESHOLD`, `BURST_GAP_SECONDS` |
 | `backend/scripts/label_presence.py` | Tkinter labeller, folders in, CSV out, resumable; optional strata columns `animal_size`, `visibility`, `conditions`, `distance` (architecture report section 10) |
 | `backend/scripts/eval_presence.py` | Runs the variants over the labelled frames: dry-run cost, `--prompt-version`, `--only` (a subset by file list), `--max-calls`, `--cache-only`, `--dump-verdicts`, SpeciesNet dump and comparison, the stratified benchmark of architecture report section 10 |
 | `backend/tests/test_gemini_presence*.py`, `test_label_presence.py`, `test_eval_presence.py`, `test_burst_evidence.py`, `test_evidence_fusion_step.py`, `test_media_evidence.py` | 118 tests, no network, SDK and Supabase client mocked; `test_six_frame_burst_worked_example_section_6_3` pins the architecture report's worked example |
@@ -369,7 +370,7 @@ T3 target, for reference: at least 85% of empty frames removed at under 1.5% fal
 - Label more empty frames from real deployments: 41 remain, too few for an empty-removal figure. The batch variant still needs a billed tier.
 - The strata need night IR frames, other deployments and the human strata keys (`visibility`, `distance`, `conditions`) on the hard frames; today every reportable stratum is the one Colorado evening.
 - Run `--dump-speciesnet` inside the dev Docker image over the same CSV so the SpeciesNet row exists and the fusion can be evaluated offline; then fit the weights.
-- ww-backend: the `media_evidence` table ([ww-backend#208](https://github.com/wildlifeai/ww-backend/issues/208)); firmware: the `trigger_id` / `frame_index` EXIF tag ([Seeed#242](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/242)). Until the table exists `near_threshold` is absent for every frame and the signals live only in the log and the consensus row's comment.
+- ww-backend: the `media_evidence` table ([ww-backend#208](https://github.com/wildlifeai/ww-backend/issues/208), closed; the table is ww-backend's `47b_media_evidence.sql`); firmware: the `trigger_id` / `frame_index` EXIF tag ([Seeed#242](https://github.com/wildlifeai/Seeed_Grove_Vision_AI_Module_V2/issues/242), open).
 - Done: [#161](https://github.com/wildlifeai/ww-website/issues/161) (#178), both paths reflect the edge model before `run_pipeline`, so `edge_presence` is present at fusion time; [#162](https://github.com/wildlifeai/ww-website/issues/162) (#179), per-crop classification writes its own row.
-- `annotation_runs.chk_annotation_run_provenance` needs a `model_id`; a run whose only step is Gemini has none, so the provenance insert logs `annotation_run_record_failed` (the observations are still written). Seed a cloud-model row in ww-backend ([ww-backend#209](https://github.com/wildlifeai/ww-backend/issues/209)).
+- `annotation_runs.chk_annotation_run_provenance` needs a `model_id`; a run whose only step is Gemini has none, so the provenance insert logs `annotation_run_record_failed` (the observations are still written). Seed a cloud-model row in ww-backend ([ww-backend#209](https://github.com/wildlifeai/ww-backend/issues/209), closed: ww-backend seeds the Gemini model).
 - The observed Gemini 3 image tokens (266 to 270 at low) sit under the documented 280; the price table keeps 280 as the conservative estimate.

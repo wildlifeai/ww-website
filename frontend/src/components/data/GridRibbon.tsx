@@ -3,7 +3,9 @@
 //
 // GridRibbon: the review grid's sticky command bar. The menu bar holds the pager (one count, the
 // filtered total, 02 #5, #24), the Photo / Labels toggle, the thumbnail size and "All on page";
-// the sub-bar the selection's actions; the Filter and Group tabs the query and the grouping.
+// the sub-bar the selection's actions. The tabs, in order: Review (the review order, the
+// Wildlife Brain's cluster review and map, and "Needs a second look", opened first), Filter (the
+// query) and Group.
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Hourglass, Search, SlidersHorizontal, X } from 'lucide-react'
@@ -36,8 +38,14 @@ interface Props {
     advancedCount: number
     onAdvanced: () => void
     onClearAdvanced: () => void
+  }
+  review: {
     /** "Needs review first", when the active-learning flag is on. */
     order: { value: '' | 'review'; onChange: (v: '' | 'review') => void } | null
+    /** The Wildlife Brain's pages, when its flag is on. */
+    brain: { singleDeployment: string | null; embeddingRunId: string | null; loading: boolean } | null
+    /** "Needs a second look" (#448), when label checks are on: the flagged photos' count. */
+    secondLook: { on: boolean; onToggle: () => void; count: number } | null
   }
   group: {
     groupBy: GroupBy
@@ -53,21 +61,53 @@ interface Props {
     clusterThreshold: number
     onClusterThreshold: (n: number) => void
     clustersLoading: boolean
-    embeddingRunId: string | null
   }
 }
 
 const NONE: ReadonlySet<string> = new Set()
 
-export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, group }: Props) {
+export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, review, group }: Props) {
   const win = pager?.win
   const paged = !!win && (win.hasPrev || win.hasNext)
   const text = win ? pagerText(win) : null
   const advancedActive = filter.advancedCount > 0
   const labels = group.labels
+  const brain = review.brain
+  const secondLook = review.secondLook
+  const reviewGroups = [
+    ...(review.order ? [{ id: 'order', title: 'Order', content: (
+      <FilterSelect value={review.order.value} onChange={v => review.order?.onChange(v === 'review' ? 'review' : '')} placeholder="Newest first"
+        options={[{ value: 'review', label: 'Needs review first' }]} />
+    ) }] : []),
+    ...(brain ? [{ id: 'brain', title: 'Wildlife Brain', content: (
+      brain.singleDeployment ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+          {brain.loading ? <Hourglass size={13} aria-label="Checking for a Wildlife Brain run" style={{ color: 'var(--text-muted)' }} />
+            : brain.embeddingRunId ? (
+              <>
+                <Link to={`/clusters/${brain.singleDeployment}`} title="Confirm look-alike photos a cluster at a time" style={SMALL_BTN}>Review clusters</Link>
+                <Link to={`/umap/${brain.singleDeployment}`} title="2-D map of this deployment's photos by similarity" style={SMALL_BTN}>UMAP</Link>
+              </>
+            ) : (
+              <Link to={`/clusters/${brain.singleDeployment}`} title="Group this deployment's photos by similarity" style={SMALL_BTN}>Run Wildlife Brain</Link>
+            )}
+        </div>
+      ) : (
+        <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Pick one deployment in Filter to review its clusters</span>
+      )
+    ) }] : []),
+    ...(secondLook ? [{ id: 'second-look', title: 'Label checks', content: (
+      <button type="button" aria-pressed={secondLook.on} onClick={secondLook.onToggle}
+        title="Photos whose label looks unlike the photos that look like them"
+        style={{ ...SMALL_BTN, borderColor: secondLook.on ? 'var(--primary)' : undefined, color: secondLook.on ? 'var(--primary)' : undefined }}>
+        Needs a second look ({secondLook.count})
+      </button>
+    ) }] : []),
+  ]
   return (
     <Ribbon
       sticky
+      defaultTabId="review"
       status={
         <div style={{ display: 'flex', alignItems: 'center' }}>
           {pager && win && (
@@ -89,7 +129,7 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, group }:
 
           {/* Display controls (what to show) */}
           <span style={RIBBON_SECTION}>
-            <span style={{ display: 'flex', flexShrink: 0, border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }} title="Photo shows the full frame; Labels shows each cropped, labelled detection">
+            <span style={{ display: 'flex', flexShrink: 0, border: '1px solid var(--border)', borderRadius: 'var(--radius)', overflow: 'hidden' }} title="Photo shows the full frame; Labels shows each label cropped to its box, or the full frame when it has none">
               {(['photo', 'crop'] as const).map(v => (
                 <button key={v} onClick={() => view.onImage(v)}
                   style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem', border: 'none', cursor: 'pointer',
@@ -128,6 +168,7 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, group }:
         </>
       ) : undefined}
       tabs={[
+        ...(reviewGroups.length ? [{ id: 'review', label: 'Review', groups: reviewGroups }] : []),
         {
           id: 'filter', label: 'Filter',
           groups: [
@@ -160,10 +201,6 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, group }:
                 </button>
               ),
             },
-            ...(filter.order ? [{ id: 'order', title: 'Order', content: (
-              <FilterSelect value={filter.order.value} onChange={v => filter.order?.onChange(v === 'review' ? 'review' : '')} placeholder="Newest first"
-                options={[{ value: 'review', label: 'Needs review first' }]} />
-            ) }] : []),
           ],
         },
         {
@@ -202,14 +239,6 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, group }:
                 <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Tight</span>
                 <span style={{ fontSize: '0.7rem', fontWeight: 600, minWidth: '2rem' }}>{(group.clusterThreshold * 100).toFixed(0)}%</span>
                 {group.clustersLoading && <Hourglass size={13} aria-label="Loading clusters" style={{ color: 'var(--text-muted)' }} />}
-              </div>
-            ) }] : []),
-            // Deeper clustering tools (embed, reassign, tiered review and the UMAP map) live on
-            // their own per-deployment pages, linked here.
-            ...(group.groupBy === 'cluster' && group.singleDeployment && group.embeddingRunId ? [{ id: 'cluster-advanced', title: 'Advanced', content: (
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <Link to={`/clusters/${group.singleDeployment}`} title="Embed, reassign and tiered cluster review" style={SMALL_BTN}>Review clusters</Link>
-                <Link to={`/umap/${group.singleDeployment}`} title="2-D embedding map of this deployment" style={SMALL_BTN}>UMAP</Link>
               </div>
             ) }] : []),
           ],

@@ -2,8 +2,6 @@
 
 Things that look like bugs in your code and are not. Each one cost somebody time.
 
-# 8. Known Architectural Gotchas
-
 ## user_roles Uses scope_id
 
 Do not assume:
@@ -20,8 +18,6 @@ The table uses:
 scope_id
 scope_type
 ```
-
-Always verify schema details in `ww-backend`.
 
 ---
 
@@ -40,18 +36,6 @@ Backend responses follow:
 Frontend code should expect and preserve this structure.
 
 Do not invent alternate response formats.
-
----
-
-## Verify Schema Before Writing Queries
-
-Never guess:
-
-* Table names
-* Column names
-* Constraints
-
-Verify against the actual backend schema before writing queries.
 
 ---
 
@@ -102,6 +86,20 @@ CamtrapDP import gives the deployment its own placeholder device.
 
 ---
 
+## A composite foreign key with ON DELETE SET NULL nulls `deployment_id` too
+
+`observations` points at `observation_events` and at `media`, and `observation_events` at
+`media`, through two-column keys that include `deployment_id`, with `ON DELETE SET NULL`. That
+sets every column of the key to NULL, `deployment_id` included, which is NOT NULL, so deleting an
+event or a photo that still has rows pointing at it fails the whole delete with `23502`. Clear
+the link first: `cluster_deployment_events` sets `observation_event_id` to NULL on the
+deployment's observations before it deletes the old events, which until then made every second
+clustering of a deployment fail (#458, 22 Nov 2026, checked on a local Postgres 17).
+[ww-backend#361](https://github.com/wildlifeai/ww-backend/issues/361) changes the three keys to
+`ON DELETE SET NULL (column)`, which keeps `deployment_id`; keep the unlink until it is on every tier.
+
+---
+
 ## supabase-py types rows as any JSON value
 
 postgrest types `response.data` as a list of any JSON value (None, a string, a list, ...), so
@@ -123,18 +121,25 @@ Reuse existing model registries and constants rather than duplicating configurat
 
 Do not hardcode credentials.
 
-Consult the backend seed documentation when test users are required.
+The seeded test users, and where their credentials are kept:
+[testing-with-seed-users.md](../../../documentation/resources/testing-with-seed-users.md).
 
 ---
 
 ## Cloud dev is reseeded without notice
 
 The linked dev Supabase project is reset from `ww-backend`'s seeds whenever that repo's
-workflow runs. Rows you created by hand (a model uploaded through the registry path, a
-deployment, a project pointed at a model) can be gone the next morning. Scripts that set up a
-test must be re-runnable, reports must record ids as evidence rather than as things to rely
-on, and a "missing row" is a reseed until proven otherwise (2026-09-05: the `20V1` Person
-Detection built in step 1 of the person-detection runbook disappeared this way).
+`deploy_cloud_projects.yml` runs for dev, which a merge into its `dev` that touches `supabase/**` or
+`deployment_scripts/**` starts (a docs-only merge does not). A reset takes about 10 minutes (01:51
+to 02:00 UTC on 2026-11-26, when the demo login was briefly invalid and the CI e2e failed): a red
+e2e run in that window is not a regression, re-run it after. Rows you created by hand (a model
+uploaded through the registry path, a deployment, a project pointed at a model) can be gone the next
+morning. Scripts that set up a test must be re-runnable, reports must record ids as evidence rather
+than as things to rely on, and a "missing row" is a reseed until proven otherwise (2026-09-05: the
+`20V1` Person Detection built in step 1 of the person-detection runbook disappeared this way). A
+LoRaWAN bench test loses its camera, its deployment, its messages and any organisation ingest token
+with each reset; what to redo is in
+[lorawan-dev-testing.md](../../../documentation/resources/lorawan-dev-testing.md).
 
 ---
 
@@ -144,9 +149,13 @@ Detection built in step 1 of the person-detection runbook disappeared this way).
 `services/supabase_client.py`). A request handler and a background job (the Drive upload job
 runs in-process on the dev image) share that connection. When the server drops it, both see
 `ConnectionTerminated` at once. On 2026-09-05 that cost an upload batch its Drive job while the
-request still returned 200. Callers on that path retry once after `reset_service_client()`
-(`routers/exif.py`); do the same for any new call that runs beside a background job, and never
-let a transport error surface as a silent success.
+request still returned 200. On Lambda the server closes it while the environment sits frozen, so
+the first request after a pause fails with `Server disconnected` (AWS dev, 2026-11-20: 17 job
+status writes skipped in one upload test). Callers that can safely repeat a call catch
+`is_dropped_connection(exc)` (`services/supabase_client.py`), call `reset_service_client()` and
+retry once, as the Drive job enqueue (`routers/exif.py`) and the job store's reads and writes
+(`jobs/store.py`) do. Do the same for any new call that runs beside a background job or on
+Lambda, and never let a transport error surface as a silent success.
 
 ---
 
@@ -154,8 +163,9 @@ let a transport error surface as a silent success.
 
 Both Supabase projects are on the Free plan, whose upload limit is 50 MB for every bucket,
 whatever the bucket's own limit says. The CamtrapDP export stored its ZIPs there and failed
-past about 50 photos (#387). A file that can grow, like an export, goes to Azure Blob instead:
-`services/azure_storage.upload_file` streams it in blocks and `read_link` signs a read-only link.
+past about 50 photos (#387). A file that can grow, like an export, goes to the object store
+instead: `services/object_store.upload_export` streams it (Azure Blob today, S3 on AWS) and
+`domain/camtrapdp_export.download_link` makes its read-only link.
 
 ---
 
@@ -189,6 +199,17 @@ dev preview after them for a month while its header promised every pull request'
 
 ---
 
+## A Supabase channel name is reused while it is still leaving
+
+`supabase.channel(name)` returns the client's existing channel of that name, and
+`removeChannel` leaves it only when the server answers. An effect that removes a channel and
+subscribes again under the same name (its deps changed, say another project ticked) gets the
+leaving channel back: the new `.on()` bindings are dropped as duplicates and `.subscribe()` does
+nothing, so the page stops getting changes with no error. Give each subscription its own name, as
+`hooks/useFieldLive.ts` does (read in `@supabase/realtime-js` 2.118, 26 Nov 2026).
+
+---
+
 ## Search the open branches before writing a helper
 
 Grep the open PR branches, not only `dev`, for a function before adding one. In September 2026
@@ -206,7 +227,8 @@ gh pr list --state open --json headRefName -q '.[].headRefName' | while read b; 
 
 Frames of one trigger are grouped only by `domain/burst_evidence.py::group_bursts`: firmware
 sequence tag first, EXIF timestamp gap otherwise (`BURST_GAP_SECONDS`, 10 s), never across a
-deployment or folder. `media_registry.group_bursts`, the labeller and the eval call it. Today's
+deployment or folder. `media_registry.group_bursts`, the pipeline's evidence fusion, the batch
+lease's part edges, the labeller and the eval call it. Today's
 firmware spaces burst frames 3 to 5 s apart, so a tighter gap splits real bursts.
 
 ---
@@ -217,6 +239,10 @@ SpeciesNet, Gemini, BioCLIP and Camera AI each write their own `observations` ro
 edits another model's row. The final presence verdict is a derived `source_type='consensus'`
 row (`evidence_fusion_v1`). Per-crop classification follows it too: its row sits on the
 detection's box beside SpeciesNet's (#162).
+
+Each model's scores need their own floor too. The run's `confidence_threshold` is SpeciesNet's box
+cutoff (0.2); BioCLIP read it until 27 Nov 2026 and wrote a dog crop as a mite at 0.21 (#433), so
+it now has `BIOCLIP_MIN_SCORE` (`pipeline.bioclip_min_score`). A new classifier gets its own.
 
 ---
 
@@ -237,11 +263,57 @@ the consensus row included, use `ai_reviewed`.
 
 ---
 
+## S3 in Auckland needs the regional endpoint
+
+`ap-southeast-6` is an opt-in region, and the global `<bucket>.s3.amazonaws.com` host does not
+serve its buckets. boto3 presigns against that global host unless the client has an
+`endpoint_url`, so a browser's presigned POST fails with `net::ERR_FAILED` and no CORS answer.
+`services/object_store.new_s3_client` sets `https://s3.<region>.amazonaws.com` with
+virtual-hosted addressing; create every S3 client through it.
+
+---
+
+## An `s3://` original is read only as part of its own photo
+
+`media_resolver.resolve_media` and `serve_media` take the photo's row as
+`media=MediaRef.of(row)` (its `id` and `deployment_id`), and read an `s3://` path only from its own
+folder: `originals/<project>/<deployment>/` in `S3_BUCKET`, the layout `object_store.original_key`
+writes, where the project is the deployment's or one it was moved from (`deployment_moves`; a move
+leaves the files where they were). Without the row, or for any other key or bucket, the answer is
+the one for a missing original, with a `media_s3_original_refused` warning naming the photo. A new
+reader passes the row, a crop its photo's row. An Azure API reads `s3://` originals only when its
+`S3_BUCKET` names the bucket.
+
+---
+
+## A presigned S3 URL dies with the Lambda role that signed it
+
+On Lambda the S3 client signs with the function role's temporary credentials, and a presigned
+URL stops working when that session ends, whatever its `ExpiresIn` says (#462). Hand presigned
+URLs out for minutes (`S3_PRESIGN_GET_SECONDS`, 300 s). A link that must last longer, like an
+export's 24 hours, is the API's own HMAC-signed route, which redirects to a fresh presigned URL
+on each open (`domain/camtrapdp_export.download_link`). That route is used only once
+`EXPORT_LINK_SECRET` is set (`settings.export_link_signed`); without it the export's link is a
+plain presigned GET and dies with the role.
+
+---
+
+## A form takes at most 1,000 fields
+
+Starlette parses a form with `max_fields=1000` and `max_files=1000` and answers `400` "Too many
+fields" above either, before the route runs. Keys sent by S3 upload (`files_key`) are fields, so
+`/api/exif/parse` by key, with a `paths` field per photo and one option, stops at 499 photos under
+the Azure cap of 500 (`MAX_UPLOAD_IMAGES_PER_REQUEST`). On Lambda the cap is 25 a call
+(`LAMBDA_MAX_IMAGES_PER_REQUEST` in `routers/exif.py`, #457), and the website sends 10 a request
+(checked 22 Nov 2026). Size a key endpoint's cap by its fields, not its photos.
+
+---
+
 ## Gemini API key limits
 
 `GEMINI_API_KEY` in the root `.env` is on the free tier: 15 requests per minute and 500 per
-day per model, and no Batch API. Run `scripts/eval_presence.py` with `--min-interval 4.2` and
-`--cache` (resumable, never pays twice); a full run of the 700-frame labelled set spans two daily windows, and `--only` runs a subset.
+day per model, and no Batch API. Run `backend/scripts/eval_presence.py`, from `backend/`, with
+`--min-interval 4.2` and `--cache` (resumable, never pays twice); a full run of the 700-frame labelled set spans two daily windows, and `--only` runs a subset.
 To re-score what is cached (the stratified tables, a new SpeciesNet dump), add `--cache-only`: no
 call is made and uncached frames stay unanswered.
 
@@ -257,6 +329,10 @@ A SpeciesNet dump written in the dev Docker image keys its frames `/photos/...`;
 `--speciesnet-root /photos` with `--root <export folder>`. In Git Bash prefix the command with
 `MSYS_NO_PATHCONV=1`, or MSYS rewrites `/photos` to a path under the Git install, nothing
 matches and every SpeciesNet frame comes back unanswered.
+
+The same rewrite breaks other commands in Git Bash: `aws ssm put-parameter --name /ww/dev/X` fails with
+"must be a fully qualified name", and `docker run --tmpfs /tmp` with "mount path must be absolute".
+Prefix them the same way.
 
 ---
 

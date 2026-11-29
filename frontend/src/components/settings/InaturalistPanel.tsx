@@ -4,39 +4,36 @@
  * Home for "Sync now": pulls community IDs back into Wildlife Watcher for every linked
  * observation. This replaces the old per-grid "Sync iNaturalist IDs" bulk action; sync also runs
  * automatically on login (see InatAutoSync). IntegrationsSection decides whether it shows.
+ * The sync is a job (lib/inatSync.ts): the panel follows it with useJob. Connecting is Toolkit's
+ * paste box (a personal token), the one connect UI: no OAuth app is registered.
  */
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { RefreshCw } from 'lucide-react'
+import { useJob } from '../../hooks/useJob'
 import type { useINat } from '../../hooks/useINat'
+import { INAT_CONNECT_PATH } from '../../lib/inatPublish'
+import { inatSyncRunning, inatSyncText } from '../../lib/inatSync'
 
 export function InaturalistPanel({ inat }: { inat: ReturnType<typeof useINat> }) {
-  const [busy, setBusy] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const [syncJobId, setSyncJobId] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
-
-  // The server refuses to connect without its iNaturalist settings; say why instead of nothing.
-  const connect = async () => {
-    setMsg(null)
-    try {
-      await inat.connect()
-    } catch (e) {
-      setMsg((e as Error)?.message ?? 'Could not start the iNaturalist sign-in.')
-    }
-  }
+  const { data: syncJob } = useJob(syncJobId)
+  const busy = starting || (!!syncJobId && inatSyncRunning(syncJob))
+  const status = msg ?? (syncJobId ? inatSyncText(syncJob) : null)
 
   const syncAll = async () => {
     if (busy) return
-    setBusy(true)
+    setStarting(true)
     setMsg(null)
+    setSyncJobId(null)
     try {
-      const r = await inat.sync()
-      setMsg(
-        `Synced ${r.updated} of ${r.checked}: ${r.research} research grade, ` +
-        `${r.disagreement} disagreement, ${r.observations_written} community IDs written.`,
-      )
+      setSyncJobId(await inat.sync())
     } catch (e) {
       setMsg((e as Error)?.message ?? 'Sync failed.')
     } finally {
-      setBusy(false)
+      setStarting(false)
     }
   }
 
@@ -64,13 +61,13 @@ export function InaturalistPanel({ inat }: { inat: ReturnType<typeof useINat> })
             </button>
           </>
         ) : (
-          <button className="btn" onClick={connect} style={{ fontSize: '0.82rem' }}>
-            Connect iNaturalist
-          </button>
+          <Link to={INAT_CONNECT_PATH} className="btn" style={{ fontSize: '0.82rem', textDecoration: 'none' }}>
+            Connect it in Toolkit
+          </Link>
         )}
       </div>
 
-      {msg && <p role="status" style={{ fontSize: '0.78rem', marginBottom: 0, marginTop: '0.75rem' }}>{msg}</p>}
+      {status && <p role="status" style={{ fontSize: '0.78rem', marginBottom: 0, marginTop: '0.75rem' }}>{status}</p>}
     </div>
   )
 }

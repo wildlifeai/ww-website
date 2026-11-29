@@ -258,9 +258,11 @@ async def api_list_devices(
 ):
     """The cameras deployed in the organisation's projects, newest registered first.
 
-    A camera is listed when it has a deployment, open or ended, in one of the organisation's
-    projects. Cameras belong to no organisation, so a camera lent to another organisation's
-    project is in both lists. A page is at most 1,000 cameras; page with ``offset``.
+    Every camera with at least one deployment, open or ended and not deleted, in a project of
+    the organisation: the project rule telemetry follows. Cameras belong to no organisation, so
+    a camera lent to another organisation's project is in both lists. Deleted cameras, and
+    deployments in a deleted project, are left out. A page is at most 1,000 cameras; page with
+    ``offset``.
     """
     records, total = await list_devices(key["organisation_id"], limit, offset)
     return DevicesResponse(data=[DeviceOut(**r) for r in records], meta=_meta(request, total=total, page=_page(offset, limit)))
@@ -329,7 +331,8 @@ async def api_export_camtrapdp(
         date_to=body.date_to.isoformat() if body.date_to else None,
     )
     job_id = await create_job(kind="export", label="CamtrapDP export with photos (API)", organisation_id=org_id)
-    await enqueue_job("export_camtrapdp_originals_job", job_id, asdict(selection), asdict(ExportCaller(organisation_id=org_id)))
+    caller = asdict(ExportCaller(organisation_id=org_id))
+    await enqueue_job("export_camtrapdp_originals_job", job_id, asdict(selection), caller, link_base=str(request.base_url))
     logger.info("public_api_export_started", job_id=job_id, org_id=org_id, key_id=key["id"])
     return ApiResponse(data=JobCreateResponse(job_id=job_id).model_dump(), meta=_meta(request))
 

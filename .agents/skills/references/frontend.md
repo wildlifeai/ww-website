@@ -2,8 +2,6 @@
 
 Hooks, the API client, and the abstractions to reuse rather than duplicate.
 
-# 4. Frontend Architecture Rules
-
 Preferred flow:
 
 ```text
@@ -53,7 +51,9 @@ Rules:
 * A route whose feature flag is off answers HTTP 200 with `FEATURE_DISABLED`, which `apiClient`
   throws. Show a link to a flagged page (Dataset Health, UMAP, Cluster Review) only when
   `useFeatureEnabled(feature, id)` is true: one cached probe per feature, not one per row
-  (`lib/featureFlags.ts`, UI audit decision 6).
+  (`lib/featureFlags.ts`, UI audit decision 6). The probe can take seconds on Lambda, so a place
+  that should not jump when it answers (the grid's Review tab) reads `useFeatureState`, which
+  keeps "not known yet" apart, and shows a placeholder until it is true.
 * A route that raises `HTTPException` (every `/api/inat` route) reaches `apiClient` as code
   `UNKNOWN` with the `detail` as its message, and the status is lost, so match the message
   (`lib/inatOff.ts`, `inatErrorNotice` in `lib/inatPublish.ts`).
@@ -61,9 +61,37 @@ Rules:
   only each guide's frontmatter (the `ww-guide-meta` plugin in `vite.config.ts`, `?meta`), and
   `GuideDetailPage` loads the text. Don't import a guide's markdown anywhere eager, or every
   guide lands in the 190 kB first-load budget again (about 1.3 kB brotlied for a 4 KB guide).
-* React Doctor fails a PR that introduces any warning (`react-doctor.yml`, `blocking: warning`,
-  scope `changed`). Check before pushing, from `frontend/`:
-  `npx -y react-doctor@0.9.12 . --scope changed --base origin/dev --verbose --yes`. Rules
-  switched off for the repo are in `frontend/doctor.config.json`. Its score is not the gate.
+* On AWS a GPU job (AI analysis, grouping) stays `queued` until a REANNZ batch leases it, and
+  the job API sets `batch_wait` meanwhile, with the wait to state (`usual_wait_minutes`, from
+  `BATCH_MAX_WAIT_MINUTES` and `BATCH_CRON_INTERVAL_MINUTES`): word it with `batchWaitText`
+  (`lib/batchWait.ts`), never as a run at 0% or a hard-coded hour (#460). The upload job's final
+  message states the same wait with the backend's `store.wait_in_words`, so change the two
+  together (#432). A batch job (`gpu_batch`) reports every few minutes, so the dock's 15 s stall
+  rule skips it. The upload dock keeps a polled job only when `jobChanged`
+  (`components/toolkit/pipelineProgress.ts`) counts a change, so a new job field the dock shows
+  must count there, or a job whose status stays `queued` never shows it.
+* A job's final `message` shows on the site only for a job with no events, or beside a
+  `result_url`'s download link: the dock and Processing history show an upload's events. So a
+  line the uploader must read is an event, and a fact the dock acts on is a field of the job's
+  `result`, as `result.ai` is (`aiNotRun` in `pipelineProgress.ts`, #432).
+* A page that listens to Supabase Realtime reads again after every re-subscribe and on return to
+  the tab: Realtime does not resend changes missed while disconnected, and `refetchOnWindowFocus`
+  is off site-wide (`lib/queryClient.ts`). LoRaWAN values arrive in `lorawan_parsed_messages`, a
+  moment after their `lorawan_messages` row, so listen for the decoded row. The Realtime page's
+  `hooks/useFieldLive.ts` does both.
+* A camera's health (`health_state`, `health_reasons` in `deployment_latest_lorawan`) is worked
+  out once in ww-backend for the website, the app and the alerts (ww-backend#381); don't decode
+  self-test bits or compare counters here. The page adds only silence, from the deployment's
+  `lorawan_ping_minutes`, and "Not registered for LoRaWAN" for a camera with no `device_eui`, whose
+  messages lorawan-ingest cannot link (#525), and words the reason codes, all in
+  `lib/cameraState.ts` (#427). `devices.device_eui` has no format check or unique index in
+  ww-backend, so Admin Devices checks both before it writes (`lib/deviceEui.ts`).
+* A camera's settings go to it by LoRaWAN downlink through ww-backend's `lorawan-downlink` function,
+  which does every check; the Realtime page only hides the controls from non-admins and words the
+  refusals and each request's status (`lib/lorawanDownlinks.ts`, #521). `functions.invoke` turns a
+  non-2xx answer into an error whose `context` is the response, so read the function's code from
+  `error.context.json()`, as `camtrapExport.ts` does.
+* React Doctor's command and gate are in `AGENTS.md`, "Validate before committing". Rules
+  switched off for the repo are in `frontend/doctor.config.json`.
 
 Frontend should focus on presentation and user interaction rather than business logic.

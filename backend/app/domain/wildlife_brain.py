@@ -6,9 +6,6 @@ Pipeline: animal crops → DINOv3 1280-d embeddings → UMAP (2D persisted, 50D 
 clustering) → HDBSCAN clusters → purity scoring → vector upsert (pgvector) + Supabase write
 (media_embeddings, cluster_assignments, embedding_runs).
 
-Distinct from ``domain/clustering.py`` (perceptual-hash near-duplicate detection
-for iNaturalist) — this is semantic, embedding-based species grouping.
-
 Layering: orchestration here; DINOv3 / clustering libs live in services
 and are imported lazily. The summary + purity helpers are pure (numpy only) and
 unit-tested without torch/hdbscan/umap.
@@ -25,17 +22,18 @@ from typing import Optional, Sequence
 import numpy as np
 import structlog
 
+from app.config import settings
 from app.registries.embedding_registry import (
     DEFAULT_HDBSCAN_PRESET,
     HDBSCAN_PRESETS,
     UMAP_CLUSTER_PARAMS,
     UMAP_PERSIST_PARAMS,
-    get_collection,
     get_embedding_dim,
+    get_vector_space,
     purity_bucket,
     review_depth_for_purity,
 )
-from app.services.db_utils import rows_of
+from app.services.db_utils import read_all, rows_of
 
 logger = structlog.get_logger()
 
@@ -45,8 +43,16 @@ class EmbeddingUnavailableError(RuntimeError):
 
 
 def ensure_embedding_available(model_name: Optional[str] = None) -> None:
-    """Raise :class:`EmbeddingUnavailableError` before a run writes or supersedes anything."""
+    """Raise :class:`EmbeddingUnavailableError` before a run writes or supersedes anything.
+
+    While ingest runs on the REANNZ cluster's results the vectors are already computed, so
+    this process needs no ML stack.
+    """
+    from app.services import inference_cache
     from app.services.dinov3 import unavailable_reason
+
+    if inference_cache.active() is not None:
+        return
 
     reason = unavailable_reason(model_name)
     if reason:
@@ -60,14 +66,14 @@ async def _resolve_crops_concurrent(crops: list[dict], *, concurrency: int = 10)
     crop. Replaces a sequential ``await resolve_media`` loop that was very slow for
     large deployments/projects (each resolve is network I/O to Drive / a public URL).
     """
-    from app.domain.media_resolver import resolve_media
+    from app.domain.media_resolver import MediaRef, resolve_media
 
     sem = asyncio.Semaphore(concurrency)
 
     async def _one(c: dict):
         async with sem:
             try:
-                resolved = await resolve_media(c["crop_url"], size="full")
+                resolved = await resolve_media(c["crop_url"], size="full", media=MediaRef.of(c))
             except Exception as exc:  # noqa: BLE001 — one bad crop must not sink the run
                 logger.warning("crop_resolve_failed", media_id=c.get("id"), error=str(exc))
                 return None
@@ -388,7 +394,7 @@ async def _create_embedding_run(deployment_id: str, model_name: str, model_versi
                 "reduction_params": UMAP_PERSIST_PARAMS,
                 "clustering_method": "hdbscan",
                 "clustering_params": {"preset": DEFAULT_HDBSCAN_PRESET},
-                "qdrant_collection": get_collection(model_name),
+                "vector_space": get_vector_space(model_name),
                 "status": "running",
                 "created_by": created_by,
             }
@@ -411,8 +417,47 @@ async def _finish_embedding_run(run_id: str, status: str, image_count: int) -> N
     await asyncio.to_thread(_update)
 
 
+async def _after_run(deployment_ids: list[str]) -> None:
+    """A run with fingerprints is done: their projects' label checks follow (#448; off by flag)."""
+    from app.jobs.label_checks import queue_after_brain_run
+
+    await queue_after_brain_run(deployment_ids)
+
+
+def _person_box_crops(svc, deployment_ids: list[str]) -> dict[str, tuple[str, str]]:
+    """Each live photo's latest crop of a box a person drew (#449): media id to (deployment id, crop URL)."""
+    out: dict[str, tuple[str, str]] = {}
+    for i in range(0, len(deployment_ids), 50):
+        part = deployment_ids[i : i + 50]
+        for r in read_all(
+            lambda part=part: (
+                svc.table("observations")
+                .select("id, media_id, deployment_id, crop_url, created_at, media!inner(id)")
+                .in_("deployment_id", part)
+                .eq("source_type", "human")
+                .not_.is_("crop_url", "null")
+                .not_.is_("bbox_x", "null")
+                .is_("deleted_at", "null")
+                .is_("media.deleted_at", "null")
+                .order("created_at")
+                .order("id")
+            )
+        ):
+            out[r["media_id"]] = (r["deployment_id"], r["crop_url"])
+    return out
+
+
+def with_person_boxes(rows: list[dict], boxes: dict[str, tuple[str, str]]) -> list[dict]:
+    """``rows`` of {id, deployment_id, crop_url} with a person's box crop in place of the AI's hero
+    crop, and the photos only a person boxed added: the label a person drew is the one to fingerprint."""
+    out = [{**r, "crop_url": boxes[r["id"]][1]} if r["id"] in boxes else r for r in rows]
+    seen = {r["id"] for r in rows}
+    return out + [{"id": m, "deployment_id": d, "crop_url": url} for m, (d, url) in boxes.items() if m not in seen]
+
+
 async def _fetch_crops(deployment_id: str) -> list[dict]:
-    """Return media rows for the deployment that have an animal_crop_url."""
+    """Return media rows for the deployment that have an animal_crop_url, or, with label checks on,
+    a crop of a box a person drew (#449), which wins."""
     from app.services.supabase_client import create_service_client
 
     svc = create_service_client()
@@ -433,7 +478,7 @@ async def _fetch_crops(deployment_id: str) -> list[dict]:
             crop = (assets or {}).get("animal_crop_url")
             if crop:
                 rows.append({"id": r["id"], "deployment_id": r["deployment_id"], "crop_url": crop})
-        return rows
+        return with_person_boxes(rows, _person_box_crops(svc, [deployment_id])) if settings.FF_LABEL_CHECKS_ENABLED else rows
 
     return await asyncio.to_thread(_fetch)
 
@@ -475,8 +520,15 @@ async def embed_and_cluster_deployment(
 
         media_ids = [c["id"] for c in crops]
 
-        await _tick(0.15, f"Downloading {len(crops)} crops…")
-        resolved_crops = await _resolve_crops_concurrent(crops)
+        from app.services import inference_cache
+
+        part = inference_cache.active()
+        if part is not None:
+            # The cluster embedded these crops already: keep the ones it has a vector for.
+            resolved_crops = [(c["id"], c["deployment_id"], b"") for c in crops if part.has_vector(c["id"])]
+        else:
+            await _tick(0.15, f"Downloading {len(crops)} crops…")
+            resolved_crops = await _resolve_crops_concurrent(crops)
         images: list[bytes] = [img for (_mid, _dep, img) in resolved_crops]
         kept_ids: list[str] = [mid for (mid, _dep, _img) in resolved_crops]
         media_ids = kept_ids
@@ -486,7 +538,7 @@ async def embed_and_cluster_deployment(
 
         await _tick(0.35, f"Embedding {len(images)} crops with DINOv3…")
         dino = dino or get_dinov3_service()
-        embeddings = await dino.embed(images)
+        embeddings = await (dino.embed(images, keys=kept_ids) if part is not None else dino.embed(images))
 
         await _tick(0.65, "Reducing + clustering…")
         umap_2d = await asyncio.to_thread(reduce_umap, embeddings, 2, UMAP_PERSIST_PARAMS)
@@ -515,6 +567,7 @@ async def embed_and_cluster_deployment(
         await asyncio.to_thread(_persist)
 
         await _finish_embedding_run(run_id, "complete", len(media_ids))
+        await _after_run([deployment_id])
         n_clusters = len([s for s in summaries if not s.is_outlier])
         await _tick(1.0, "Done")
         logger.info("wildlife_brain_run_complete", run_id=run_id, images=len(media_ids), clusters=n_clusters)
@@ -592,6 +645,9 @@ async def _fetch_crops_for_deployments(deployment_ids: list[str], only_unreviewe
                 crop = (assets or {}).get("animal_crop_url")
                 if crop:
                     rows.append({"id": r["id"], "deployment_id": r["deployment_id"], "crop_url": crop})
+        # A photo a person boxed is reviewed, so an unreviewed-only run takes no box crops.
+        if settings.FF_LABEL_CHECKS_ENABLED and not only_unreviewed:
+            return with_person_boxes(rows, _person_box_crops(svc, deployment_ids))
         return rows
 
     return await asyncio.to_thread(_fetch)
@@ -625,7 +681,7 @@ async def _create_scoped_embedding_run(
                 "reduction_params": UMAP_PERSIST_PARAMS,
                 "clustering_method": "hdbscan",
                 "clustering_params": {"preset": DEFAULT_HDBSCAN_PRESET},
-                "qdrant_collection": get_collection(model_name),
+                "vector_space": get_vector_space(model_name),
                 "status": "running",
                 "created_by": created_by,
             }
@@ -737,6 +793,7 @@ async def embed_and_cluster_scope(
         await asyncio.to_thread(_persist)
 
         await _finish_embedding_run(run_id, "complete", len(kept_ids))
+        await _after_run(sorted(set(kept_deps)))
         n_clusters = len({int(label) for label in labels if int(label) != OUTLIER_LABEL})
         await _tick(1.0, "Done")
         logger.info("wildlife_brain_scope_complete", run_id=run_id, images=len(kept_ids), clusters=n_clusters, deployments=len(deployment_ids))

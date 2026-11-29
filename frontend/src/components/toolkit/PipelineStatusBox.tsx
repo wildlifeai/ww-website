@@ -1,7 +1,8 @@
 import { useRef, useState, useEffect } from 'react'
-import { Info, TriangleAlert } from 'lucide-react'
-import type { ProgressPhase, ProgressSummary } from '../../types/job'
-import { aiAnalysisStatus } from './pipelineProgress'
+import { CircleCheck, Info, TriangleAlert } from 'lucide-react'
+import type { BatchWait, ProgressPhase, ProgressSummary } from '../../types/job'
+import { batchWaitText } from '../../lib/batchWait'
+import { aiAnalysisStatus, aiBatchWait, aiNotRun, uploadsStored } from './pipelineProgress'
 
 export type LogEntry = {
   ts: number
@@ -12,6 +13,9 @@ export type LogEntry = {
 export type PipelineJob = {
   id: string
   status: string
+  /** The status the server last reported. `status` reads completed as soon as progress reaches
+   *  99.9%, before the server has written the job's summary, so polling goes on until this one ends. */
+  serverStatus?: string
   progress: number
   fileCount: number
   error?: string
@@ -20,6 +24,12 @@ export type PipelineJob = {
   currentPhase?: ProgressPhase | null
   summary?: ProgressSummary | null
   eventCount?: number
+  /** Set while the job waits for the GPU batch (AWS); null when it runs at once. */
+  batchWait?: BatchWait | null
+  /** The job runs through the GPU batch (AWS), so it reports every few minutes, not seconds. */
+  gpuBatch?: boolean
+  /** Why this upload job did not run the AI ("turned off for this upload"); null when it ran or queued it. */
+  aiNotRun?: string | null
 }
 
 export type PipelineState = {
@@ -60,9 +70,12 @@ interface StepView {
   progress: number | null
 }
 
+/** The panel's one-line summary: all photos stored, a warning, or an error. */
+type IssueLevel = 'ok' | 'warn' | 'error'
+
 interface StepsResult {
   steps: StepView[]
-  issue: { level: 'warn' | 'error'; text: string } | null
+  issue: { level: IssueLevel; text: string } | null
 }
 
 const STEP_COLOR: Record<StepStatus, string> = {
@@ -78,7 +91,7 @@ const _TERMINAL = ['completed', 'completed_with_errors', 'failed', 'skipped']
 
 /**
  * Collapse the raw PipelineState into the three stages a user actually cares about —
- * Upload → Save to Google Drive → AI analysis — with a plain-language issue summary.
+ * Upload → Save to storage → AI analysis, with a plain-language issue summary.
  * Everything is derived from data the dock already has (uploadedFiles, the drive jobs'
  * summaries, and the AI job's progress); no new backend surface.
  */
@@ -107,7 +120,7 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
     progress: total > 0 ? upSettled / total : null,
   }
 
-  // 2 · Save to Google Drive
+  // 2 · Save to storage (Google Drive on Azure, the S3 bucket on AWS)
   const dt = driveJobs.reduce(
     (a, j) => {
       if (j.summary) {
@@ -135,25 +148,31 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
   const driveDetail =
     driveStatus === 'pending' ? 'Waiting for upload'
     : dt.failed > 0 ? `${dt.uploaded} saved · ${dt.failed} failed`
-    : driveFailed ? 'Saving to Google Drive failed'
+    : driveFailed ? 'Saving to storage failed'
     : dt.skipped > 0 ? `${dt.uploaded} saved · ${dt.skipped} skipped`
     : driveStatus === 'active' ? `${dt.uploaded} saved so far…`
     : `${dt.uploaded} saved`
   const driveStep: StepView = {
-    key: 'drive', label: 'Saved to Google Drive', detail: driveDetail,
+    key: 'drive', label: 'Saved to storage', detail: driveDetail,
     status: driveStatus, progress: driveStatus === 'active' ? driveProg : null,
   }
 
-  // 3 · AI analysis
+  // 3 · AI analysis (on AWS it can first wait for the GPU batch, shown as pending; an upload that
+  // did not run it says why, #432)
   const ai = aiAnalysisStatus(state)
+  const wait = aiBatchWait(state)
+  const notRun = aiNotRun(state)
   const aiFailed = aiJobs.some((j) => j.status === 'failed')
   let aiStatus: StepStatus
-  if (aiJobs.length === 0) aiStatus = done ? 'done' : 'pending'
+  if (aiJobs.length === 0) aiStatus = done && notRun == null ? 'done' : 'pending'
+  else if (wait) aiStatus = 'pending'
   else if (ai?.active) aiStatus = 'active'
   else if (aiFailed) aiStatus = 'error'
   else aiStatus = 'done'
   const aiDetail =
-    aiStatus === 'pending' ? 'Waiting for upload to finish'
+    wait ? batchWaitText(wait)
+    : notRun != null ? `Not run: ${notRun}`
+    : aiStatus === 'pending' ? 'Waiting for upload to finish'
     : aiStatus === 'error' ? 'Analysis failed: see the technical details'
     : aiStatus === 'done' ? 'Species identified'
     : 'Detecting animals, then identifying species'
@@ -169,17 +188,24 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
     issue = {
       level: 'error',
       text: dt.failed > 0
-        ? `${dt.failed} photo${dt.failed !== 1 ? 's' : ''} couldn't be saved to Google Drive. See technical details.`
-        : 'Saving to Google Drive failed. See technical details.',
+        ? `${dt.failed} photo${dt.failed !== 1 ? 's' : ''} couldn't be saved to storage. See technical details.`
+        : 'Saving to storage failed. See technical details.',
     }
   } else if (aiFailed) {
     issue = { level: 'error', text: 'AI analysis hit an error on some deployments. Your photos are safe; you can retry from Processing history.' }
   } else if (dt.skipped > 0) {
     issue = { level: 'warn', text: `${dt.skipped} photo${dt.skipped !== 1 ? 's' : ''} skipped: already in your library. Nothing to do.` }
+  } else if (uploadsStored(state)) {
+    issue = { level: 'ok', text: `All ${total} photo${total !== 1 ? 's are' : ' is'} on the server. You can remove the SD card.` }
   }
 
   return { steps: [uploadStep, driveStep, aiStep], issue }
 }
+
+const ISSUE_BG: Record<IssueLevel, string> = {
+  ok: 'rgba(76,175,80,0.10)', warn: 'rgba(255,152,0,0.10)', error: 'rgba(244,67,54,0.08)',
+}
+const ISSUE_COLOR: Record<IssueLevel, string> = { ok: 'var(--success, #2e7d32)', warn: '#e65100', error: 'var(--error, #f44336)' }
 
 /* ── Stage row ────────────────────────────────────────────────────── */
 
@@ -257,7 +283,7 @@ function deriveSectionTitle(state: PipelineState, phase: string): string {
   // progress (it long outlives the upload, so this is what the user is waiting on).
   const ai = aiAnalysisStatus(state)
   if (ai?.active) {
-    return `Analysing images… ${Math.round(ai.progress * 100)}%`
+    return aiBatchWait(state) ? 'AI analysis queued' : `Analysing images… ${Math.round(ai.progress * 100)}%`
   }
 
   // Processing — use the current phase from the most advanced active job
@@ -265,8 +291,8 @@ function deriveSectionTitle(state: PipelineState, phase: string): string {
   const jobPhase = activeJob?.currentPhase
 
   switch (jobPhase) {
-    case 'download':     return `Downloading ${state.totalFiles} images from Azure…`
-    case 'drive_upload': return `Uploading ${state.totalFiles} images to Google Drive…`
+    case 'download':     return `Reading ${state.totalFiles} uploaded images…`
+    case 'drive_upload': return `Saving ${state.totalFiles} images to storage…`
     case 'cleanup':      return `Cleaning up temporary files…`
     case 'ai_pipeline':  return `Running AI analysis…`
     default:             return `Processing ${state.totalFiles} images…`
@@ -440,12 +466,14 @@ export function PipelineStatusBox({ state, phase }: { state: PipelineState; phas
         <div style={{
           marginTop: '0.4rem', padding: '0.5rem 0.6rem', borderRadius: 4, fontSize: '0.76rem',
           display: 'flex', gap: '0.45rem', alignItems: 'flex-start',
-          background: issue.level === 'error' ? 'rgba(244,67,54,0.08)' : 'rgba(255,152,0,0.10)',
-          color: issue.level === 'error' ? 'var(--error, #f44336)' : '#e65100',
+          background: ISSUE_BG[issue.level],
+          color: ISSUE_COLOR[issue.level],
         }}>
           {issue.level === 'error'
             ? <TriangleAlert size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
-            : <Info size={14} aria-hidden="true" style={{ flexShrink: 0 }} />}
+            : issue.level === 'ok'
+              ? <CircleCheck size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
+              : <Info size={14} aria-hidden="true" style={{ flexShrink: 0 }} />}
           <span>{issue.text}</span>
         </div>
       )}

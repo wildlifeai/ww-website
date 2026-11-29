@@ -3,7 +3,7 @@ title: Project settings and roles
 description: What each project role can change on the Settings page, and how defaults, notifications and members work.
 category: Setup
 order: 30
-updated: 2026-10-22
+updated: 2026-11-27
 ---
 
 Open **Settings** from your avatar menu. Click a project's row to see its settings in a panel on
@@ -34,15 +34,25 @@ the project goes in.
 ## Defaults
 
 Defaults are the settings a camera takes when it is next deployed in the project: the triggering
-method, the AI model, photos per trigger and the time between them, the detection threshold and
-the capture flash. Cameras pick up a change at their next deployment, not straight away. Each
-change saves as soon as you make it.
+method, the AI model, photos per trigger and the time between them, the detection threshold, the
+capture flash, and LoRaWAN. Cameras pick up a change at their next deployment, not straight away.
+Each change saves as soon as you make it.
+
+**LoRaWAN** on sends the camera's check-ins over LoRaWAN, and **Check-in every** sets how often:
+4, 6, 8, 12 or 24 hours, 4 to start with. The app's **LoRaWAN Required** tickbox is the same
+setting. Setting up the network, and why nothing shorter than 4 hours, is in the
+[LoRaWAN guide](/guides/lorawan-in-new-zealand).
 
 ## Notifications
 
 Notifications are yours alone; nobody else in the project sees or changes them. Tick a channel
-for each event you want to hear about. In-app notifications work now. Email starts once an email
-provider is set up for the site, and mobile notifications are sent by the Wildlife Watcher app.
+for each event you want to hear about. The website sends in-app notifications for
+**Species detections**, and, where the server supports them, for **Camera went silent** (no
+message for three check-in periods, from a camera deployed with its check-in period recorded)
+and **Camera fault** (a camera's health gets worse, to Warning or to Fault, as described in the
+[LoRaWAN guide](/guides/lorawan-in-new-zealand)). **Upload finished** is not sent yet. Email
+starts once an email provider is set up for the site, and mobile notifications are sent by the
+Wildlife Watcher app.
 For species detections you can type part of a species name, for example "rat", to hear only
 about matching detections.
 
