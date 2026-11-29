@@ -1,12 +1,14 @@
-# Deploy the backend to AWS (approach B of the AWS + REANNZ migration). Dev runs only here;
-# production stays on Azure (deploy-backend.yml) until its cutover.
+# Deploy the backend to AWS: ww-dev (GitHub environment dev) or ww-prod, the live site
+# (environment staging, which deploys only from main). Approach B of the AWS + REANNZ migration.
 #
 # Manual only, and inert until the repository variable AWS_DEPLOY_ENABLED is "true". Each
-# environment is its own AWS account, so AWS_DEPLOY_ROLE_ARN (infra/aws/shared.yaml's output),
-# AWS_REGION and ECR_REGISTRY (<account>.dkr.ecr.<region>.amazonaws.com) are variables of the
-# GitHub environments dev and staging; AWS_BUCKET_DEV / AWS_BUCKET_PROD and AWS_ALARM_EMAIL are
-# repository variables. No secrets: GitHub OIDC assumes the deploy role, and GITHUB_TOKEN pushes
-# the GPU image. GitHub dispatches it only once this file is on main, the default branch.
+# environment is its own AWS account. AWS_DEPLOY_ROLE_ARN (infra/aws/shared.yaml's output) and
+# ECR_REGISTRY (<account>.dkr.ecr.<region>.amazonaws.com) are SECRETS of the environments dev and
+# staging, and AWS_ALARM_EMAIL a repository secret: this repository's Actions logs are public,
+# variables are printed unmasked, and account IDs stay out of public view. AWS_REGION is an
+# environment variable; AWS_BUCKET_DEV and AWS_BUCKET_PROD are repository variables. GitHub OIDC
+# assumes the deploy role, with the account ID masked, and GITHUB_TOKEN pushes the GPU image.
+# GitHub dispatches it only once this file is on main, the default branch.
 # Actions are pinned to commit SHAs, the tag in the comment, because this workflow holds AWS
 # deploy rights and package write; Dependabot bumps the SHA and the comment together.
 # Design: documentation/development reports/2026-10_aws-reannz-migration/README.md
@@ -51,18 +53,27 @@ jobs:
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - id: tag
         run: echo "image=ghcr.io/wildlifeai/ww-backend-gpu:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+      # The GPU image is about 12 GB unpacked (torch with CUDA); the runner's preinstalled
+      # toolchains leave too little room for it.
+      - name: Make room for the GPU image
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Build and push the GPU image (public, no weights, no secrets)
         run: |
           docker build --target gpu -t "${{ steps.tag.outputs.image }}" backend
           docker push "${{ steps.tag.outputs.image }}"
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
+      # SecureString like every /ww/<env>/ parameter: SSM cannot change an existing parameter's
+      # type, and the API loads the whole path at cold start.
       - name: Tell the API which GPU image the cluster runs
         run: |
           aws ssm put-parameter --name "/ww/${{ github.event.inputs.target }}/GPU_IMAGE" \
-            --value "${{ steps.tag.outputs.image }}" --type String --overwrite
+            --value "${{ steps.tag.outputs.image }}" --type SecureString --overwrite
 
   deploy:
     needs: gpu-image
@@ -72,13 +83,14 @@ jobs:
     environment: ${{ github.event.inputs.target == 'prod' && 'staging' || 'dev' }}
     env:
       TARGET: ${{ github.event.inputs.target }}
-      IMAGE: ${{ vars.ECR_REGISTRY }}/ww-backend:${{ github.event.inputs.target }}-${{ github.sha }}
+      IMAGE: ${{ secrets.ECR_REGISTRY }}/ww-backend:${{ github.event.inputs.target }}-${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+          mask-aws-account-id: true
       - uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
       - name: Build and push the Lambda image
         run: |
@@ -91,8 +103,8 @@ jobs:
         run: |
           if [ "$TARGET" = prod ]; then BUCKET="${{ vars.AWS_BUCKET_PROD }}"; else BUCKET="${{ vars.AWS_BUCKET_DEV }}"; fi
           sam deploy --template-file infra/aws/template.yaml --stack-name "ww-$TARGET" \
-            --image-repository "${{ vars.ECR_REGISTRY }}/ww-backend" \
-            --parameter-overrides "Env=$TARGET" "ImageUri=$IMAGE" "BucketName=$BUCKET" "AlarmEmail=${{ vars.AWS_ALARM_EMAIL }}" \
+            --image-repository "${{ secrets.ECR_REGISTRY }}/ww-backend" \
+            --parameter-overrides "Env=$TARGET" "ImageUri=$IMAGE" "BucketName=$BUCKET" "AlarmEmail=${{ secrets.AWS_ALARM_EMAIL }}" \
             --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset --no-confirm-changeset
       - name: Health check
         run: |
