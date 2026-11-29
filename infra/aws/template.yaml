@@ -46,6 +46,10 @@ Parameters:
     Type: Number
     Default: 5
     Description: The ceiling on parallel CPU jobs, which also protects Supabase
+  QueueAlarmMinutes:
+    Type: Number
+    Default: 1260
+    Description: Alarm once cloud AI has queued this long; above the longest gap between the cluster's runs (17:00 to 12:00, 1,140 minutes)
 
 Mappings:
   EnvSettings:
@@ -285,8 +289,9 @@ Resources:
       AlarmActions: [!Ref AlarmTopic]
 
   OldestQueuedAlarm:
-    # The tick prints the queue's age in Embedded Metric Format (app/lambda_events.py). Six
-    # hours of queued cloud AI means the cron, the cluster or the token needs a look.
+    # The tick prints the queue's age in Embedded Metric Format (app/lambda_events.py). Cloud AI
+    # queued longer than the longest gap between the cluster's runs means the cron, the cluster
+    # or the token needs a look.
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: !Sub ww-${Env}-batch-queue-stuck
@@ -298,7 +303,7 @@ Resources:
       Statistic: Maximum
       Period: 900
       EvaluationPeriods: 1
-      Threshold: 360
+      Threshold: !Ref QueueAlarmMinutes
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
       AlarmActions: [!Ref AlarmTopic]
