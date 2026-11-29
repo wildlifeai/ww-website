@@ -55,7 +55,7 @@ curl -sX POST https://<backend>/api/pipeline/run \
 
 Backend hosts:
 - **Dev:** the AWS dev API, the `ww-dev` stack's `ApiUrl` output ([cloud-infrastructure](cloud-infrastructure.md#aws))
-- **Staging/prod:** `https://ww-backend.<...>.azurecontainerapps.io`
+- **Staging/prod:** the AWS production API, the `ww-prod` stack's `ApiUrl` output ([API reference](api-reference.md)). It has no demo account yet ([#571](https://github.com/wildlifeai/ww-website/issues/571))
 
 If the endpoint returns `{"error":{"code":"DEMO_DISABLED"}}`, the server has no
 `DEMO_EMAIL` / `DEMO_PASSWORD` configured (see below).
@@ -106,11 +106,13 @@ Requires `DEMO_EMAIL`, `DEMO_PASSWORD`, and `SUPABASE_SERVICE_ROLE_KEY` in the G
 
 ### Staging / production — manual, one-time
 
+Production has **no demo account** (2026-11-29): *Try the demo* was already failing there before
+the move to AWS, and the steps below are not done ([#571](https://github.com/wildlifeai/ww-website/issues/571)).
 Staging deploys are **schema-only** (`supabase db push`, no reset, no seed), so the demo
-is **not** auto-created there — but because nothing is wiped, you only set it up **once**
-and it persists. Steps (against the staging/prod Supabase + the `ww-backend` container app):
+is **not** auto-created there. Nothing is wiped either, so it is set up **once**
+and persists. Steps, against the staging/prod Supabase project and the `ww-prod` API:
 
-1. **Seed the user, viewer role and project** — run the full seeder once:
+1. **Seed the user, viewer role and project.** Run the full seeder once:
    ```bash
    SUPABASE_URL=<prod-url> SUPABASE_SERVICE_ROLE_KEY=<prod-key> \
    DEMO_EMAIL=demo@wildlife.ai DEMO_PASSWORD=<strong-password> \
@@ -118,19 +120,21 @@ and it persists. Steps (against the staging/prod Supabase + the `ww-backend` con
    ```
    (or `--ensure-user-only` to just (re)create the login, then grant a viewer role on an
    existing project yourself.)
-2. **Seed the images** — handled by [`update-demo.yml`](../../.github/workflows/update-demo.yml):
-   it runs `seed_demo_media.py` against **staging** on any push to **`main`** that touches
-   `test-fixtures/**`, and on demand (`workflow_dispatch` → environment `staging`). Set the
+2. **Seed the images.** [`update-demo.yml`](../../.github/workflows/update-demo.yml)
+   runs `seed_demo_media.py` against **staging** on any push to **`main`** that touches
+   `test-fixtures/**`, and on demand (`workflow_dispatch` → environment `staging`). It needs the
    `staging` GitHub environment's `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` secrets and a
-   `DEMO_PROJECT_ID` **var** (your staging demo project). Since staging isn't reset, the
-   images persist — the workflow just keeps them in sync as the fixtures change. (You can
-   also run the script directly once if you prefer.) On 27 Nov 2026 the `staging` environment
-   had neither the key nor the var, so every run on `main` logged a warning and skipped: the
-   fixture photos and their labels have not reached production this way.
-3. **Configure the backend** — set `DEMO_EMAIL` + `DEMO_PASSWORD` on the `ww-backend`
-   container app (env vars) so `/api/auth/demo-session` can sign in.
-4. **CORS** is already handled: the production origin `wildlifewatcher.ai` is allowed by
-   default and any `*.ww-website.pages.dev` by regex (`backend/app/main.py`).
+   `DEMO_PROJECT_ID` **var** (the staging demo project). Since staging isn't reset, the
+   images persist, and the workflow keeps them in sync as the fixtures change. (You can
+   also run the script directly once if you prefer.) The `staging` environment has neither
+   `SUPABASE_SERVICE_ROLE_KEY` nor `DEMO_PROJECT_ID`, so every run on `main` logs a warning and
+   skips: the fixture photos and their labels have not reached production this way (#571).
+3. **Configure the backend.** `DEMO_EMAIL` + `DEMO_PASSWORD` are SSM parameters in `/ww/prod/`,
+   copied from Azure production on 2026-11-29, which `/api/auth/demo-session` signs in with.
+   After changing one, restart both functions
+   ([AWS and the REANNZ batch](deployment-guide.md#aws-and-the-reannz-batch)).
+4. **CORS** is already handled: `/ww/prod/ALLOWED_ORIGINS` names the production site first, and
+   any `*.ww-website.pages.dev` is allowed by regex (`backend/app/main.py`).
 
 ---
 
@@ -138,7 +142,7 @@ and it persists. Steps (against the staging/prod Supabase + the `ww-backend` con
 
 | Setting | Where | Purpose |
 |---------|-------|---------|
-| `DEMO_EMAIL`, `DEMO_PASSWORD` | `ww-backend` container app env on Azure; SSM `/ww/dev/` on AWS dev | Credentials `/api/auth/demo-session` signs in as. **Unset either → the endpoint self-disables** (`DEMO_DISABLED`) and the button hides the error. |
+| `DEMO_EMAIL`, `DEMO_PASSWORD` | SSM `/ww/dev/` and `/ww/prod/` on AWS; the `ww-backend` container app env on the Azure rollback | Credentials `/api/auth/demo-session` signs in as. **Unset either → the endpoint self-disables** (`DEMO_DISABLED`) and the button hides the error. |
 | `SUPABASE_SERVICE_ROLE_KEY` | GitHub `dev`/`staging` env (for seeders only) | Lets the seed scripts create the user, role, and media. |
 | `app_metadata.is_demo` | on the demo Supabase user | Drives the frontend banner and the backend `require_not_demo` / `get_verified_user` checks. |
 

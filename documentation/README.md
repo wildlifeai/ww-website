@@ -23,7 +23,7 @@ engineering hand-offs, whose status is on the [status board](development%20repor
 | [api-reference](resources/api-reference.md) | Backend `/api/*` endpoint reference |
 | [public-api-guide](resources/public-api-guide.md) | For partners: API keys, scopes, paging, errors, rate limits and the CamtrapDP export of the `/api/v1` public API, with curl examples |
 | [demo-account](resources/demo-account.md) | Read-only "Try the demo" account: access, 3-layer read-only enforcement, API usage, per-environment seeding |
-| [deployment-guide](resources/deployment-guide.md) | Dev/prod environments, Azure + Cloudflare, the settings each subsystem needs (the AWS and REANNZ ones included), CI/CD, vector store (pgvector in Supabase), security checklist |
+| [deployment-guide](resources/deployment-guide.md) | Dev/prod environments, AWS + Cloudflare (Azure is production's rollback until step 8), the settings each subsystem needs (the AWS and REANNZ ones included), CI/CD, vector store (pgvector in Supabase), security checklist |
 | [cloud-infrastructure](resources/cloud-infrastructure.md) | **Inventory + maintenance** of every Azure, AWS, REANNZ, Supabase, Cloudflare and Drive resource: what exists, what's essential vs sprawl, quarterly review checklist |
 | [prod-worker-provisioning-runbook](resources/prod-worker-provisioning-runbook.md) | Runbook that stood up the **production** GPU ML worker (ARQ + Redis + serverless T4) on 2026-07-26, kept to rebuild it |
 | [ai-model-pipeline](resources/ai-model-pipeline.md) | Edge Impulse → Vela on-camera model conversion |

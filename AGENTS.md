@@ -78,7 +78,7 @@ The browser flows in `e2e/` run in CI against each Cloudflare Pages build of `de
 branch), the smoke and demo also run against a whole stack started on
 the runner from the pull request's own backend and frontend (`e2e-full-stack.yml`), and the
 full suite, which writes to dev and cleans up after itself, runs nightly and after each
-`deploy-aws.yml` run on dev, once a release has put both workflows on `main`; what they prove and how to read a failure is in
+`deploy-aws.yml` run on dev; what they prove and how to read a failure is in
 [`e2e/README.md`](e2e/README.md). They need a running site, so they are not part of the
 local gates above.
 
@@ -113,8 +113,9 @@ deployment and project delete, or GBF report code changes.
 - **The service-role key is backend-only.** Never expose it to frontend code, never commit
   secrets, never bypass the auth dependencies.
 - **Gate unfinished work behind a feature flag** in `backend/app/config.py`, and set AI flags
-  wherever the pipeline runs, or it silently no-ops: on Azure the **ARQ worker** as well as the
-  API; on AWS both functions read the same `/ww/<env>/` parameters in SSM.
+  wherever the pipeline runs, or it silently no-ops: on AWS (dev and production) both functions
+  read the same `/ww/<env>/` parameters in SSM; on Azure, production's rollback, the
+  **ARQ worker** as well as the API.
 - **Every file is LF, UTF-8, no BOM.** `.gitattributes` enforces it; PowerShell's
   `Out-File`/`Set-Content` will quietly rewrite a whole file to CRLF, so don't edit through them.
 - **Update the docs with the change.** Route changes update the codebase guide; API changes

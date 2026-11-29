@@ -18,7 +18,7 @@ Send the key in the `X-API-Key` header. The base URLs are at the top of the
 [API reference](api-reference.md).
 
 ```bash
-export WW_API=https://ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io
+export WW_API=https://6k42gdoatf.execute-api.ap-southeast-6.amazonaws.com
 export WW_KEY=ww_live_...
 
 curl -s -H "X-API-Key: $WW_KEY" "$WW_API/api/v1/deployments"
