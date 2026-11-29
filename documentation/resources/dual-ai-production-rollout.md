@@ -32,7 +32,7 @@ The two repos promote **differently**, and that asymmetry is why this is safe:
 | Repo | dev | staging / production |
 |---|---|---|
 | **ww-backend** (schema) | **destructive reset + full reseed** (`db reset --no-seed` then `seed.sql` + `dev/data.sql` + fixtures), which is why the demo Rat model + deployment exist only on dev | **schema-only `supabase db push`**: additive migrations, **no reset, no reseed** ([deploy_cloud_projects.yml](https://github.com/wildlifeai/ww-backend/blob/main/.github/workflows/deploy_cloud_projects.yml)) |
-| **ww-website** (app) | merge to `dev`, then deploy the AWS `ww-dev` stack by hand or with `deploy-aws.yml` ([deployment guide](deployment-guide.md#aws-deploy-awsyml)) | a `dev` to `main` release → build + roll `ww-backend` / `ww-embedding-worker` (`.github/workflows/deploy-backend.yml`; there is no staging branch) |
+| **ww-website** (app) | merge to `dev`, then deploy the AWS `ww-dev` stack by hand, or with `deploy-aws.yml` once it is on `main` ([deployment guide](deployment-guide.md#aws-deploy-awsyml)) | a `dev` to `main` release → build + roll `ww-backend` / `ww-embedding-worker` (`.github/workflows/deploy-backend.yml`; there is no staging branch) |
 
 **Consequences:**
 - The `dual_ai_v0` migration (`observations.ai_origin` + `device_alert_rules`) is
@@ -111,7 +111,8 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
       NUL fix are on `main`; a `dev` to `main` release carries anything newer. Confirm
       API + worker roll.
 - [ ] **4. Repeat this demo on staging** to validate end-to-end (§8) before prod.
-- [ ] **5. Set the feature flag.** The firmware writes percentage scores (§4). Enable
+- [x] **5. Set the feature flag.** On in production (the Azure API and worker, checked 2026-11-29;
+      `/ww/prod/` copies it). The firmware writes percentage scores (§4). It was enabled with
       `FF_EDGE_REFLECT_ENABLED` on **both** the prod API and worker:
       - API: `az containerapp update -n <api> -g WW-AE --set-env-vars FF_EDGE_REFLECT_ENABLED=true`
       - Worker: `az containerapp revision copy -n <worker> -g WW-AE --set-env-vars FF_EDGE_REFLECT_ENABLED=true`

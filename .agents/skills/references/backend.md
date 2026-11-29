@@ -86,6 +86,13 @@ Where each runs, as of 2026-11-27:
   worker. The dev site calls it since 2026-11-26
   ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws)).
 * **Local**, in-process by default; the ML deps only exist in the `dev` Docker image.
+* Gemini presence (`FF_GEMINI_PRESENCE_ENABLED`) is on in dev only: production has no
+  `GEMINI_API_KEY`. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
+  overstate production's.
+* `ARCHIVE_BACKEND=s3` writes new originals to S3, but `gdrive://` rows still resolve through Drive
+  with `GOOGLE_SERVICE_ACCOUNT_JSON` everywhere until the copy
+  ([#465](https://github.com/wildlifeai/ww-website/issues/465)). Removing Azure removes the Drive
+  upload code, never the read path.
 
 Rules:
 
@@ -106,7 +113,8 @@ Rules:
   no Redis. A new reader of `api_jobs` filters by status or `job_data->>kind`, never takes every row.
   The reaper deletes a finished job's row `FINISHED_JOB_RETENTION_DAYS` after its last update
   (`delete_finished_jobs`, #486), so nothing may count on an old job's row being there.
-* The AWS path was merged in #442 and is off by default (`WORKER_BACKEND` is `local`). The cluster
+* The AWS path was merged in #442; the code defaults keep Azure (`WORKER_BACKEND` is `local`) and
+  `template.yaml` sets `lambda` on the AWS stacks. The cluster
   runs only the models; ingest writes the rows with the same pipeline code. Contracts and status:
   [2026-10_aws-reannz-migration](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md).
   A model call that bypasses `get_speciesnet_service()`, `get_bioclip_service()` or

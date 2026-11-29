@@ -62,7 +62,8 @@ On top of them:
   32–64 GB (Class 10 or higher)"; battery = "about one month on 4× AA";
   LoRaWAN = "rolling out in early access" (heartbeats and detection alerts,
   never photos, shown on the Realtime page, whose Messages tab lists them as
-  they arrive; detail in `lorawan-in-new-zealand.md`).
+  they arrive; detail in `lorawan-in-new-zealand.md`); Cloud AI timing = "runs in batches twice a
+  day, so results usually appear within a day" (never "minutes" or "a few hours").
 * If the source is incomplete or ambiguous, leave a `> **TODO (team):** …`
   blockquote rather than guessing. Reviewers can fill it in on the PR.
 

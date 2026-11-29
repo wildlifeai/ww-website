@@ -65,7 +65,11 @@ The application should fail fast when required configuration is missing.
 How the accounts are laid out and how a person signs in:
 [cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws).
 
-* Use an Identity Center profile (`--profile ww-dev`), never the root user, never access keys.
+* Use an Identity Center profile (`--profile ww-dev`, or `ww-prod`), never the root user, never
+  access keys. `ww-prod` holds the live site from the production window (2026-11-29): a `/ww/prod/`
+  change or a function restart there reaches real users.
+* `workflow_dispatch` and `workflow_run` see only workflows on `main`: a workflow added on `dev`,
+  such as `deploy-aws.yml` before the 29 Nov release, cannot run until a release carries it.
 * The maintainer signs in (`aws sso login --sso-session wildlife`). An agent may start the
   command in the maintainer's terminal, but the browser step, passwords and multi-factor
   codes are theirs.
@@ -106,6 +110,14 @@ What exists on the cluster and how Victor reaches it:
   the Hugging Face token itself.
 * `cluster/reannz/` scripts run from copies in the project's `bin/`: a change reaches the cluster
   only when Victor copies it there, so give him the copy command with the change.
+* The check runs from Victor's `scrontab`, not `crontab`, which the login nodes refuse: one `#SCRON`
+  entry per environment, each run a small job on a compute node, which may call `sbatch`. The Slurm
+  controller keeps UTC, so 12:00 and 17:00 New Zealand daylight time are `0 4,23`; `squeue --me`
+  lists each entry pending with reason `BeginTime`. The entry:
+  [migration report](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
+* Moving the runs means changing `BATCH_CRON_INTERVAL_MINUTES` (the longest gap) in `/ww/dev/` and
+  `/ww/prod/`, and the stack's `QueueAlarmMinutes`, with them. A test that cannot wait submits
+  `ww_infer.sl` directly.
 
 ## Docker trap: a bind-mount source that does not exist
 

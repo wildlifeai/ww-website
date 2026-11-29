@@ -256,7 +256,7 @@ which `backend/app/aws_params.py` loads at each cold start. Status and design:
 | `CPU_FUNCTION_NAME` | empty, the job runs in-process | `ww-<env>-cpu` | The Lambda function for CPU jobs |
 | `WORKER_TOKEN_SHA256` | empty, `/api/worker/*` answers 404 | SSM | Hex SHA-256 of the cluster's lease token |
 | `GPU_IMAGE` | empty | SSM, written by `deploy-aws.yml` | The GPU image (`ghcr.io/...:<sha>`) that `GET /api/worker/pending` tells the cluster to run |
-| `BATCH_MIN_PHOTOS`, `BATCH_MAX_WAIT_MINUTES` | 100, 60 | `BATCH_MAX_WAIT_MINUTES` 0 in SSM (dev since 2026-11-29), so each check takes whatever waits | The submit gate: the cluster is asked to run once this many photos wait, or once the oldest batch job is this old |
+| `BATCH_MIN_PHOTOS`, `BATCH_MAX_WAIT_MINUTES` | 100, 60 | `BATCH_MAX_WAIT_MINUTES` 0 in SSM (dev and prod since 2026-11-29), so each check takes whatever waits | The submit gate: the cluster is asked to run once this many photos wait, or once the oldest batch job is this old |
 | `BATCH_CRON_INTERVAL_MINUTES` | 240 | 1140 in SSM, the 17:00 to 12:00 gap between the cluster's runs (2026-11-29) | The longest gap between the cluster's scheduled checks (its scrontab); must match it (`cluster/reannz/ww_cron.sh`). Added to the gate's wait for the wait the website states ([`batch_wait`](api-reference.md#jobs-async)) |
 | `BATCH_MAX_QUEUE_HOURS` | 24 | 48 in SSM, so one missed run fails no job | How long the reaper spares a queued batch job |
 | `BATCH_LEASE_MINUTES`, `BATCH_MAX_ATTEMPTS` | 30, 2 | | A lease with no heartbeat for this long is requeued; leases a job may lose before it fails, and tries each results part's ingest gets before the job fails ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)) |
@@ -481,7 +481,7 @@ October 2026).
 |--------|---------------------|-----------|
 | `main` | `ww-backend` + `ww-embedding-worker` | `latest` + `<sha>` |
 
-Dev deploys to AWS with [`deploy-aws.yml`](#aws-deploy-awsyml) or by hand.
+Dev deploys to AWS by hand until a release puts [`deploy-aws.yml`](#aws-deploy-awsyml) on `main`, then with it.
 
 ### Required GitHub Secrets
 
