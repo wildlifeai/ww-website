@@ -359,7 +359,7 @@ TRAINING_OFF = "Model training is disabled (FF_MODEL_TRAINING_ENABLED)."
 @router.get("/train/status")
 async def train_status(request: Request, user=Depends(get_current_user)):
     """What the Annotations action needs before it opens: is training on, which trainer
-    runs it (``edge_impulse``, ``gcp`` or ``export_only``), and the dataset limits to validate against."""
+    runs it (``edge_impulse`` or ``export_only``), and the dataset limits to validate against."""
     return ApiResponse(data=training_status(), meta=ApiMeta(request_id=getattr(request.state, "request_id", None)))
 
 

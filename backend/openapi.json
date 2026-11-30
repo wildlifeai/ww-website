@@ -5710,7 +5710,7 @@
     },
     "/api/models/train/status": {
       "get": {
-        "description": "What the Annotations action needs before it opens: is training on, which trainer\nruns it (``edge_impulse``, ``gcp`` or ``export_only``), and the dataset limits to validate against.",
+        "description": "What the Annotations action needs before it opens: is training on, which trainer\nruns it (``edge_impulse`` or ``export_only``), and the dataset limits to validate against.",
         "operationId": "train_status_api_models_train_status_get",
         "parameters": [
           {
