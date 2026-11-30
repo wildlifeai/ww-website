@@ -489,8 +489,7 @@ class GoogleDriveService:
             raise RuntimeError(
                 "GOOGLE_DRIVE_FOLDER_ID is not set, but Google Drive upload is enabled. "
                 "Set it to this environment's Drive folder id (dev and production each have "
-                "their own). The shared dev value ships in the .env from "
-                "`bash scripts/fetch-env.sh`."
+                "their own, listed in cloud-infrastructure.md under Google Drive)."
             )
         sem = asyncio.Semaphore(MAX_CONCURRENT_UPLOADS)
         stats = {"uploaded": 0, "skipped": 0, "failed": 0}

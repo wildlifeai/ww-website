@@ -19,7 +19,7 @@ or orphaned, and both are bugs.
 
 | Provider | What it hosts |
 |----------|---------------|
-| **Azure** | Production's rollback until step 8 ([Azure](#azure)): backend API + ARQ worker (Container Apps, deactivated), container registry, upload blob buffer, CamtrapDP export ZIPs, Redis broker, logs. Also the shared local-dev `.env` (Key Vault) |
+| **Azure** | Production's rollback until step 8 ([Azure](#azure)): backend API + ARQ worker (Container Apps, deactivated), container registry, upload blob buffer, CamtrapDP export ZIPs, Redis broker, logs. Also Key Vault, the local-dev `.env` before `/ww/dev/` |
 | **Supabase** | Postgres + RLS, Auth, Storage (renditions), the system of record — **two projects** (dev / prod) |
 | **Cloudflare** | Frontend (Pages, builds of `main` and `dev` only), DNS for `wildlifewatcher.ai`, CDN |
 | **Google Drive** | Originals uploaded before the move to AWS (`gdrive://`), read by every environment; new originals go to S3 ([Google Drive](#google-drive)) |
@@ -40,8 +40,7 @@ or orphaned, and both are bugs.
 > before any of them, read
 > [why Azure stays inactive while AWS production runs jobs](../../.agents/skills/references/backend.md#async-job-system).
 > Step 8 is the teardown of
-> `WW-AE` ([#564](https://github.com/wildlifeai/ww-website/issues/564), blocked by
-> [#466](https://github.com/wildlifeai/ww-website/issues/466)).
+> `WW-AE` ([#564](https://github.com/wildlifeai/ww-website/issues/564)).
 
 **Subscription:** `Microsoft Azure Sponsorship` (`f14bd966-e052-4c53-b26c-459dc764c33c`).
 ✅ **GPU is live (2026-07-03).** The ML worker runs on a **serverless T4 GPU** — a
@@ -64,11 +63,11 @@ extra Log Analytics workspaces — that is the main source of sprawl and cost co
 |----------|------|---------|--------|-------------|
 | `ww-env` | Container Apps **environment** | Hosts all container apps; workload profiles **`Consumption`** (CPU apps) + **`gpu-t4`** (`Consumption-GPU-NC8as-T4`, serverless T4 for the worker); KEDA. | ✅ | Region-locked, so recreating it means recreating its apps. GPU profile: `az containerapp env workload-profile list -g WW-AE -n ww-env`. |
 | `wwregistry` | Container Registry (ACR) | Image repos `ww-backend` (api, `--target api`) + `ww-backend-worker` (worker). | ✅ | Standard SKU, admin-enabled; `az acr build` builds in-cloud (no local Docker). Login server `wwregistry.azurecr.io`. **`weekly-purge` task** keeps sha tags to the 5 newest per repo (SHA-only filter; `stable`/`latest` immune), see the cost-review action. |
-| `wwuploadsae` | Storage account | **Azure Blob** temporary upload buffer (deleted after Drive archival), container `wildlife-watcher-uploads`, and `wildlife-watcher-uploads-dev` for a local backend (the shared dev `.env` names it). Also `camtrapdp-exports`, the private container for the CamtrapDP export ZIPs (#387), shared by every Azure-backed API (prod, and a local one with the connection string): job ids never collide and nothing lists it. | ✅ | Connection string is an ACA secret on the apps. Public blob access is off for the account, so export links are read-only SAS links. The exports' lifecycle rule is [below](#wwuploadsae-lifecycle-rule). |
+| `wwuploadsae` | Storage account | **Azure Blob** temporary upload buffer (deleted after Drive archival), container `wildlife-watcher-uploads`, and `wildlife-watcher-uploads-dev` for a local backend on the Azure path (`OBJECT_STORE_BACKEND=azure`, the code default). Also `camtrapdp-exports`, the private container for the CamtrapDP export ZIPs (#387), shared by every Azure-backed API (prod, and a local one with the connection string): job ids never collide and nothing lists it. | ✅ | Connection string is an ACA secret on the apps. Public blob access is off for the account, so export links are read-only SAS links. The exports' lifecycle rule is [below](#wwuploadsae-lifecycle-rule). |
 | `ww-backend` | Container App | **Production's rollback API** (`--target api`), its revision deactivated since 2026-11-29; min 1 / max 2 when active. `REDIS_URL` → `ww-redis` (since 2026-07-26), so it offloads jobs to `ww-embedding-worker`. FQDN `ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io`. | ✅ | Prod Supabase project; secrets as **ACA secrets**. **`min-replicas` is set by CI, not by hand**, see the note below. Google Drive archival configured **2026-07-26**: `GOOGLE_DRIVE_ENABLED`, `GOOGLE_DRIVE_FOLDER_ID`, secret `google-sa-json` (⚠️ currently the **same service account as dev**, `ww-drive-uploader@…`; split it before it matters for rotation or audit). Before that date all three were unset, so prod stored no images at all. Console logs can lag ~1 day, so don't use them to prove live traffic. |
 | `ww-redis` | Container App | **The rollback's ARQ broker**, still running: internal `redis:7-alpine`, TCP, `exposedPort=6379`, no volume. 0.5 vCPU / 1 Gi, min 1 / max 1, created 2026-07-26. | ✅ | Reach it app-to-app by the **short name** `redis://ww-redis:6379` (the `.internal.*` FQDN times out for TCP). **Not KEDA-reachable**, see the worker scaling note. Still at the runbook's size; the dev broker ran on 0.25 vCPU / 0.5 Gi. |
 | `ww-embedding-worker` | Container App | **The rollback's ML worker** (`--target worker`), its revision deactivated since 2026-11-29, on the **`gpu-t4`** profile, 4 vCPU / 16 Gi, created 2026-07-26 from the [runbook](prod-worker-provisioning-runbook.md). SpeciesNet detect + per-crop BioCLIP + DINOv3 (Wildlife Brain), about 1 to 2 s an image against 30 to 50 s on CPU, over the prod Supabase project; `REDIS_URL` → `ww-redis`. | ✅ | `EMBEDDING_DEVICE=cuda` / `BIOCLIP_DEVICE=cuda` (SpeciesNet auto-detects CUDA); the gated DINOv3 weights need the `hf-token` secret (else `image_count=0`). Scales **0↔1** on its own KEDA rule over **prod** `api_jobs`, 1-hour window (see below). `deploy-backend.yml`, disabled since 2026-11-29, rolled it with `revision copy` on each push to `main`. Secrets as ACA secrets, including its own `pg-conn` and `hf-token`. |
-| `ww-kv-dev-ae` | Key Vault | **Shared dev `.env`** — one secret, `ww-website-dotenv`, holding the whole file; fetched by `scripts/fetch-env.sh`. | ✅ | Uses **legacy access policies, not RBAC** (`enableRbacAuthorization: false`), so portal/CLI access needs an explicit policy entry — an ungranted developer sees *"The operation 'List' is not enabled in this key vault's access policy"*. Grant by **object id** (most of the team are tenant **guests**, so `--upn <dev>@wildlife.ai` fails): `az ad user list --filter "mail eq '<dev>@wildlife.ai'" --query "[0].id" -o tsv` → `az keyvault set-policy -n ww-kv-dev-ae --object-id <id> --secret-permissions get list`. Maintainers push updates with `az keyvault secret set … --file .env`. |
+| `ww-kv-dev-ae` | Key Vault | **The old shared dev `.env`**, one secret, `ww-website-dotenv`, holding the whole file. Nothing reads it: `scripts/fetch-env.sh` and `fetch-env.ps1` write the `.env` from `/ww/dev/` ([#466](https://github.com/wildlifeai/ww-website/issues/466)). | ✅ | None; deleted with `WW-AE` in step 8. |
 | Log Analytics workspace `workspace-g5jt` | Log Analytics | Container Apps logs (auto-created with the env). | ✅ | Keep exactly one. |
 
 > **`min-replicas` is owned by [`deploy-backend.yml`](../../.github/workflows/deploy-backend.yml), not by
@@ -413,17 +412,15 @@ confusion:**
 |---|---|
 | `ww-backend` (Azure rollback) | ACA secret **`google-sa-json`** on the container app, injected as a `secretref`. It does not touch Key Vault. |
 | AWS | The SSM parameter `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` (dev, and prod since 2026-11-29), used to read `gdrive://` originals. |
-| Local dev | The `.env` in Key Vault (`ww-kv-dev-ae` → `ww-website-dotenv`), which carries the **inline JSON**. `bash scripts/fetch-env.sh` is all a developer needs. |
+| Local dev | The **inline JSON** from `/ww/dev/GOOGLE_SERVICE_ACCOUNT_JSON`, on one line in the `.env` that `bash scripts/fetch-env.sh` writes. Nothing else to set. |
 | Docker (dev compose) | `docker-compose.dev.yml` mounts a `service-account.json` at `/app/service-account.json`; the env var is a path in that case. |
 
 `GOOGLE_SERVICE_ACCOUNT_JSON` accepts **either** inline JSON (starts with `{`) or a filesystem path
-— see `services/google_drive.py::_creds`. Until 2026-08-27 the vault copy held a *Windows path* that
-only resolved on one maintainer's machine, so `fetch-env.sh` could never produce working Drive
-uploads; it now holds the JSON itself.
+(`services/google_drive.py::_creds`).
 
-> Rotating the account means updating **four** places: the `google-sa-json` ACA secret on
-> `ww-backend`, the SSM parameters `/ww/dev/` and `/ww/prod/GOOGLE_SERVICE_ACCOUNT_JSON`, and the
-> `GOOGLE_SERVICE_ACCOUNT_JSON` line inside the vault `.env`.
+> Rotating the account means updating **three** places: the `google-sa-json` ACA secret on
+> `ww-backend` and the SSM parameters `/ww/dev/` and `/ww/prod/GOOGLE_SERVICE_ACCOUNT_JSON`; each
+> developer then reruns `fetch-env` with `--force`.
 
 ---
 
@@ -455,11 +452,12 @@ predicate, missing `GOOGLE_DRIVE_*` config, and missing `FF_MEDIA_REGISTRY_ENABL
 **[`scripts/parity_audit.py`](../../scripts/parity_audit.py)** diffs **storage buckets**, **auth
 providers** and, via a printed SQL query whose JSON outputs you feed back with
 `--sql-dev`/`--sql-prod`, **RLS policies, grants, function bodies (md5) and the realtime
-publication**. The prod side needs a logged-in `az` CLI; the dev side reads `SUPABASE_URL` and
-`SUPABASE_SERVICE_ROLE_KEY` from the environment or the repo-root `.env` (the shared dev `.env` from
-`scripts/fetch-env.sh`). Exit code 1 on unexplained gaps. App settings and secret names are not
-compared, as there is no dev container app; comparing AWS dev's SSM settings with the prod app is
-[#466](https://github.com/wildlifeai/ww-website/issues/466).
+publication**, and first the **settings**: the parameter names under `/ww/dev/` and `/ww/prod/`,
+and with `--values` whether their values match, printing names only. It needs AWS CLI 2 signed in
+with the `ww-dev` and `ww-prod` profiles ([Signing in to AWS](#signing-in-to-aws); `--dev-profile`
+and `--prod-profile` name others) and reads production's Supabase URL and service key from
+`/ww/prod/`; the dev side reads `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` from the environment
+or the repo-root `.env` (from `scripts/fetch-env.sh`). Exit code 1 on unexplained gaps.
 
 Rules of use:
 

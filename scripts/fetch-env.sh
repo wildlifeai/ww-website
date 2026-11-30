@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Fetch the shared dev .env from Azure Key Vault (ww-kv-dev-ae, resource group WW-AE).
-# Usage: bash scripts/fetch-env.sh [--force]
-# Requires: az login (Entra ID account with vault access — see readme "Secrets & Access")
+# Write the repo-root .env from the dev settings in SSM Parameter Store (/ww/dev/, account ww-dev).
+# Usage: bash scripts/fetch-env.sh [--names-only] [--force] [--profile ww-dev]
+# Requires: Python 3.9+ and AWS CLI 2, signed in with: aws sso login --sso-session wildlife
+# The work is in scripts/ssm_env.py, which fetch-env.ps1 runs too.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-if [[ -f .env && "${1:-}" != "--force" ]]; then
-  echo ".env already exists — rerun with --force to overwrite" >&2
-  exit 1
-fi
-value="$(az keyvault secret show --vault-name ww-kv-dev-ae --name ww-website-dotenv --query value -o tsv)"
-[[ -n "$value" ]] || { echo "empty secret or no access — check 'az login' and vault permissions" >&2; exit 1; }
-printf '%s\n' "$value" > .env
-echo ".env written ($(wc -c < .env) bytes) from ww-kv-dev-ae/ww-website-dotenv"
+script="$(dirname "$0")/ssm_env.py"
+# python3 first; on Windows it can be the Microsoft Store stub, which fails the version check.
+for py in python3 python; do
+  if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
+    exec "$py" "$script" "$@"
+  fi
+done
+echo "Python 3.9 or later not found on PATH (a prerequisite, see readme.md)" >&2
+exit 1
