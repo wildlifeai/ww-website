@@ -22,7 +22,7 @@ local setup and day-to-day commands; everything deeper lives under [`documentati
 
 The app is a two-service stack: a **React + Vite** frontend and a **FastAPI** backend, both
 talking to **Supabase** (PostgreSQL, Auth, Storage). Conservation teams use it to upload SD-card
-images to Google Drive, run the **SpeciesNet** AI pipeline, review/label observations, and export
+images, run the **SpeciesNet** AI pipeline, review/label observations, and export
 CamtrapDP / Darwin Core datasets.
 
 ## 🤖 Working with a coding agent
@@ -51,12 +51,12 @@ Two house rules an agent must follow here:
 ## Tech Stack
 
 - **Frontend**: React 19 + TypeScript + Vite 8, React Router 7, TanStack Query 5
-- **Backend**: FastAPI (Python 3.11+); async jobs on an ARQ GPU worker on Azure, on Lambda with REANNZ GPU batches on AWS, in-process locally
+- **Backend**: FastAPI (Python 3.11+); async jobs on Lambda with REANNZ GPU batches on AWS, in-process locally, on an ARQ GPU worker on the Azure rollback
 - **Database / Auth / Storage**: Supabase (PostgreSQL + RLS, Auth, Storage)
 - **AI**: SpeciesNet ensemble (detector + species classifier); DINOv3 "Wildlife Brain" embeddings → HDBSCAN clustering → active-learning review
 - **Charts / Maps**: Vega-Lite (`vega-embed`), Leaflet (`react-leaflet`)
-- **Hosting**: Cloudflare Pages (frontend) + Azure Container Apps (production backend); the dev site's backend runs on AWS (Lambda, S3, GPU batches on the REANNZ cluster) since 2026-11-26
-- **External services**: Google Drive (image archive), Azure Blob (temp buffer), iNaturalist, Sentry (DINOv3 embedding vectors live in Supabase via **pgvector**)
+- **Hosting**: Cloudflare Pages (frontend) + AWS (backend: Lambda, S3, GPU batches on the REANNZ cluster), the dev site since 2026-11-26 and production since 2026-11-29; Azure Container Apps is production's rollback until step 8 ([cloud infrastructure](./documentation/resources/cloud-infrastructure.md#azure))
+- **External services**: Google Drive (originals uploaded before the move to AWS, read only), iNaturalist, Sentry (DINOv3 embedding vectors live in Supabase via **pgvector**)
 - **Schema owner**: the database schema is owned by the [`ww-backend`](https://github.com/wildlifeai/ww-backend) repo (see [Database Migrations](#database-migrations))
 
 > For the complete dependency reference with versions and rationale, see the
@@ -64,37 +64,36 @@ Two house rules an agent must follow here:
 
 ## Architecture at a Glance
 
-How the services fit together on Azure, which production runs until its move to AWS; dev runs on
-AWS since 2026-11-26 (see the
-[Deployment Guide](./documentation/resources/deployment-guide.md)).
+How the services fit together on AWS, where the dev site's backend runs since 2026-11-26 and
+production's since 2026-11-29 (see the
+[Deployment Guide](./documentation/resources/deployment-guide.md)). `<env>` is `dev` or `prod`.
 
 ```
-                            ┌──────────────────────────┐
-          Browser  ───────▶ │  Cloudflare Pages         │   static React/Vite bundle
+                            ┌───────────────────────────┐
+          Browser  ───────▶ │  Cloudflare Pages         │   static React/Vite SPA
                             │  (frontend, CDN, DNS)     │   + a dev preview build
-                            └──────────────────────────┘
+                            └───────────────────────────┘
               │                              │
               │ direct reads + observation   │ heavy / privileged work
               │ writes (RLS, user JWT)       │ (VITE_API_BASE_URL)
               ▼                              ▼
    ┌────────────────────┐        ┌──────────────────────────────┐
-   │  Supabase          │◀──────▶│  FastAPI backend             │
-   │  • Postgres + RLS  │ service│  (Azure Container Apps + ACR)│
-   │  • Auth (JWT)      │  role  │  • jobs: ARQ + GPU worker    │
-   │  • Storage:        │        │  • EXIF, AI pipeline,        │
-   │    media-renditions│        │    model convert             │
+   │  Supabase          │◀──────▶│  API Gateway HTTP API        │
+   │  • Postgres + RLS  │ service│  → Lambda ww-<env>-api       │
+   │  • Auth (JWT)      │  role  │    (FastAPI: EXIF, uploads)  │
+   │  • Storage:        │        │  → Lambda ww-<env>-cpu       │
+   │    media-renditions│        │    (jobs, AI results ingest) │
    │    (public bucket) │        └──────────────────────────────┘
-   │  • api_jobs        │            │        │          │
-   └────────────────────┘            │        │          │
-                                     ▼        ▼          ▼
-                          ┌─────────────┐ ┌──────────┐ ┌────────────────┐
-                          │ Azure Blob  │ │ Google   │ │ pgvector       │
-                          │ (TEMP buffer│ │ Drive    │ │ (DINOv3 vectors│
-                          │  during     │ │ (PERMANENT│ │  in Supabase)  │
-                          │  upload;    │ │  original │ │                │
-                          │  deleted    │ │  archive) │ │                │
-                          │  after)     │ │           │ │                │
-                          └─────────────┘ └──────────┘ └────────────────┘
+   │  • api_jobs        │             │            │           ▲
+   │  • pgvector        │             │            │           │ lease work,
+   └────────────────────┘             ▼            ▼           │ send results (HTTPS)
+                          ┌───────────────┐ ┌─────────────┐ ┌──┴─────────────┐
+                          │ S3 bucket     │ │ Google      │ │ REANNZ cluster │
+                          │ • upload      │ │ Drive       │ │ GPU batches:   │
+                          │   buffer      │ │ (read only, │ │ SpeciesNet,    │
+                          │ • originals   │ │ pre-move    │ │ BioCLIP,       │
+                          │ • export ZIPs │ │ originals)  │ │ DINOv3         │
+                          └───────────────┘ └─────────────┘ └────────────────┘
 
    iNaturalist ──▶ taxa autocomplete + lineage, observation publish + community-ID sync
    TTN ──▶ ww-backend lorawan-ingest edge function ──▶ Supabase (the website only reads)
@@ -103,18 +102,19 @@ AWS since 2026-11-26 (see the
 **One image upload, end to end** (detail in
 [03-DATA-AND-SYNC](./documentation/onboarding/03-DATA-AND-SYNC.md)):
 
-1. Browser (Cloudflare) drags images in → `POST /api/exif/parse` on the Azure backend.
-2. Backend parses EXIF, matches the deployment, **buffers bytes to Azure Blob** (temporary), enqueues a job.
-3. Job downloads from the buffer → **uploads originals to Google Drive** (content-hash dedup) → **inserts `media` rows in Supabase** (`file_path = gdrive://…`).
-4. Thumbnails/previews are generated and stored in the **public Supabase `media-renditions` bucket**, that's what the grid displays (Drive is never on the hot path).
-5. The **AI pipeline** auto-runs (SpeciesNet → crop → classify), writing `observations` to Supabase; DINOv3 embeddings go to **Supabase pgvector**.
-6. **Azure blobs are deleted**, they're purely transient; Drive is the archive, Supabase holds the rows + renditions.
+1. Browser (Cloudflare) gets a presigned POST per image from the API (`POST /api/uploads/presign`), sends the images **straight to the S3 bucket**, then calls `POST /api/exif/parse` with their keys.
+2. The API parses EXIF, matches the deployment and enqueues the upload job on the `cpu` function.
+3. The job **archives the originals in S3** (`originals/<project>/<deployment>/`, keyed by content hash) → **inserts `media` rows in Supabase** (`file_path = s3://…`) → deletes the buffered upload.
+4. Thumbnails/previews are generated and stored in the **public Supabase `media-renditions` bucket**, that's what the grid displays (originals are never on the hot path).
+5. The **AI run** waits in `api_jobs` for the next REANNZ batch: the cluster leases the photos over HTTPS and runs SpeciesNet → crop → classify, and the `cpu` function ingests the results as `observations`; DINOv3 embeddings go to **Supabase pgvector**.
+6. Photos uploaded before 2026-11-29 stay in **Google Drive** (`gdrive://…`) and are read from there.
 
-The browser reads observations **directly from Supabase** (RLS-scoped by the user's JWT) and only calls the **Azure backend** for privileged/heavy work. **iNaturalist** is contacted when reviewers publish observations or look up taxa.
+The browser reads observations **directly from Supabase** (RLS-scoped by the user's JWT) and only calls the **API** for privileged/heavy work. **iNaturalist** is contacted when reviewers publish observations or look up taxa.
 
-> **AWS:** the same flow is built behind settings for AWS, with S3 in place of Azure Blob and Drive,
-> and Lambda and GPU batches on the REANNZ cluster in place of the ARQ worker. The dev site uses it
-> since 2026-11-26: [settings](./documentation/resources/deployment-guide.md#aws-and-the-reannz-batch).
+> **Azure:** production's rollback until step 8 runs the same flow with Azure Blob and Google Drive
+> in place of S3, and an ARQ GPU worker in place of Lambda and the REANNZ batch
+> ([cloud infrastructure](./documentation/resources/cloud-infrastructure.md#azure),
+> [settings](./documentation/resources/deployment-guide.md#aws-and-the-reannz-batch)).
 
 ## Prerequisites
 
@@ -208,7 +208,7 @@ self-serve:
 
 The full env-var reference lives in [`backend/app/config.py`](./backend/app/config.py) (validated
 at boot) and [00-GETTING-STARTED.md](./documentation/onboarding/00-GETTING-STARTED.md). Cloud
-resource inventory (which Azure/Supabase/Drive resources exist and why):
+resource inventory (which AWS, REANNZ, Azure, Supabase and Drive resources exist and why):
 [cloud-infrastructure.md](./documentation/resources/cloud-infrastructure.md).
 
 ## Building & Deployment
@@ -222,11 +222,11 @@ cp .env.example .env && docker compose up -d --build
 ```
 
 Set `VITE_API_BASE_URL` to your production backend URL at build time. Full hosting options
-(Cloudflare Pages frontend, Azure Container Apps backend) and the production security checklist are in the
+(Cloudflare Pages frontend, AWS backend, the Azure rollback) and the production security checklist are in the
 [Deployment Guide](./documentation/resources/deployment-guide.md).
 
 > 💬 **Ask the agent:** "The pipeline is not annotating anything. Check the feature flags
-> on the API and the ARQ worker on Azure, or in `/ww/<env>/` on AWS, before anything else."
+> in `/ww/<env>/` on AWS, or on the API and the ARQ worker on Azure, before anything else."
 
 ## Running the AI/ML pipeline locally
 

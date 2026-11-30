@@ -2,7 +2,7 @@
 
 How to deploy the Wildlife Watcher V2 platform (backend + frontend) to production.
 
-> **AWS:** a move to AWS, with the GPU work as batches on the REANNZ cluster, is built behind settings whose defaults keep the Azure path ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). The dev site calls the AWS dev API since 2026-11-26; everything else below describes the Azure deployment production uses. Status, design and the AWS deploy steps: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md); signing in to AWS: [cloud-infrastructure.md](cloud-infrastructure.md#signing-in-to-aws).
+> **AWS:** dev and production run on AWS, with the GPU work as batches on the REANNZ cluster: the dev site since 2026-11-26, the production site since 2026-11-29 ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). The code defaults still keep the Azure path. The Azure sections below describe production's rollback, kept until step 8 ([cloud-infrastructure.md](cloud-infrastructure.md#azure)). Status, design and the AWS deploy steps: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md); signing in to AWS: [cloud-infrastructure.md](cloud-infrastructure.md#signing-in-to-aws).
 
 ## Table of Contents
 
@@ -24,14 +24,14 @@ How to deploy the Wildlife Watcher V2 platform (backend + frontend) to productio
 > `WW-Website` RG was deleted on 2026-06-30. The authoritative inventory of what exists is
 > [cloud-infrastructure.md](cloud-infrastructure.md).
 
-| Component | Dev | Staging (current "prod") |
-|-----------|-----|--------------------------|
+| Component | Dev | Production (the staging tier) |
+|-----------|-----|-------------------------------|
 | **Supabase** | Dev_Wildlife_Watcher ([project refs](cloud-infrastructure.md#supabase)) | Stag_Wildlife_Watcher |
-| **Backend** | AWS stack `ww-dev`, the API and CPU jobs on Lambda, GPU batches on REANNZ ([cloud-infrastructure](cloud-infrastructure.md#aws)) | Azure Container App `ww-backend` (WW-AE RG) |
-| **Upload buffer** | S3 bucket `wildlifewatcher-dev-media` | Azure Blob container `wildlife-watcher-uploads` (storage account `wwuploadsae`) |
-| **CamtrapDP export ZIPs** | `exports/` in `wildlifewatcher-dev-media` | `camtrapdp-exports` (same account) |
-| **Frontend** | Cloudflare Pages build of `dev` (`dev.ww-website.pages.dev`); no other branch is built, see [Preview Deployments](#preview-deployments) | Cloudflare Pages (`ww-website.pages.dev` + `wildlifewatcher.ai`) |
-| **Original archive** | `originals/` in `wildlifewatcher-dev-media`; local dev uses Drive `Data/dev` ([folder IDs](cloud-infrastructure.md#google-drive)) | Drive `Data/Production` |
+| **Backend** | AWS stack `ww-dev`, the API and CPU jobs on Lambda, GPU batches on REANNZ ([cloud-infrastructure](cloud-infrastructure.md#aws)) | AWS stack `ww-prod` in account `ww-prod`, the same shape, since 2026-11-29; Azure Container App `ww-backend` is the rollback until step 8 |
+| **Upload buffer** | S3 bucket `wildlifewatcher-dev-media` | S3 bucket `wildlifewatcher-prod-media` |
+| **CamtrapDP export ZIPs** | `exports/` in `wildlifewatcher-dev-media` | `exports/` in `wildlifewatcher-prod-media` |
+| **Frontend** | Cloudflare Pages build of `dev` (`dev.ww-website.pages.dev`); no other branch is built, see [Preview Deployments](#preview-deployments) | Cloudflare Pages build of `main` (`wildlifewatcher.ai`, `www.wildlifewatcher.ai`, `ww-website.pages.dev`) |
+| **Original archive** | `originals/` in `wildlifewatcher-dev-media`; local dev uses Drive `Data/dev` ([folder IDs](cloud-infrastructure.md#google-drive)) | `originals/` in `wildlifewatcher-prod-media`; Drive `Data/Production` only for photos uploaded before 2026-11-29, read only |
 
 > **Seed data**: The dev Supabase project is seeded with test users, organisations, projects, devices
 > and deployments. Counts and credentials are **not** duplicated here —
@@ -44,7 +44,7 @@ How to deploy the Wildlife Watcher V2 platform (backend + frontend) to productio
 
 ## Backend Deployment (Azure Container Apps)
 
-The production backend runs as a containerised FastAPI application on **Azure Container Apps** (Consumption plan), deployed via **Azure Container Registry (ACR)**.
+Production's rollback until step 8 ([cloud-infrastructure.md](cloud-infrastructure.md#azure)): a containerised FastAPI application on **Azure Container Apps** (Consumption plan), deployed via **Azure Container Registry (ACR)**.
 
 ### Architecture
 
@@ -56,16 +56,16 @@ GitHub Actions (CI/CD)
   └── Update Azure Container App
         │
         ▼
-Azure Container App ("ww-backend", production)         ──REDIS_URL set──▶  ARQ GPU worker
+Azure Container App ("ww-backend", rollback)           ──REDIS_URL set──▶  ARQ GPU worker
   ├── FastAPI API Server (port 8000)                                       ("ww-embedding-worker",
   ├── Job dispatch: ARQ when REDIS_URL is set, else in-process asyncio       --target worker, serverless T4)
   └── Supabase sync for job persistence (api_jobs table)
 ```
 
 > **Note**: heavy ML work (SpeciesNet, BioCLIP, DINOv3) runs in a **separate ARQ GPU worker**, not in
-> the API container, because the lean `--target api` image carries no ML deps. Production has its
-> worker (serverless T4, scale-to-zero) since 2026-07-26; dev's GPU work runs as REANNZ batches
-> ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). With `REDIS_URL` unset, `dispatch.py`
+> the API container, because the lean `--target api` image carries no ML deps. The Azure rollback
+> has its worker (serverless T4, scale-to-zero) since 2026-07-26; on AWS, dev's and production's
+> GPU work runs as REANNZ batches ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). With `REDIS_URL` unset, `dispatch.py`
 > falls back to running jobs in-process.
 > Live state: [cloud-infrastructure.md](cloud-infrastructure.md) · how the prod worker was built:
 > [prod-worker-provisioning-runbook.md](prod-worker-provisioning-runbook.md).
@@ -125,7 +125,7 @@ The frontend is a static React+Vite app deployed to **Cloudflare Pages**, which 
    |----------|-------|
    | `SUPABASE_URL` | `https://nuhwmubvygxyddkycmpa.supabase.co` |
    | `SUPABASE_ANON_KEY` | _(from Supabase Dashboard)_ |
-   | `VITE_API_BASE_URL` | the production API's base URL, `https://` and its FQDN ([cloud-infrastructure.md](cloud-infrastructure.md#azure)); the dev preview takes the AWS dev API's, the `ww-dev` stack's `ApiUrl` output ([cloud-infrastructure.md](cloud-infrastructure.md#aws)) |
+   | `VITE_API_BASE_URL` | the production API's base URL, the `ww-prod` stack's `ApiUrl` output (since 2026-11-29); the dev preview takes the `ww-dev` stack's ([cloud-infrastructure.md](cloud-infrastructure.md#aws)). A rollback sets it back to the Azure address and redeploys Pages |
 
 5. Assign custom domain: `wildlifewatcher.ai` (DNS is already on Cloudflare)
 
@@ -160,8 +160,8 @@ See [00-GETTING-STARTED.md](../onboarding/00-GETTING-STARTED.md#environment-vari
 - [ ] `ALLOWED_ORIGINS` is set to your exact frontend domain(s)
 - [ ] `SENTRY_DSN` is set for error tracking
 - [ ] `LOG_LEVEL` is `info` (not `debug`)
-- [ ] `AZURE_STORAGE_CONNECTION_STRING` is set for image buffering and the CamtrapDP export ZIPs
-- [ ] `GOOGLE_DRIVE_ENABLED` is set to `true` if Drive uploads are needed
+- [ ] On Azure, `AZURE_STORAGE_CONNECTION_STRING` is set for image buffering and the CamtrapDP export ZIPs (on AWS the stack sets the bucket)
+- [ ] On Azure, `GOOGLE_DRIVE_ENABLED` is set to `true` if Drive uploads are needed (AWS archives to S3)
 
 ### Azure Container App Environment Variables
 
@@ -347,12 +347,12 @@ the API's `/api/inat/callback`, not the site, and `INAT_REDIRECT_URI` must be th
 
 | Environment | Redirect URI and `INAT_REDIRECT_URI` |
 |---|---|
-| production (`ww-backend`, wildlifewatcher.ai) | `https://ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io/api/inat/callback` |
+| production (`ww-prod`, wildlifewatcher.ai) | none: OAuth is not set up in production and cannot work on Lambda ([#562](https://github.com/wildlifeai/ww-website/issues/562)). iNaturalist is off there; it would use the pasted token (#123) |
 | local | `http://localhost:8000/api/inat/callback` |
 
 **Dev has no OAuth app.** `/ww/dev/` holds `FF_INAT_ENABLED` and `INAT_TOKEN_KEY` (2026-11-26), which
-the pasted token needs, but no `INAT_CLIENT_ID`. An app for dev takes the AWS dev API's
-`/api/inat/callback` as its redirect URI.
+the pasted token needs, but no `INAT_CLIENT_ID`. An app for dev would take the AWS dev API's
+`/api/inat/callback` as its redirect URI, but the sign-in cannot work on Lambda (the limit below).
 
 The code default, `https://wildlifewatcher.ai/inat/callback`, is the site, where no page handles the
 callback, so set the variable everywhere. After the callback the API sends the browser to the first
@@ -375,9 +375,10 @@ to authorise, then Toolkit shows *Connected as* your login.
 
 > **Known limit:** the OAuth state lives in the memory of the API replica that started the sign-in
 > (`routers/inaturalist.py::_pending_oauth`). A callback that reaches another replica, or one that
-> restarted, answers `400 Invalid or expired OAuth state`. Production can run more than one replica
-> ([replica counts](cloud-infrastructure.md#azure)), and on AWS each Lambda instance has its own
-> memory. Connecting with a pasted token does not use it.
+> restarted, answers `400 Invalid or expired OAuth state`. On AWS, where dev and production run,
+> each Lambda instance has its own memory, so the sign-in fails there
+> ([#562](https://github.com/wildlifeai/ww-website/issues/562)). Connecting with a pasted token
+> does not use it.
 
 ---
 
@@ -459,9 +460,9 @@ vector database.
    incompatible vector dims. DR is automatic — the vectors are a Postgres table under Supabase PITR, so
    the `/api/brain/backup` job is now a **no-op**.
 
-> The heavy ML inference (DINOv3/SpeciesNet on GPU) is a separate concern. On Azure (production)
-> it runs on the ARQ GPU worker (see [Scaling](#scaling)), on AWS as REANNZ batches
-> ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)); locally it is the `gpu` profile's
+> The heavy ML inference (DINOv3/SpeciesNet on GPU) is a separate concern. On AWS, dev and
+> production, it runs as REANNZ batches ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)), on
+> the Azure rollback on the ARQ GPU worker (see [Scaling](#scaling)); locally it is the `gpu` profile's
 > `embedding-worker` in `docker-compose.yml`, which gets jobs only when the API has `REDIS_URL` set.
 
 ---
@@ -470,7 +471,10 @@ vector database.
 
 ### Backend: GitHub Actions → ACR → Azure Container App
 
-The workflow `.github/workflows/deploy-backend.yml` deploys production: it triggers on pushes to `main`
+The workflow `.github/workflows/deploy-backend.yml` deployed production to Azure until 2026-11-29.
+It is disabled since (`gh workflow disable`), so a push to `main` no longer rolls Azure, and
+enabling it is the first rollback step ([cloud-infrastructure.md](cloud-infrastructure.md#azure)).
+Enabled, it triggers on pushes to `main`
 that touch what the images are built from: `backend/app/`, `backend/requirements*.txt`, `backend/Dockerfile`,
 `backend/.dockerignore` or the workflow itself. A frontend, docs or test push does not rebuild or
 redeploy anything; `workflow_dispatch` forces a run. The filter exists because every push used to
@@ -481,7 +485,7 @@ October 2026).
 |--------|---------------------|-----------|
 | `main` | `ww-backend` + `ww-embedding-worker` | `latest` + `<sha>` |
 
-Dev deploys to AWS by hand until a release puts [`deploy-aws.yml`](#aws-deploy-awsyml) on `main`, then with it.
+Dev and production deploy to AWS: [`deploy-aws.yml`](#aws-deploy-awsyml).
 
 ### Required GitHub Secrets
 
@@ -498,8 +502,13 @@ Dev deploys to AWS by hand until a release puts [`deploy-aws.yml`](#aws-deploy-a
 
 `.github/workflows/deploy-aws.yml` builds the `lambda` and `gpu` images and deploys `ww-<env>` with SAM.
 It runs only by `workflow_dispatch`, from a workflow on `main`, when the repository variable
-`AWS_DEPLOY_ENABLED` is `true`, with the GitHub environment's OIDC role `AWS_DEPLOY_ROLE_ARN`
-(environments `dev` and `staging`). Its variables and the first deploy from a workstation:
+`AWS_DEPLOY_ENABLED` is `true`: target `dev` in the GitHub environment `dev`, target `prod` in
+`staging`, which deploys only from `main`. Each environment holds its account's OIDC role
+`AWS_DEPLOY_ROLE_ARN` and `ECR_REGISTRY` as **secrets**, because this repository's Actions logs are
+public and print variables unmasked, and both values carry the account ID; the workflow also masks
+the account ID after it signs in. It reached `main` with the 2026-11-29 release
+([#553](https://github.com/wildlifeai/ww-website/pull/553)); production deploys from a workstation
+until its first runs ([#468](https://github.com/wildlifeai/ww-website/issues/468)). Its settings and a deploy from a workstation:
 [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
 
 ---
@@ -575,8 +584,8 @@ This automatically captures:
 > on every deploy** (1). A manual `az containerapp update --min-replicas …` is overwritten by the next
 > deploy, so change the workflow's *Determine target* step instead.
 
-| Setting | Staging/Prod |
-|---------|--------------|
+| Setting | `ww-backend` (the rollback) |
+|---------|-----------------------------|
 | `min-replicas` | 1 (keeps the public demo button warm) |
 | `max-replicas` | see [cloud-infrastructure.md](cloud-infrastructure.md#azure) |
 | CPU | 0.5 vCPU |

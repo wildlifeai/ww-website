@@ -66,17 +66,18 @@ How the accounts are laid out and how a person signs in:
 [cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws).
 
 * Use an Identity Center profile (`--profile ww-dev`, or `ww-prod`), never the root user, never
-  access keys. `ww-prod` holds the live site from the production window (2026-11-29): a `/ww/prod/`
-  change or a function restart there reaches real users.
-* `workflow_dispatch` and `workflow_run` see only workflows on `main`: a workflow added on `dev`,
-  such as `deploy-aws.yml` before the 29 Nov release, cannot run until a release carries it.
+  access keys. `ww-prod` holds the live site: a `/ww/prod/` change or a function restart there
+  reaches real users.
+* `workflow_dispatch` and `workflow_run` see only workflows on `main`: a workflow added on `dev`
+  cannot run until a release carries it.
 * The maintainer signs in (`aws sso login --sso-session wildlife`). An agent may start the
   command in the maintainer's terminal, but the browser step, passwords and multi-factor
   codes are theirs.
 * Read-only commands are fine. Creating, changing or deleting an AWS resource, an SSM
   parameter, an account, a quota or an Identity Center user needs the maintainer's yes first.
 * This repository is public: account IDs, the access portal address and ARNs that carry an
-  account ID stay out of it. GitHub variables and `~/.aws/config` hold them.
+  account ID stay out of it, and out of its Actions logs, which are public too: GitHub secrets
+  (masked in logs, unlike variables) and `~/.aws/config` hold them.
 * CI does not check `infra/aws/*.yaml`. After a change, run
   `sam validate --lint --template-file infra/aws/template.yaml --profile ww-dev --region ap-southeast-6`,
   and before adding a resource type, check Auckland offers it:

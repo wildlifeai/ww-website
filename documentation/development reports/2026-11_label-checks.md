@@ -73,6 +73,6 @@ Code: the signals in [`domain/label_checks.py`](../../backend/app/domain/label_c
 
 | Step | Issue |
 |---|---|
-| 1. The checks, the filter, the slider and "Checked, it's right" | [#448](https://github.com/wildlifeai/ww-website/issues/448), built (above); production waits for ww-backend to promote `label_checks` |
+| 1. The checks, the filter, the slider and "Checked, it's right" | [#448](https://github.com/wildlifeai/ww-website/issues/448), built (above); `label_checks` reached production with ww-backend's promotion on 2026-11-29 ([ww-backend#411](https://github.com/wildlifeai/ww-backend/pull/411)), and `FF_LABEL_CHECKS_ENABLED` is off there |
 | 2. Crop files and fingerprints for drawn boxes | [#449](https://github.com/wildlifeai/ww-website/issues/449), built (above) |
 | 3. The mixed-group warning | [#450](https://github.com/wildlifeai/ww-website/issues/450), built: [`domain/cluster_labels.py`](../../backend/app/domain/cluster_labels.py) behind `GET /api/brain/clusters/{deployment_id}/labels`, lineage in [`domain/taxon_lineage.py`](../../backend/app/domain/taxon_lineage.py) |
