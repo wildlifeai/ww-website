@@ -60,7 +60,7 @@ Rules:
 * A guide's text is a chunk of its own: the public guides index in the first-load chunk imports
   only each guide's frontmatter (the `ww-guide-meta` plugin in `vite.config.ts`, `?meta`), and
   `GuideDetailPage` loads the text. Don't import a guide's markdown anywhere eager, or every
-  guide lands in the 190 kB first-load budget again (about 1.3 kB brotlied for a 4 KB guide).
+  guide lands in the 175 kB first-load budget again (about 1.3 kB brotlied for a 4 KB guide).
 * On AWS a GPU job (AI analysis, grouping) stays `queued` until a REANNZ batch leases it, and
   the job API sets `batch_wait` meanwhile, with the wait to state (`usual_wait_minutes`, from
   `BATCH_MAX_WAIT_MINUTES` and `BATCH_CRON_INTERVAL_MINUTES`): word it with `batchWaitText`

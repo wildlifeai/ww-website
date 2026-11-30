@@ -67,8 +67,9 @@ SD card) hide for a user who can write to no project (`hooks/useWritableProjects
 `/guides/:slug` (lazy-loaded); `/support` redirects to `/faq`. The other public pages are in the main
 chunk so they render without a "Loading…" first; every protected page is lazy-loaded.
 
-`/login` and `/signup` are one `LoginPage`: email sign-in (Supabase Auth UI), an email sign-up form
-that sends `given_name` and `family_name` (`lib/signUp.ts`), and Google sign-in on both. With
+`/login` and `/signup` are one `LoginPage`, the site's own forms over supabase-js (#565): email
+sign-in and a forgotten-password form (`lib/signIn.ts`), an email sign-up form that sends
+`given_name` and `family_name` (`lib/signUp.ts`), and Google sign-in on both. With
 `VITE_GOOGLE_CLIENT_ID` set that is Google's own button (`lib/googleIdentity.ts`): the ID token
 comes back to the page and goes to `signInWithIdToken`, so Google's consent screen names this site,
 not `<ref>.supabase.co`; each site origin must be an Authorised JavaScript origin of that client.

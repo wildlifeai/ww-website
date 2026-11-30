@@ -6,6 +6,7 @@
  * on its first space, then the email. Sending the first and last name separately keeps a
  * two-word first name whole. The new user also joins the General organisation there.
  */
+import type { SupabaseClient } from '@supabase/supabase-js'
 
 export interface SignUpFields {
   firstName: string
@@ -30,4 +31,23 @@ export function signUpMetadata(f: Pick<SignUpFields, 'firstName' | 'lastName'>) 
   const given = f.firstName.trim()
   const family = f.lastName.trim()
   return { given_name: given, family_name: family, name: `${given} ${family}` }
+}
+
+/**
+ * Creates the account, with confirmation links back to `redirectTo`. Resolves with Supabase's
+ * refusal, or with `confirm` true when email confirmation is on: there is no session yet, the user
+ * confirms, then lands back signed in. With it off, the session arrives now.
+ */
+export async function createAccount(
+  db: SupabaseClient,
+  f: SignUpFields,
+  redirectTo: string,
+): Promise<{ error: string | null; confirm: boolean }> {
+  const { data, error } = await db.auth.signUp({
+    email: f.email.trim(),
+    password: f.password,
+    options: { data: signUpMetadata(f), emailRedirectTo: redirectTo },
+  })
+  if (error) return { error: error.message, confirm: false }
+  return { error: null, confirm: !data.session }
 }

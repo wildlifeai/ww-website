@@ -21,8 +21,6 @@
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.0",
-    "@supabase/auth-ui-react": "^0.4.7",
-    "@supabase/auth-ui-shared": "^0.1.8",
     "@supabase/supabase-js": "^2.118.0",
     "@tanstack/react-query": "^5.104.5",
     "@types/leaflet": "^1.9.22",
@@ -57,10 +55,6 @@
     "vite": "^8.3.5",
     "vitest": "^5.0.5"
   },
-  "overrides": {
-    "react": "$react",
-    "react-dom": "$react-dom"
-  },
   "size-limit": [
     {
       "name": "first load (the entry and the chunks index.html preloads; signed-in pages are lazy)",
@@ -71,7 +65,7 @@
         "dist/assets/supabase-*.js",
         "dist/assets/apiClient-*.js"
       ],
-      "limit": "190 kB"
+      "limit": "175 kB"
     },
     {
       "name": "guide detail (lazy)",

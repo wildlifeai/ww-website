@@ -14,7 +14,6 @@ The dependencies the web app runs on and why. Versions live only in
 | Routing | `react-router-dom` | `useSearchParams`, `NavLink`, nested routes |
 | Server state | `@tanstack/react-query` | All backend/API reads (`useQuery`/`useMutation`) |
 | Auth/data | `@supabase/supabase-js` | Direct DB reads/writes (RLS-scoped) + Auth |
-| Auth UI | `@supabase/auth-ui-react` | Login screen |
 | Charts | `vega-embed` (Vega-Lite) | All charts; Recharts fully removed |
 | Maps | `leaflet` + `react-leaflet` | Deployment maps |
 | Icons | `lucide-react` | UI icons |
