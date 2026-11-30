@@ -31,7 +31,7 @@ from typing import Any, Optional
 
 import structlog
 
-from app.domain.batch_lease import attempt_key, done_key, finalized_key, ingested_key, part_key
+from app.domain.batch_lease import attempt_key, done_key, finalized_key, ingested_key, part_key, queues_grouping
 from app.jobs.store import create_job, job_heartbeat, refresh_job, update_job
 from app.schemas.job import JobStatus
 from app.services import inference_cache, object_store
@@ -272,7 +272,6 @@ async def finalize_if_complete(lease_id: str, job_id: str) -> bool:
 
 async def _finalize_annotate(job_id: str, dispatch: dict, failed_media: list[str]) -> None:
     """Notifications per deployment, then the clustering for the new crops as its own batch job."""
-    from app.config import settings
     from app.jobs.dispatch import enqueue_job
     from app.services.notifications_service import emit_detection_notifications
 
@@ -283,8 +282,10 @@ async def _finalize_annotate(job_id: str, dispatch: dict, failed_media: list[str
         except Exception as exc:  # noqa: BLE001 - as auto_annotate: never fails the analysis
             logger.warning("batch_notifications_failed", deployment_id=deployment_id, error=str(exc))
     follow = ""
-    if settings.FF_WILDLIFE_BRAIN_ENABLED and deployments:
+    if queues_grouping(dispatch) and deployments:
         # DINOv3 embeds the hero crops ingest just stored, which the annotate lease could not know.
+        # Queued before the job is marked complete: the cluster asks for work until this job has
+        # left `processing` (batch_lease.lease_answer, #572).
         embed_job = await create_job(
             user_id=user_id, kind="embedding", label=f"Clustering, {len(deployments)} deployment(s)", deployment_ids=deployments
         )

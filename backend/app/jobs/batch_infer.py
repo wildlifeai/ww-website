@@ -10,8 +10,10 @@ originals come from presigned URLs or through the API, and results go up as part
 API's ingest step (``jobs/ingest.py``) turns into rows. It asks for a paged lease and reads each
 part's photos just before it fetches them (``domain/batch_lease.items_page``); an API from
 before paging answers with the photos inline, and those are used as they are. It leases again
-until the API has nothing left, then exits 0. A crash leaves the lease to expire; the reaper
-requeues the jobs.
+until the API answers that nothing more can come, then exits 0; while an annotate job it ran is
+still being ingested, the API says when to ask again, so the grouping that job queues runs in
+this job too (``domain/batch_lease.lease_answer``, #572). A crash leaves the lease to expire;
+the reaper requeues the jobs.
 
 Per photo the job records the SpeciesNet prediction, a BioCLIP label for every crop the
 pipeline will make (the boxes ``build_speciesnet_observations`` keeps, or the whole frame
@@ -312,7 +314,13 @@ async def run(api: Api, work: Path, models: Optional[Models] = None, max_leases:
     while not max_leases or leases < max_leases:
         manifest = await api.post("/api/worker/lease", {"slurm_job_id": os.environ.get("SLURM_JOB_ID", ""), "paged": True})
         if not manifest.get("lease_id"):
-            break
+            # A job this one ran is still being ingested, and queues its grouping once finalised
+            # (#572): ask again when the API says. A bare null means nothing more can come.
+            if not manifest.get("retry_after_seconds"):
+                break
+            logger.info("batch_awaiting_grouping", jobs=manifest.get("awaiting"), retry_after_seconds=manifest["retry_after_seconds"])
+            await asyncio.sleep(float(manifest["retry_after_seconds"]))
+            continue
         logger.info("batch_lease_taken", lease_id=manifest["lease_id"], jobs=len(manifest.get("jobs") or []))
         await run_lease(api, manifest, work, models)
         leases += 1

@@ -26,7 +26,7 @@ Every setting, its default and its value on AWS: [deployment-guide.md, AWS and t
 | Route | Body | Answer |
 |---|---|---|
 | `GET /pending` | | `jobs`, `photos` (upper bound), `oldest_minutes`, `submit`, `image`, `time_limit_minutes`, `contract` |
-| `POST /lease` | `max_photos`, `slurm_job_id`, `paged` | the manifest, or `{"lease_id": null}` |
+| `POST /lease` | `max_photos`, `slurm_job_id`, `paged` | the manifest; `{"lease_id": null, "awaiting": [job ids], "retry_after_seconds": 30}` while a job of this `slurm_job_id` is still to queue its grouping (below); `{"lease_id": null}` once nothing more can come |
 | `GET /lease/{id}/items/{job}` | `offset`, `limit` (query, at most 1,000) | a paged job's photos from `offset`, URLs signed now; the page ends between two bursts, so it can be shorter than `limit` with more to come |
 | `POST /lease/{id}/heartbeat` | `done`, `total` | `cancel`, `expires_at` |
 | `POST /lease/{id}/part` | `job_id`, `part` | `method`, `url` (S3) or `path` (the API), `headers` |
@@ -49,13 +49,15 @@ Every setting, its default and its value on AWS: [deployment-guide.md, AWS and t
 
 **Ingest retries** ([#531](https://github.com/wildlifeai/ww-website/issues/531), `backend/app/jobs/ingest.py`): the cluster's `done` releases the lease before its last parts are ingested, so for a job with a released lease the reaper reads the parts' markers instead of applying its 60-minute rule. Each ingest try writes the part's `.attempt` marker (try number, started or stopped). A part without `.ingested` whose try started over 17 minutes ago (the `cpu` function's 15-minute timeout plus a margin) or stopped on an error is queued again, the new try counted, until it has had `BATCH_MAX_ATTEMPTS` tries; a part with no try yet waits as long from `done` (`_done.json` `finished_at`) for a free `cpu` instance. A part out of tries fails the job, "the GPU results could not be written", once no other part's ingest runs. A part that can never be written (missing, another lease's or contract's) fails the job at once. A per-part lock makes a second ingest of a running part a no-op, so a dead-letter redrive is harmless but no longer needed.
 
+**Grouping in the same Slurm job** ([#572](https://github.com/wildlifeai/ww-website/issues/572), `backend/app/domain/batch_lease.py`): with `FF_WILDLIFE_BRAIN_ENABLED`, finalising an annotate job queues its grouping (`embed_deployments_job`), which needs the crops ingest writes after the cluster's `done`. While a job leased under the asking `slurm_job_id` has its `_done.json` and is still `processing`, the lease answers the wait above and the cluster asks again; it exits on a bare null. The wait ends on the job's state, not on a time: finalising queues the grouping before it marks the job complete, and the lease reads the jobs before the queue, so a bare null never leaves a grouping behind. A failed job leaves `processing` too, so an ingest that keeps failing ends the wait through the retries above; past its `--time` Slurm stops the job, which holds no lease while it waits. `time_limit_minutes` adds, when an annotate job is queued, one part's ingest at 12 s a photo and DINOv3 at 1.2 s a photo of the job's deployments. Either side can deploy first: an older GPU image exits on any null, an older API never sends the wait, and an empty `slurm_job_id` (a run outside Slurm) never waits.
+
 ## Where the build departs from approach-b.md
 
 | approach-b.md | Built | Why |
 |---|---|---|
 | A results part's S3 ObjectCreated event invokes ingest | The cluster's `POST /part/complete` starts ingest | Works on every backend, so the batch can be tried with the API still on Azure; no bucket notification; a part of an expired lease is not ingested by surprise |
 | Three functions, a separate ingest function | Two, `api` and `cpu`; ingest is a CPU job | The `cpu` function's reserved concurrency (5) is the Supabase guard either way |
-| DINOv3 vectors in the annotate pass, matched to the hero crop by box | A follow-up `embed_deployments_job` batch after the annotate job finishes | The hero crop exists only after ingest writes it; the embed lease ships those exact bytes. Costs one more lease, in the same or the next window |
+| DINOv3 vectors in the annotate pass, matched to the hero crop by box | A follow-up `embed_deployments_job` batch after the annotate job finishes | The hero crop exists only after ingest writes it; the embed lease ships those exact bytes. Costs one more lease, in the same Slurm job since [#572](https://github.com/wildlifeai/ww-website/issues/572) |
 | Five lease endpoints | Nine routes (above) | A part PUT for non-S3 backends and a media route, so `gdrive://` originals reach the cluster without a raw URL or a credential |
 | Lease state in `job_data` | A lease row in `services/locks.py` plus marker objects | A process with a stale memory copy of a job (the job store is memory-first) could overwrite `job_data` fields; rows and markers it never writes |
 | `results/{env}/...` | `results/{lease}/{job}/...` | One bucket per environment already |

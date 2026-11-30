@@ -333,8 +333,9 @@ address (`~/.config/ww/dev.token` and `dev.api`, `prod.token` and `prod.api`). S
 scrontab has one entry per environment, `ww-dev-cron` and `ww-prod-cron`, each at 12:00 and 17:00 New
 Zealand daylight time (`0 4,23` UTC); the login nodes allow no crontab ([setup](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand)).
 The first production GPU run, 2026-11-29: 42 photos, SpeciesNet and crops, about 0.3 s a photo in
-ingest. The grouping (Wildlife Brain embed) that an AI run queues waits for the following run
-([#572](https://github.com/wildlifeai/ww-website/issues/572)).
+ingest. The grouping (Wildlife Brain embed) that an AI run queues waited for the following run
+until [#572](https://github.com/wildlifeai/ww-website/issues/572): the GPU job now asks again until it is
+queued and runs it too ([contract](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)).
 
 ### How to keep REANNZ clean
 - `ww_pull.sl` keeps the two newest SIFs and deletes older ones.
