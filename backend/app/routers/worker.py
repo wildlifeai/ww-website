@@ -79,9 +79,8 @@ async def pending():
 
 @router.post("/lease")
 async def lease(body: LeaseRequest):
-    """Take queued work. ``{"lease_id": null}`` when there is none."""
-    manifest = await batch_lease.claim(body.max_photos, body.slurm_job_id, paged=body.paged)
-    return manifest or {"lease_id": None}
+    """Take queued work. ``{"lease_id": null}`` when there is none, with ``retry_after_seconds`` while more is to come."""
+    return await batch_lease.lease_answer(body.max_photos, body.slurm_job_id, paged=body.paged)
 
 
 @router.get("/lease/{lease_id}/items/{job_id}")

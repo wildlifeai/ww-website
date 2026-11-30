@@ -142,7 +142,7 @@ const VIEW_BTN = (active: boolean): React.CSSProperties => ({
   padding: '0.3rem 0.7rem', fontSize: '0.78rem', cursor: 'pointer', whiteSpace: 'nowrap',
   border: '1px solid var(--border)', borderRadius: 'var(--radius)',
   background: active ? 'var(--primary)' : 'transparent',
-  color: active ? '#fff' : 'var(--text-color)', fontWeight: active ? 600 : 400,
+  color: active ? 'var(--on-primary)' : 'var(--text-color)', fontWeight: active ? 600 : 400,
 })
 
 const LINK_BTN: React.CSSProperties = {

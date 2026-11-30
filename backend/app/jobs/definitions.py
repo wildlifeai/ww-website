@@ -15,6 +15,7 @@ from typing import Any
 
 import structlog
 
+from app.jobs.drive_archive import migrate_archive_job
 from app.jobs.inat_sync import sync_inat_job
 from app.jobs.store import (
     complete_phase,
@@ -274,7 +275,6 @@ async def train_species_brain_job(job_id: str, user_id: str, model_id: str | Non
     ``ai_models`` row validated with ``label_map`` filled from the classes the user
     chose. When no trainer is configured (or no model row was created) the dataset
     is packaged as an Edge-Impulse-ready ZIP instead and offered for download.
-    With ``training_mode() == "gcp"`` the trainer half is ``jobs/native_training.py``.
     Runs on the GPU worker when Redis is configured, in-process otherwise.
     """
     from app.config import settings
@@ -339,66 +339,60 @@ async def train_species_brain_job(job_id: str, user_id: str, model_id: str | Non
         # 'uploaded' = "in flight, not yet validated" (the status enum has no 'training').
         await model_status("uploaded", training={"stage": "dataset", "dataset": summary.as_dict()})
 
-        if training_mode() == "gcp":
-            from app.jobs.native_training import train_on_gcp
+        from app.services.edge_impulse import EdgeImpulseClient
 
-            async with job_heartbeat(job_id):
-                zip_bytes, trained = await train_on_gcp(model_id, req, train, test, summary.labels, progress=progress, tick=tick)
-        else:
-            from app.services.edge_impulse import EdgeImpulseClient
+        ei = EdgeImpulseClient(
+            settings.EDGE_IMPULSE_API_KEY,
+            settings.EDGE_IMPULSE_PROJECT_ID,
+            studio_url=settings.EDGE_IMPULSE_STUDIO_URL,
+            ingestion_url=settings.EDGE_IMPULSE_INGESTION_URL,
+        )
+        timeout_s = settings.EDGE_IMPULSE_JOB_TIMEOUT_S
 
-            ei = EdgeImpulseClient(
-                settings.EDGE_IMPULSE_API_KEY,
-                settings.EDGE_IMPULSE_PROJECT_ID,
-                studio_url=settings.EDGE_IMPULSE_STUDIO_URL,
-                ingestion_url=settings.EDGE_IMPULSE_INGESTION_URL,
+        async with job_heartbeat(job_id):
+            await progress(0.2, "Clearing the Edge Impulse training project…")
+            await ei.delete_all_samples()
+
+            await progress(0.25, f"Uploading {total} images to Edge Impulse…")
+            for category, rows in (("training", train), ("testing", test)):
+                by_label: dict[str, list] = {}
+                for sample, data in rows:
+                    by_label.setdefault(sample.label, []).append((f"{label_slug(sample.label)}.{sample.sample_id[:8]}.jpg", data))
+                for label, files in by_label.items():
+                    await ei.upload_samples(category, label, files)
+
+            await progress(0.4, f"Setting up the impulse ({req.image_size}×{req.image_size} {req.colour}, transfer learning)…")
+            await ei.set_impulse(req.image_size)
+            await ei.set_dsp_config(req.colour)
+            feat_job = await ei.start_generate_features()
+            await ei.wait_for_job(feat_job, what="Generating features", timeout_s=timeout_s, on_tick=tick)
+
+            await progress(0.5, f"Training ({req.epochs} epochs at {req.learning_rate})…")
+            train_job = await ei.start_training(
+                transfer_type=settings.EDGE_IMPULSE_TRANSFER_MODEL, epochs=req.epochs, learning_rate=req.learning_rate
             )
-            timeout_s = settings.EDGE_IMPULSE_JOB_TIMEOUT_S
+            await ei.wait_for_job(train_job, what="Training", timeout_s=timeout_s, on_tick=tick)
+            metrics = await ei.get_training_metrics()
 
-            async with job_heartbeat(job_id):
-                await progress(0.2, "Clearing the Edge Impulse training project…")
-                await ei.delete_all_samples()
-
-                await progress(0.25, f"Uploading {total} images to Edge Impulse…")
-                for category, rows in (("training", train), ("testing", test)):
-                    by_label: dict[str, list] = {}
-                    for sample, data in rows:
-                        by_label.setdefault(sample.label, []).append((f"{label_slug(sample.label)}.{sample.sample_id[:8]}.jpg", data))
-                    for label, files in by_label.items():
-                        await ei.upload_samples(category, label, files)
-
-                await progress(0.4, f"Setting up the impulse ({req.image_size}×{req.image_size} {req.colour}, transfer learning)…")
-                await ei.set_impulse(req.image_size)
-                await ei.set_dsp_config(req.colour)
-                feat_job = await ei.start_generate_features()
-                await ei.wait_for_job(feat_job, what="Generating features", timeout_s=timeout_s, on_tick=tick)
-
-                await progress(0.5, f"Training ({req.epochs} epochs at {req.learning_rate})…")
-                train_job = await ei.start_training(
-                    transfer_type=settings.EDGE_IMPULSE_TRANSFER_MODEL, epochs=req.epochs, learning_rate=req.learning_rate
-                )
-                await ei.wait_for_job(train_job, what="Training", timeout_s=timeout_s, on_tick=tick)
-                metrics = await ei.get_training_metrics()
-
-                await progress(0.8, "Building the int8 model…")
-                fmt = settings.EDGE_IMPULSE_DEPLOY_FORMAT
-                formats = await ei.list_deployment_formats()
-                if formats and fmt not in formats:
-                    raise TrainingError(f"Edge Impulse deployment format '{fmt}' is not available; available: {', '.join(formats[:20])}")
-                build_job = await ei.start_build(fmt)
-                await ei.wait_for_job(build_job, what="Building the model", timeout_s=timeout_s, on_tick=tick)
-                zip_bytes = await ei.download_build(fmt)
-            trained = {
-                "recipe": {
-                    "image_size": req.image_size,
-                    "colour": req.colour,
-                    "epochs": req.epochs,
-                    "learning_rate": req.learning_rate,
-                    "transfer_model": settings.EDGE_IMPULSE_TRANSFER_MODEL,
-                },
-                "metrics": metrics,
-                "edge_impulse": {"project_id": settings.EDGE_IMPULSE_PROJECT_ID, "jobs": [feat_job, train_job, build_job]},
-            }
+            await progress(0.8, "Building the int8 model…")
+            fmt = settings.EDGE_IMPULSE_DEPLOY_FORMAT
+            formats = await ei.list_deployment_formats()
+            if formats and fmt not in formats:
+                raise TrainingError(f"Edge Impulse deployment format '{fmt}' is not available; available: {', '.join(formats[:20])}")
+            build_job = await ei.start_build(fmt)
+            await ei.wait_for_job(build_job, what="Building the model", timeout_s=timeout_s, on_tick=tick)
+            zip_bytes = await ei.download_build(fmt)
+        trained = {
+            "recipe": {
+                "image_size": req.image_size,
+                "colour": req.colour,
+                "epochs": req.epochs,
+                "learning_rate": req.learning_rate,
+                "transfer_model": settings.EDGE_IMPULSE_TRANSFER_MODEL,
+            },
+            "metrics": metrics,
+            "edge_impulse": {"project_id": settings.EDGE_IMPULSE_PROJECT_ID, "jobs": [feat_job, train_job, build_job]},
+        }
 
         await progress(0.88, "Compiling for the camera (Vela)…")
         # Fetch the row for its family / version (the filename only names a temp dir).
@@ -1915,8 +1909,33 @@ async def reprocess_deployment_job(job_id: str, deployment_id: str, model_name: 
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
+async def _queue_reprocess_batches(job_id: str, deployment_ids: list[str], model_name: str | None) -> None:
+    """Queue a ``reprocess_deployment_job`` per deployment for the REANNZ batch, then close ``job_id`` (#464).
+
+    The ``cpu`` function cannot run DINOv3, so under ``WORKER_BACKEND=lambda`` each deployment
+    waits for the next GPU run as an embed batch of its own, owned by the caller, and supersedes
+    its runs at ingest, as a reprocess of that one deployment does.
+    """
+    from app.jobs.dispatch import enqueue_job
+
+    parent = await get_job(job_id)
+    user_id = parent.user_id if parent else None
+    job_ids = []
+    for deployment_id in deployment_ids:
+        label = f"Reprocess deployment {deployment_id[:8]}"
+        child = await create_job(user_id=user_id, kind="ai_reprocess", label=label, deployment_ids=[deployment_id])
+        await enqueue_job("reprocess_deployment_job", child, deployment_id, model_name)
+        job_ids.append(child)
+    usual = usual_batch_wait_minutes()
+    wait = f", usually within {wait_in_words(usual)}" if usual > 0 else ""
+    message = f"Queued {len(job_ids)} deployment(s) for the next GPU run{wait}" if job_ids else "No deployments to reprocess"
+    await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=message, result={"job_ids": job_ids})
+
+
 async def reprocess_project_job(job_id: str, project_id: str, model_name: str | None = None):
-    """Reprocess every deployment in a project (Phase 5.5)."""
+    """Reprocess every deployment in a project (Phase 5.5); on AWS, one GPU batch per deployment."""
+    from app.config import settings
+
     logger.info("job_start", job_type="reprocess_project", job_id=job_id, project_id=project_id)
     await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05, message="Reprocessing project…")
 
@@ -1924,8 +1943,11 @@ async def reprocess_project_job(job_id: str, project_id: str, model_name: str | 
         await update_job(job_id, progress=pct, message=msg)
 
     try:
-        from app.domain.embedding_lifecycle import reprocess_project
+        from app.domain.embedding_lifecycle import project_deployment_ids, reprocess_project
 
+        if settings.WORKER_BACKEND == "lambda":
+            await _queue_reprocess_batches(job_id, await project_deployment_ids(project_id), model_name)
+            return
         result = await reprocess_project(project_id, model_name=model_name, progress=_progress)
         await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"Reprocessed {result['deployments']} deployments")
     except Exception as e:
@@ -1934,7 +1956,9 @@ async def reprocess_project_job(job_id: str, project_id: str, model_name: str | 
 
 
 async def reprocess_all_job(job_id: str, model_name: str | None = None):
-    """Platform-wide re-embed (Phase 5.5). Caller must have confirmed."""
+    """Platform-wide re-embed (Phase 5.5); on AWS, one GPU batch per deployment. Caller must have confirmed."""
+    from app.config import settings
+
     logger.info("job_start", job_type="reprocess_all", job_id=job_id)
     await update_job(job_id, status=JobStatus.PROCESSING, progress=0.02, message="Global re-embed…")
 
@@ -1942,8 +1966,11 @@ async def reprocess_all_job(job_id: str, model_name: str | None = None):
         await update_job(job_id, progress=pct, message=msg)
 
     try:
-        from app.domain.embedding_lifecycle import reprocess_all
+        from app.domain.embedding_lifecycle import live_deployment_ids, reprocess_all
 
+        if settings.WORKER_BACKEND == "lambda":
+            await _queue_reprocess_batches(job_id, await live_deployment_ids(), model_name)
+            return
         result = await reprocess_all(model_name=model_name, dry_run=False, progress=_progress)
         await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"Reprocessed {result['deployments']} deployments")
     except Exception as e:
@@ -2092,4 +2119,5 @@ JOBS = [
     sync_inat_job,
     label_checks_job,
     nightly_label_checks_job,
+    migrate_archive_job,
 ]

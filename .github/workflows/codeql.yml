@@ -41,11 +41,10 @@ jobs:
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
-          # Fixtures and the ML training code would only add noise.
+          # Fixtures and tests would only add noise.
           config: |
             paths-ignore:
               - test-fixtures
-              - backend/training
               - '**/*.test.ts'
               - '**/*.test.tsx'
               - '**/tests/**'
