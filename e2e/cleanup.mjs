@@ -11,12 +11,11 @@
  *  - Upload (03): the backend names media rows itself and records no uploader,
  *    so nothing the spec sends can tag them. A run's media rows are the ones
  *    created since the run started (E2E_RUN_STARTED_AT) in a deployment whose
- *    id starts with one of the fixture SD card's folder names, whatever the
- *    archive (`gdrive://` on Azure dev, `s3://` on AWS dev). Full runs never
+ *    id starts with one of the fixture SD card's folder names. Full runs never
  *    overlap (the workflow's `e2e-full` concurrency group). Their observations,
  *    observation events and renditions in the `media-renditions` bucket go
- *    first. The originals stay, in Drive or in the S3 bucket: the run holds no
- *    Drive or AWS credential, and both archives key an original by its content
+ *    first. The originals stay in the S3 bucket (`s3://` on AWS dev): the run
+ *    holds no AWS credential, and the archive keys an original by its content
  *    and deployment, so repeated runs reuse the same originals rather than add
  *    copies.
  *

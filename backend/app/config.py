@@ -371,7 +371,7 @@ class Settings(BaseSettings):
     )
     WW_LAMBDA_ROLE: Literal["", "api", "cpu"] = Field("", description="Set by the SAM template: which Lambda function this process is")
 
-    # ── Media Registry renditions (Supabase Storage public bucket; originals stay in Drive) ──
+    # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3, older ones in Drive) ──
     SUPABASE_MEDIA_BUCKET: str = Field(
         "media-renditions",
         description="Public Supabase Storage bucket for thumbnails/previews/animal crops",
