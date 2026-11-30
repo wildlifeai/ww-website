@@ -34,7 +34,7 @@ export function InvitationsBanner() {
               <button
                 disabled={respond.isPending}
                 onClick={() => respond.mutate({ id: inv.id, projectId: inv.project_id, accept: true })}
-                style={{ ...BTN, border: 'none', backgroundColor: 'var(--primary)', color: '#fff' }}
+                style={{ ...BTN, border: 'none', backgroundColor: 'var(--primary)', color: 'var(--on-primary)' }}
               >
                 Accept
               </button>

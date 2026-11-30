@@ -1,6 +1,9 @@
 :root {
   --primary: rgb(0, 110, 28);
   --primary-light: rgb(76, 175, 80);
+  /* Text on any --primary fill. White on the dark theme's light green is 2.8:1, below
+     WCAG AA (#597); #121212 there is 6.7:1, 5.7:1 at the 0.9 hover opacity. */
+  --on-primary: #ffffff;
   --bg-color: #ffffff;
   --text-color: #333333;
   --surface: #f9fafb;
@@ -25,7 +28,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --primary: rgb(76, 175, 80); 
+    --primary: rgb(76, 175, 80);
+    --on-primary: #121212;
     --bg-color: #121212;
     --text-color: #f3f4f6;
     --surface: #1e1e1e;
@@ -59,7 +63,7 @@ body {
 
 .btn {
   background-color: var(--primary);
-  color: white;
+  color: var(--on-primary);
   border: none;
   border-radius: var(--radius);
   padding: 0.5rem 1rem;
@@ -212,15 +216,18 @@ body {
   inset: -6px;
 }
 
-/* Outline variant — .btn alone paints white text (fine on the filled primary
+/* Outline variant. .btn alone paints --on-primary text (made for the filled primary
    background), so a transparent .btn needs its own text colour or it turns
-   white-on-white in light mode. Every "ghost" button should carry this class. */
-.btn.btn-outline {
+   white-on-white in light mode. Every "ghost" button should carry this class;
+   .btn-ghost is the same look, so a Cancel beside a filled confirm reads as secondary. */
+.btn.btn-outline,
+.btn.btn-ghost {
   background-color: transparent;
   color: var(--text-color);
   border: 1px solid var(--border);
 }
-.btn.btn-outline:hover {
+.btn.btn-outline:hover,
+.btn.btn-ghost:hover {
   background-color: var(--surface);
   opacity: 1;
 }
