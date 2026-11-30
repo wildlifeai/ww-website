@@ -13,6 +13,9 @@ os.environ.setdefault("SUPABASE_URL", "https://test.supabase.co/")
 os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379")
+# Importing app.main configures structlog at LOG_LEVEL, which drops quieter events before
+# capture_logs sees them; the tests that assert a debug event need them kept.
+os.environ["LOG_LEVEL"] = "debug"
 
 
 @pytest.fixture

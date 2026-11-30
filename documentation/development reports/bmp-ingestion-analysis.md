@@ -82,7 +82,7 @@ it cannot carry is the EXIF payload (NN scores, telemetry, Make/Model).
   stored). No DB schema change (`file_mediatype` is hard-coded `image/jpeg` for the upload path and the
   Drive filename is timestamp-derived).
 - **Config:** `FF_BMP_INGEST_ENABLED` (default off in code; **on** in `docker-compose.yml` for the dev
-  trial — set it on the Azure Container App for dev-cloud), `BMP_JPEG_QUALITY` (90).
+  trial; for cloud dev, set it in `/ww/dev/` on AWS), `BMP_JPEG_QUALITY` (90).
 - **Tests:** `test_bmp_ingest.py` (sniff, convert, dimensions, quality/size, real-device round-trip).
 - **Fixtures:** `sdcard/dev-sdcard/MEDIA/{7785FABB,242025DF}/` now include the raw `.BMP` frames
   alongside the JPGs.
