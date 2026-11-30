@@ -226,6 +226,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 batchWait: j.batch_wait ?? null,
                 gpuBatch: !!j.gpu_batch,
                 aiNotRun: aiNotRunReason(j.result),
+                aiQueued: j.result?.ai === 'queued',
                 // Transient — consumed below, stripped before storing in state
                 _events: j.events ?? [],
               } as PipelineJob & { _events: unknown[] }
