@@ -1,11 +1,16 @@
-# Fetch the shared dev .env from Azure Key Vault (ww-kv-dev-ae, resource group WW-AE).
-# Usage: .\scripts\fetch-env.ps1 [-Force]
-# Requires: az login (Entra ID account with vault access — see readme "Secrets & Access")
-param([switch]$Force)
-$ErrorActionPreference = 'Stop'
-$dest = Join-Path (Split-Path $PSScriptRoot -Parent) '.env'
-if ((Test-Path $dest) -and -not $Force) { throw ".env already exists - rerun with -Force to overwrite" }
-$lines = az keyvault secret show --vault-name ww-kv-dev-ae --name ww-website-dotenv --query value -o tsv
-if (-not $lines) { throw "empty secret or no access - check 'az login' and vault permissions" }
-[IO.File]::WriteAllText($dest, ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
-Write-Host ".env written ($((Get-Item $dest).Length) bytes) from ww-kv-dev-ae/ww-website-dotenv"
+# Write the repo-root .env from the dev settings in SSM Parameter Store (/ww/dev/, account ww-dev).
+# Usage: .\scripts\fetch-env.ps1 [-NamesOnly] [-Force] [-AwsProfile ww-dev]
+# Requires: Python 3.9+ and AWS CLI 2, signed in with: aws sso login --sso-session wildlife
+# The work is in scripts\ssm_env.py, which fetch-env.sh runs too. Windows PowerShell 5.1 compatible.
+param([switch]$NamesOnly, [switch]$Force, [string]$AwsProfile = 'ww-dev')
+$script = Join-Path $PSScriptRoot 'ssm_env.py'
+$pyArgs = @('--profile', $AwsProfile)
+if ($NamesOnly) { $pyArgs += '--names-only' }
+if ($Force) { $pyArgs += '--force' }
+$py = @('python', 'py') | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
+if (-not $py) {
+    Write-Error 'Python 3.9 or later not found on PATH (a prerequisite, see readme.md)'
+    exit 1
+}
+& $py $script @pyArgs
+exit $LASTEXITCODE
