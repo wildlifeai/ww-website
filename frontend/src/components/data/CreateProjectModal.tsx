@@ -206,7 +206,7 @@ export function CreateProjectModal({ open, onClose, onCreated }: Props) {
             type="submit"
             form="create-project-form"
             disabled={saving || refLoading || !orgId}
-            style={{ padding: '0.5rem 1.25rem', fontSize: '0.875rem', border: 'none', borderRadius: 'var(--radius)', background: 'var(--primary)', color: '#fff', cursor: saving ? 'wait' : 'pointer', opacity: saving || !orgId ? 0.7 : 1 }}
+            style={{ padding: '0.5rem 1.25rem', fontSize: '0.875rem', border: 'none', borderRadius: 'var(--radius)', background: 'var(--primary)', color: 'var(--on-primary)', cursor: saving ? 'wait' : 'pointer', opacity: saving || !orgId ? 0.7 : 1 }}
           >
             {saving ? 'Creating…' : 'Create project'}
           </button>

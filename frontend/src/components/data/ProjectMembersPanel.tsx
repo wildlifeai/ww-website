@@ -247,7 +247,7 @@ export function ProjectMembersPanel({ projectId, projectName, canManage }: Props
               disabled={invite.isPending || !email.trim()}
               style={{
                 ...BTN,
-                backgroundColor: 'var(--primary)', color: '#fff',
+                backgroundColor: 'var(--primary)', color: 'var(--on-primary)',
                 border: 'none', padding: '0.5rem 1rem', fontSize: '0.875rem',
                 opacity: invite.isPending ? 0.6 : 1,
               }}
