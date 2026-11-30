@@ -85,7 +85,7 @@ Missing **required** values make the backend refuse to start.
 | `ALLOWED_ORIGINS` | `…,http://localhost:5173` | CORS origins (comma-separated) |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Async upload of analysed images to Drive |
 | `AZURE_STORAGE_CONNECTION_STRING` | _(empty)_ | Required when Drive upload is enabled, and for the CamtrapDP export with the original photos |
-| `SENTRY_DSN` / `LOG_LEVEL` | _/ `info`_ | Error tracking / logging level |
+| `SENTRY_DSN` / `LOG_LEVEL` | _/ `info`_ | Error tracking / lowest log level printed (`debug`, `info`, `warning`, `error`) |
 
 Vite maps root vars into the frontend (`SUPABASE_URL` → `VITE_SUPABASE_URL`, etc.) — you do **not**
 need a `frontend/.env`. See [03-DATA-AND-SYNC](./03-DATA-AND-SYNC.md) for the full integration list.
@@ -116,7 +116,7 @@ npm run dev
 | Backend up | `curl http://localhost:8000/health` | `{"status":"ok"}` |
 | Swagger | open `http://localhost:8000/docs` | interactive API docs |
 | Frontend up | open `http://localhost:5173` | landing page loads |
-| Auth | click **Login** | Supabase Auth UI appears |
+| Auth | click **Login** | the log-in form appears |
 | Signed-in nav | log in | top tabs: **Toolkit · Media · Insights** (the Media tab is `/annotations` in the code) (plus **Realtime**, greyed out unless the selected projects have a camera deployed with LoRaWAN) |
 | Data reads | open **Insights** | your projects / deployments |
 | Upload path | log in as a [seed user](../resources/testing-with-seed-users.md) and drag a folder from [`test-fixtures/camera-trap/sdcard/dev-sdcard/MEDIA/`](../../test-fixtures/camera-trap/README.md) into **Upload Data** | pipeline reaches **✅ Done**; the images appear in **Media** |

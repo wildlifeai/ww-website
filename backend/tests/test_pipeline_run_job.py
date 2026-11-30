@@ -79,7 +79,8 @@ async def _post(monkeypatch, body: PipelineRunRequest):
     from app.routers import pipeline as route
 
     monkeypatch.setattr(route, "assert_write", AsyncMock())
-    # The undecorated handler: the router is flag-gated out of the test app and the limiter needs a real request.
+    monkeypatch.setattr(settings, "FF_PIPELINE_ENABLED", True)
+    # The undecorated handler: the limiter needs a real request.
     handler = route.run_inference_pipeline.__wrapped__
     return await handler(SimpleNamespace(state=SimpleNamespace(request_id="r")), body, SimpleNamespace(id="u1"))
 

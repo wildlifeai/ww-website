@@ -542,7 +542,7 @@
 .triage-btn.primary {
   border-color: var(--primary);
   background-color: var(--primary);
-  color: #fff;
+  color: var(--on-primary);
 }
 
 .triage-btn.ghost {

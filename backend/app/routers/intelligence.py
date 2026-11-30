@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Request
 from app.authz import require_deployment_access, require_deployment_write, require_org_access, require_project_access
 from app.config import settings
 from app.dependencies import get_current_user, require_not_demo
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiMeta, ApiResponse, feature_disabled
 from app.schemas.intelligence import ShiftDetectionRequest
 
 logger = structlog.get_logger()
@@ -22,11 +22,7 @@ logger = structlog.get_logger()
 router = APIRouter(prefix="/api/intelligence", tags=["intelligence"])
 
 
-def _disabled(req_id):
-    return ApiResponse(
-        error=ApiError(code="FEATURE_DISABLED", message="Conservation intelligence is disabled (FF_INTELLIGENCE_ENABLED)."),
-        meta=ApiMeta(request_id=req_id),
-    )
+INTELLIGENCE_OFF = "Conservation intelligence is disabled (FF_INTELLIGENCE_ENABLED)."
 
 
 @router.post("/shift-detection/{deployment_id}", dependencies=[Depends(require_deployment_write), Depends(require_not_demo)])
@@ -34,7 +30,7 @@ async def shift_detection(request: Request, deployment_id: str, body: ShiftDetec
     """Detect ecological distribution shift between two time windows."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_INTELLIGENCE_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, INTELLIGENCE_OFF)
 
     from app.domain.intelligence import detect_distribution_shift
 
@@ -51,7 +47,7 @@ async def health_report(request: Request, project_id: str, user=Depends(get_curr
     """Dataset health: species coverage, review funnel, outlier rate."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_INTELLIGENCE_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, INTELLIGENCE_OFF)
 
     from app.domain.intelligence import dataset_health
 
@@ -63,7 +59,7 @@ async def alerts(request: Request, project_id: str, user=Depends(get_current_use
     """Active (unacknowledged) conservation alerts for a project."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_INTELLIGENCE_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, INTELLIGENCE_OFF)
 
     from app.domain.intelligence import list_alerts
 
@@ -76,7 +72,7 @@ async def unknown_species_endpoint(request: Request, org_id: str, user=Depends(g
     """Candidate (provisional) taxa awaiting expert confirmation."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_INTELLIGENCE_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, INTELLIGENCE_OFF)
 
     from app.domain.intelligence import unknown_species
 
@@ -89,7 +85,7 @@ async def occupancy_endpoint(request: Request, project_id: str, user=Depends(get
     """Species-assemblage overlap (Jaccard) between deployments."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_INTELLIGENCE_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, INTELLIGENCE_OFF)
 
     from app.domain.intelligence import occupancy
 
@@ -101,7 +97,7 @@ async def accumulation_endpoint(request: Request, deployment_id: str, user=Depen
     """Species accumulation curve over time for a deployment."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_INTELLIGENCE_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, INTELLIGENCE_OFF)
 
     from app.domain.intelligence import accumulation
 

@@ -67,7 +67,7 @@ export function AdvancedFiltersModal({ draft, onDraft, onApply, facets, facetsLo
             style={{
               padding: '0.5rem 1.25rem', fontSize: '0.875rem',
               border: 'none', borderRadius: 'var(--radius)',
-              background: 'var(--primary)', color: '#fff', cursor: 'pointer',
+              background: 'var(--primary)', color: 'var(--on-primary)', cursor: 'pointer',
             }}
           >
             Apply

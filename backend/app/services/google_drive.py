@@ -628,3 +628,29 @@ class GoogleDriveService:
         # ``files`` carries the per-media Drive IDs (when media_id supplied); the
         # three integer counters keep the existing callers working unchanged.
         return {**stats, "files": uploaded_files}
+
+    # ── Reading one file (the copy to S3, domain/drive_archive.py) ──
+
+    def file_metadata(self, file_id: str) -> Optional[Dict[str, Any]]:
+        """``size``, ``md5Checksum`` and ``mimeType`` of one file, or None when this account cannot find it (404)."""
+        from googleapiclient.errors import HttpError
+
+        try:
+            return self._service.files().get(fileId=file_id, fields="id, size, md5Checksum, mimeType", supportsAllDrives=True).execute()
+        except HttpError as exc:
+            if exc.resp.status == 404:
+                return None
+            raise
+
+    def download(self, file_id: str) -> bytes:
+        """The whole file, read as the media resolver reads a full-size original."""
+        import io
+
+        from googleapiclient.http import MediaIoBaseDownload
+
+        buffer = io.BytesIO()
+        downloader = MediaIoBaseDownload(buffer, self._service.files().get_media(fileId=file_id, supportsAllDrives=True))
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        return buffer.getvalue()

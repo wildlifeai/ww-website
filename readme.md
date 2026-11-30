@@ -267,7 +267,7 @@ HF model, put a token in `HF_TOKEN` (SpeciesNet/BioCLIP need none). Architecture
 | Backend refuses to start | A required env var is missing, `config.py` validates them at boot. Check `SUPABASE_*`. |
 | Frontend can't reach API | Set `VITE_API_BASE_URL` (defaults to `http://localhost:8000`); confirm backend is running. |
 | `permission denied for table observations` | The `authenticated` role lacks write GRANTs, apply the `ww-backend` migration. See [03-DATA-AND-SYNC.md](./documentation/onboarding/03-DATA-AND-SYNC.md). |
-| iNaturalist / pipeline endpoints 404 | They are feature-flagged off by default, see [the flag table](./documentation/onboarding/01-TECHNOLOGY-STACK.md#feature-flags). |
+| iNaturalist / pipeline endpoints answer `FEATURE_DISABLED` | They are feature-flagged off by default, see [the flag table](./documentation/onboarding/01-TECHNOLOGY-STACK.md#feature-flags). |
 | `No module named 'speciesnet'` / `torch` in a job | The container is on the lean base image. Rebuild + start with **both** compose files, see [Running the AI/ML pipeline locally](#running-the-aiml-pipeline-locally). |
 | `libxcb.so.1: cannot open shared object file` during inference | OpenCV system libs missing, rebuild the **dev** image (the Dockerfile installs `libgl1`, `libxcb1`, …). |
 | Uploaded images don't appear in Media | With the fetched `.env`, the upload job archives to the dev bucket: start the backend with `AWS_PROFILE=ww-dev` in its shell, after `aws sso login`. On the Drive path, the Drive credential file is mounted only by the dev compose, start with both files, or the upload job can't authenticate. |

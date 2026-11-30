@@ -18,7 +18,8 @@ ww-backend's schema is caught here and not in production. ``COLUMNS`` lists the 
 each table the API reads, from ww-backend dev's supabase/schema.sql (10 Oct 2026; the cluster
 and observation provenance columns 25 Oct 2026; ``embedding_runs``, observation_events and
 annotation_runs 22 Nov 2026; deployment_moves 26 Nov 2026; media file_name, file_mediatype
-and uploaded_by 27 Nov 2026).
+and uploaded_by 27 Nov 2026; the observation columns the pipeline steps write and media file_hash
+1 Dec 2026). ``like`` takes ``%`` and ``_``.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ COLUMNS = {
     "deployment_statuses": {"id", "value"},
     "deployment_moves": {"id", "deployment_id", "from_project_id", "to_project_id", "moved_by", "moved_at"},
     "devices": {"id", "name", "bluetooth_id", "device_eui", "organisation_id", "deleted_at", "created_at"},
-    "media": {"id", "deployment_id", "file_path", "file_name", "file_mediatype", "timestamp", "uploaded_by", "deleted_at", "created_at"},
+    "media": {"id", "deployment_id", "file_path", "file_hash", "file_name", "file_mediatype", "timestamp", "uploaded_by", "deleted_at", "created_at"},
     "observations": {
         "id",
         "deployment_id",
@@ -85,6 +86,10 @@ COLUMNS = {
         "bbox_w",
         "bbox_h",
         "crop_url",
+        # What the pipeline steps write and read back (35_observations.sql, 1 Dec 2026, #531).
+        "source_model_version",
+        "classifier_category",
+        "observation_comments",
     },
     "observation_events": {
         "id",
@@ -309,6 +314,9 @@ class Query:
     def lt(self, path, value):
         return self._filter(path, "lt", value)
 
+    def like(self, path, pattern):
+        return self._filter(path, "like", pattern)
+
     def or_(self, filters: str):
         """``a.lt.1,and(b.eq.2,c.lt.3)``: PostgREST's logic tree, on the table's own columns."""
         self.logic.append(_logic(self.table, "or", filters))
@@ -483,6 +491,8 @@ def _test(row: dict, table: str, column: str, op: str, value: Any) -> bool:
         return actual in value
     if actual is None:
         return False
+    if op == "like":  # SQL LIKE: % any run of characters, _ one character
+        return re.fullmatch("".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in value), str(actual), re.S) is not None
     actual, value = _instants(actual, value)
     if op in ("eq", "neq"):  # NULL is neither equal nor unequal, so neq drops it too (above)
         same = actual == value if isinstance(actual, datetime) else str(actual) == str(value)

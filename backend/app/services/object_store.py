@@ -20,6 +20,8 @@ rollback to Azure can still serve them. :class:`S3Archive` stands in for
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import tempfile
 from pathlib import Path
@@ -439,18 +441,40 @@ class S3Archive:
 
 
 async def _exists_s3(key: str) -> bool:
+    return await head_s3(key) is not None
+
+
+async def head_s3(key: str) -> Optional[Dict[str, Any]]:
+    """``{"size", "etag", "metadata"}`` of ``key`` in ``S3_BUCKET``, or None when it does not exist.
+
+    ``etag`` has no quotes. For an object written in one PUT it is the hex MD5 of its bytes, as
+    the bucket encrypts with SSE-S3 (``infra/aws/template.yaml``).
+    """
     bucket = _bucket()
 
-    def _head() -> bool:
+    def _head() -> Optional[Dict[str, Any]]:
         try:
-            s3_client().head_object(Bucket=bucket, Key=key)
-            return True
+            resp = s3_client().head_object(Bucket=bucket, Key=key)
         except Exception as exc:
             if _is_missing(exc):
-                return False
+                return None
             raise
+        return {
+            "size": int(resp.get("ContentLength") or 0),
+            "etag": str(resp.get("ETag") or "").strip('"'),
+            "metadata": dict(resp.get("Metadata") or {}),
+        }
 
     return await asyncio.to_thread(_head)
+
+
+async def put_s3_checked(key: str, data: bytes, content_type: str, metadata: Optional[Dict[str, str]] = None) -> None:
+    """Write ``data`` at ``key`` in ``S3_BUCKET`` with its Content-MD5, so S3 refuses bytes that arrive changed."""
+    md5 = base64.b64encode(hashlib.md5(data, usedforsecurity=False).digest()).decode("ascii")
+    bucket = _bucket()
+    await asyncio.to_thread(
+        s3_client().put_object, Bucket=bucket, Key=key, Body=data, ContentType=content_type, ContentMD5=md5, Metadata=metadata or {}
+    )
 
 
 def archive_service() -> Any:

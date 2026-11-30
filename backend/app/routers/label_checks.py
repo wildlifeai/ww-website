@@ -20,17 +20,13 @@ from app.dependencies import get_current_user, require_not_demo
 from app.domain.label_check_runs import summary
 from app.jobs.label_checks import queue_project
 from app.middleware.rate_limit import limiter
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiMeta, ApiResponse, feature_disabled
 from app.services.supabase_client import create_service_client
 
 router = APIRouter(prefix="/api/label-checks", tags=["label-checks"])
 
 
-def _disabled(req_id):
-    return ApiResponse(
-        error=ApiError(code="FEATURE_DISABLED", message="Label checks are disabled (FF_LABEL_CHECKS_ENABLED)."),
-        meta=ApiMeta(request_id=req_id),
-    )
+LABEL_CHECKS_OFF = "Label checks are disabled (FF_LABEL_CHECKS_ENABLED)."
 
 
 @router.get("/{project_id}", dependencies=[Depends(require_project_access)])
@@ -39,7 +35,7 @@ async def label_check_summary(request: Request, project_id: str, user=Depends(ge
     (design decision 15), and when they were last computed."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_LABEL_CHECKS_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, LABEL_CHECKS_OFF)
     data = await asyncio.to_thread(summary, create_service_client(), project_id)
     return ApiResponse(data=data, meta=ApiMeta(request_id=req_id))
 
@@ -50,6 +46,6 @@ async def recompute_label_checks(request: Request, project_id: str, user=Depends
     """Recompute the project's flags now, as a job."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_LABEL_CHECKS_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, LABEL_CHECKS_OFF)
     job_id = await queue_project(project_id, user_id=user.id)
     return ApiResponse(data={"job_id": job_id, "status": "queued", "project_id": project_id}, meta=ApiMeta(request_id=req_id))

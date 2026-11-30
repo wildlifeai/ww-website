@@ -463,15 +463,17 @@ async def _fetch_crops(deployment_id: str) -> list[dict]:
     svc = create_service_client()
 
     def _fetch():
-        resp = (
-            svc.table("media")
-            .select("id, deployment_id, media_assets!inner(animal_crop_url)")
-            .eq("deployment_id", deployment_id)
-            .is_("deleted_at", "null")
-            .execute()
+        found = read_all(
+            lambda: (
+                svc.table("media")
+                .select("id, deployment_id, media_assets!inner(animal_crop_url)")
+                .eq("deployment_id", deployment_id)
+                .is_("deleted_at", "null")
+                .order("id")
+            )
         )
         rows = []
-        for r in rows_of(resp):
+        for r in found:
             assets = r.get("media_assets")
             if isinstance(assets, list):
                 assets = assets[0] if assets else None

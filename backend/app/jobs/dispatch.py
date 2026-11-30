@@ -57,6 +57,7 @@ IN_PROCESS_JOBS = frozenset(
         "sync_inat_job",
         "label_checks_job",
         "nightly_label_checks_job",
+        "migrate_archive_job",
     }
 )
 

@@ -153,7 +153,7 @@ function AccountMenu({ email, isOrgManager, isAdmin, onLogout, unreadCount, rece
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           width: 34, height: 34, padding: 0,
           border: '1px solid var(--border)', borderRadius: '50%',
-          backgroundColor: 'var(--primary)', color: '#fff',
+          backgroundColor: 'var(--primary)', color: 'var(--on-primary)',
           fontSize: '0.85rem', fontWeight: 700, textTransform: 'uppercase',
           cursor: 'pointer', lineHeight: 1,
         }}

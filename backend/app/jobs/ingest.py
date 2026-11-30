@@ -21,6 +21,12 @@ again by the scheduled tick (#531). Each try writes the part's ``.attempt`` mark
 released, queues each stopped part again until it has had ``BATCH_MAX_ATTEMPTS`` tries, then
 fails the job saying its results could not be written. A per-part lock keeps a second ingest
 of the same part from running beside the first.
+
+A stopped try can leave rows behind (Gemini verdicts are written as they answer), which the
+pipeline's skip of annotated photos would read as done. So every try after the first runs the
+part's photos with ``run_pipeline(resume=True)``: only a person's verdict keeps a photo out,
+and each step skips or replaces its own rows on a photo, so the photos the stopped try began
+are finished and no row is written twice.
 """
 
 from __future__ import annotations
@@ -31,7 +37,7 @@ from typing import Any, Optional
 
 import structlog
 
-from app.domain.batch_lease import attempt_key, done_key, finalized_key, ingested_key, part_key
+from app.domain.batch_lease import attempt_key, done_key, finalized_key, ingested_key, part_key, queues_grouping
 from app.jobs.store import create_job, job_heartbeat, refresh_job, update_job
 from app.schemas.job import JobStatus
 from app.services import inference_cache, object_store
@@ -155,7 +161,8 @@ async def _write_part(lease_id: str, job_id: str, part: int, attempt: int) -> No
     await refresh_job(job_id)
     dispatch = await _dispatch_of(job_id)
     if results.header.get("kind") == "annotate":
-        await _ingest_annotate(job_id, dispatch, results)
+        # Only an earlier try can have written some of the part's rows.
+        await _ingest_annotate(job_id, dispatch, results, resume=attempt > 1)
     marker = {"at": datetime.now(timezone.utc).isoformat(), "photos": len(results.media_ids), "misses": results.misses}
     await object_store.put_object(ingested_key(lease_id, job_id, part), json.dumps(marker).encode("utf-8"), "application/json")
     if any(results.misses.values()):
@@ -163,7 +170,8 @@ async def _write_part(lease_id: str, job_id: str, part: int, attempt: int) -> No
     logger.info("batch_part_ingested", lease_id=lease_id, job_id=job_id, part=part, photos=len(results.media_ids), attempt=attempt)
 
 
-async def _ingest_annotate(job_id: str, dispatch: dict, results: inference_cache.ResultsPart) -> None:
+async def _ingest_annotate(job_id: str, dispatch: dict, results: inference_cache.ResultsPart, resume: bool = False) -> None:
+    """``run_pipeline`` on the part's photos, per deployment; ``resume`` finishes the photos a stopped try began."""
     from app.domain.edge_reflection import reflect_edge_deployment
     from app.domain.pipeline import run_pipeline
     from app.jobs.pipeline_run import AnnotateRun
@@ -179,7 +187,7 @@ async def _ingest_annotate(job_id: str, dispatch: dict, results: inference_cache
             for n, (deployment_id, media_ids) in enumerate(groups.items()):
                 # As auto_annotate_deployments: the camera's own scores first, best-effort.
                 await reflect_edge_deployment(deployment_id)
-                await run_pipeline(deployment_id=deployment_id, user_id=user_id, force=force, media_ids=media_ids, **run.run_kwargs())
+                await run_pipeline(deployment_id=deployment_id, user_id=user_id, force=force, media_ids=media_ids, resume=resume, **run.run_kwargs())
                 await update_job(job_id, message=f"Writing results, deployment {n + 1} of {len(groups)}")
 
 
@@ -272,7 +280,6 @@ async def finalize_if_complete(lease_id: str, job_id: str) -> bool:
 
 async def _finalize_annotate(job_id: str, dispatch: dict, failed_media: list[str]) -> None:
     """Notifications per deployment, then the clustering for the new crops as its own batch job."""
-    from app.config import settings
     from app.jobs.dispatch import enqueue_job
     from app.services.notifications_service import emit_detection_notifications
 
@@ -283,8 +290,10 @@ async def _finalize_annotate(job_id: str, dispatch: dict, failed_media: list[str
         except Exception as exc:  # noqa: BLE001 - as auto_annotate: never fails the analysis
             logger.warning("batch_notifications_failed", deployment_id=deployment_id, error=str(exc))
     follow = ""
-    if settings.FF_WILDLIFE_BRAIN_ENABLED and deployments:
+    if queues_grouping(dispatch) and deployments:
         # DINOv3 embeds the hero crops ingest just stored, which the annotate lease could not know.
+        # Queued before the job is marked complete: the cluster asks for work until this job has
+        # left `processing` (batch_lease.lease_answer, #572).
         embed_job = await create_job(
             user_id=user_id, kind="embedding", label=f"Clustering, {len(deployments)} deployment(s)", deployment_ids=deployments
         )

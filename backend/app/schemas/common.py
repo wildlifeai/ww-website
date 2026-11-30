@@ -36,3 +36,9 @@ class ApiResponse(BaseModel):
     data: Optional[Any] = None
     error: Optional[ApiError] = None
     meta: ApiMeta = Field(default_factory=ApiMeta)
+
+
+def feature_disabled(request_id: Optional[str], message: str) -> ApiResponse:
+    """The answer of a route whose feature flag is off: HTTP 200 with ``FEATURE_DISABLED``, which
+    the website's probes read (``frontend/src/lib/featureFlags.ts``). ``message`` names the flag."""
+    return ApiResponse(error=ApiError(code="FEATURE_DISABLED", message=message), meta=ApiMeta(request_id=request_id))

@@ -108,7 +108,7 @@ every other step's rows:
 MEDIA_PREP -> GEMINI_PRESENCE -> SPECIESNET -> ANIMAL_CROP -> BIOCLIP -> EVIDENCE_FUSION
 ```
 
-Settings (set on the ARQ worker, not only the API):
+Settings (in `/ww/<env>/` on AWS; on the Azure rollback, on the ARQ worker, not only the API):
 
 | Variable | Default | Effect |
 |---|---|---|

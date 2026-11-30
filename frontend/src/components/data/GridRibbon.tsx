@@ -133,7 +133,7 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, review, 
               {(['photo', 'crop'] as const).map(v => (
                 <button key={v} onClick={() => view.onImage(v)}
                   style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem', border: 'none', cursor: 'pointer',
-                    background: view.image === v ? 'var(--primary)' : 'transparent', color: view.image === v ? '#fff' : 'var(--text-color)', fontWeight: view.image === v ? 600 : 400 }}>
+                    background: view.image === v ? 'var(--primary)' : 'transparent', color: view.image === v ? 'var(--on-primary)' : 'var(--text-color)', fontWeight: view.image === v ? 600 : 400 }}>
                   {v === 'photo' ? 'Photo' : 'Labels'}
                 </button>
               ))}

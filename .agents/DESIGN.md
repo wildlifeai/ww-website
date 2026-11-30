@@ -15,6 +15,7 @@ colors:
   light:
     primary: "rgb(0, 110, 28)"
     primary-light: "rgb(76, 175, 80)"
+    on-primary: "#ffffff"   # text on a primary fill
     bg: "#ffffff"
     text: "#333333"
     surface: "#f9fafb"
@@ -23,6 +24,7 @@ colors:
     success: "#10b981"
   dark:
     primary: "rgb(76, 175, 80)"
+    on-primary: "#121212"   # white here is 2.8:1 (#597)
     bg: "#121212"
     text: "#f3f4f6"
     surface: "#1e1e1e"
@@ -96,6 +98,10 @@ surfaces keep imagery (camera-trap photos) the visual focus.
   `#4caf50`. Low-opacity green tints (`rgba(76,175,80, .04–.30)`) are the
   house style for hover states, selected rows and highlight panels. Prefer a
   tint of the primary over introducing a new hue.
+- **Text on a primary fill** is `var(--on-primary)`, never a literal white:
+  white on the dark theme's light green is 2.8:1, below WCAG AA's 4.5:1
+  (#597). The fill stays `var(--primary)` in both themes, and so do text,
+  links and outlines in the primary colour on a page background.
 - **Semantic colors** follow Material-ish conventions: orange `#ff9800` /
   amber `#f59e0b` for warnings, red `#f44336`/`#ef4444` for errors, blue
   `#2196f3`/`#3b82f6` for info. (Two generations of values coexist; new work
@@ -131,9 +137,11 @@ site rendered in the system fallback.
 
 ## Components
 
-- **Button** (`.btn`): solid primary fill, white text, `var(--radius)`,
-  `0.5rem 1rem` padding, weight 500, hover = opacity 0.9. Secondary actions
-  are outlined or text-only variants built inline.
+- **Button** (`.btn`): solid primary fill, `var(--on-primary)` text, `var(--radius)`,
+  `0.5rem 1rem` padding, weight 500, hover = opacity 0.9. A secondary action
+  beside it (Cancel, Close) is `.btn btn-outline` or `.btn btn-ghost`, one look:
+  transparent, `var(--text-color)` text, 1px `var(--border)`, `var(--surface)`
+  on hover. Other secondary actions are text-only variants built inline.
 - **Card** (`.card`): `var(--surface)` fill, 1px `var(--border)`,
   `var(--radius)`, `1.25–1.5rem` padding. The basic building block of every
   dashboard page.

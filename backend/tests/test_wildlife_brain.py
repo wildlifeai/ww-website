@@ -156,3 +156,38 @@ async def test_embed_without_a_model_name_uses_the_default_service(monkeypatch, 
 
     assert created == {"model": "dinov3-default", "version": "hf/dinov3"}
     assert out["image_count"] == 0
+
+
+async def _in_process_crops(deployment_id: str) -> list[dict]:
+    import app.domain.wildlife_brain as wb
+
+    return await wb._fetch_crops(deployment_id)
+
+
+async def _batch_lease_crops(deployment_id: str) -> list[dict]:
+    from app.domain import batch_lease
+
+    return (await batch_lease._embed_work({"name": "embed_deployments_job", "args": [[deployment_id]]}))["sources"]
+
+
+@pytest.mark.parametrize("read", [_in_process_crops, _batch_lease_crops])
+async def test_a_run_takes_every_cropped_photo_past_the_1000_row_cap(monkeypatch, read):
+    # PostgREST stops a read at 1,000 rows without an error, so a run fingerprinted 1,000 of a
+    # deployment's crops (#550), in process and in the REANNZ batch's embed lease alike.
+    from app.config import settings
+    from tests.fake_postgrest import FakeDB
+
+    ids = [f"m{n:04d}" for n in range(1001)]
+    db = FakeDB(
+        {
+            "media": [{"id": m, "deployment_id": "d1"} for m in [*ids, "gone"]] + [{"id": "other", "deployment_id": "d2"}],
+            "media_assets": [{"media_id": m, "animal_crop_url": f"https://x/{m}.jpg"} for m in [*ids, "gone", "other"]],
+        }
+    )
+    db.tables["media"][-2]["deleted_at"] = "2026-11-30T00:00:00+00:00"
+    monkeypatch.setattr("app.services.supabase_client.create_service_client", db.client)
+    monkeypatch.setattr(settings, "FF_LABEL_CHECKS_ENABLED", False)
+
+    crops = await read("d1")
+
+    assert sorted(c["id"] for c in crops) == ids
