@@ -375,8 +375,8 @@ Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE
 | `POST /api/brain/clusters/{cluster_assignment_id}/unconfirm` | **Write**, demo refused. Undo a confirm: deletes the human rows with the cluster's deployment, run and cluster id that still carry its label (a row a person has relabelled since stays), and sets the cluster back to `open` with no taxon, `confirmed_by` or `confirmed_at`. → `{ cluster_assignment_id, observations_deleted, kept }`. `NOT_CONFIRMED` envelope for a cluster that is not confirmed |
 | `GET /api/brain/embedding-runs/{deployment_id}` | List embedding runs (model version, status, image count) |
 | `POST /api/brain/reprocess/deployment/{deployment_id}` | **Write** (see [Access](#access)). Supersede current runs and re-embed a deployment. The worker checks it can embed first, so a failed check leaves the current clusters in place |
-| `POST /api/brain/reprocess/project/{project_id}` | **Write** (see [Access](#access)). Reprocess every deployment in a project |
-| `POST /api/brain/reprocess/all` | System admins only. Platform-wide re-embed: the default dry run returns a cost estimate; `confirm=true` executes |
+| `POST /api/brain/reprocess/project/{project_id}` | **Write** (see [Access](#access)). Reprocess every deployment in a project. Under `WORKER_BACKEND=lambda` the job queues one deployment reprocess (kind `ai_reprocess`) per deployment for the REANNZ batch and completes, its `result` `{ job_ids }`; each of those finishes after the next GPU run ([#464](https://github.com/wildlifeai/ww-website/issues/464)) |
+| `POST /api/brain/reprocess/all` | System admins only. Platform-wide re-embed: the default dry run returns a cost estimate; `confirm=true` executes, under `WORKER_BACKEND=lambda` as one deployment reprocess per live deployment, as for a project |
 | `GET /api/brain/compare-runs` | Compare cluster assignments between two runs (`?run_a=&run_b=`) |
 
 ### Active Learning & Review
