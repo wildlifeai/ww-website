@@ -269,7 +269,7 @@ async def put_label_map(
 async def sscma_catalog(request: Request):
     """Return cached SSCMA model zoo catalog.
 
-    Uses Redis cache with 1-hour TTL to avoid hitting GitHub on every request.
+    Cached in memory for an hour, per process, to avoid hitting GitHub on every request.
     """
 
     try:

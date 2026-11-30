@@ -39,7 +39,7 @@ The dependencies the web app runs on and why. Versions live only in
 | HTTP | `httpx` + `tenacity` | retrying external calls |
 | AI | SpeciesNet, DINOv3 (Wildlife Brain), `ethos-u-vela` | inference, embeddings, model conversion |
 | Hosted VLM | `google-genai` (Gemini API SDK) | animal-presence filter step (`services/gemini_presence.py`); no torch, ships in the lean API image; prices and token rules in `services/gemini_pricing.py` |
-| Logging | `structlog` | structured JSON logs |
+| Logging | `structlog` | JSON lines on Lambda for CloudWatch, readable lines elsewhere, filtered at `LOG_LEVEL` (`app/logging_setup.py`) |
 | Errors | `sentry-sdk` | optional, via `SENTRY_DSN` |
 | Lint/test | `ruff`, `pytest`, `pyright` | `pyproject.toml` config (line length 150, pyright settings) |
 

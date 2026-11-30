@@ -43,7 +43,10 @@ class Settings(BaseSettings):
 
     # ── Observability ────────────────────────────────────────────────
     SENTRY_DSN: Optional[str] = Field(None, description="Sentry DSN for error tracking")
-    LOG_LEVEL: str = Field("info", description="Logging level")
+    LOG_LEVEL: str = Field(
+        "info",
+        description="Lowest structlog level printed: debug, info, warning, error or critical, any case; another name stops startup",
+    )
 
     # ── Feature Flags ────────────────────────────────────────────────
     FF_INAT_ENABLED: bool = Field(False)
@@ -368,7 +371,7 @@ class Settings(BaseSettings):
     )
     WW_LAMBDA_ROLE: Literal["", "api", "cpu"] = Field("", description="Set by the SAM template: which Lambda function this process is")
 
-    # ── Media Registry renditions (Supabase Storage public bucket; originals stay in Drive) ──
+    # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3, older ones in Drive) ──
     SUPABASE_MEDIA_BUCKET: str = Field(
         "media-renditions",
         description="Public Supabase Storage bucket for thumbnails/previews/animal crops",
