@@ -81,7 +81,7 @@ export function getLocalPreview(fileName: string | null | undefined): string | n
   return previews.get(fileName.toLowerCase())?.url ?? null
 }
 
-/** Revoke everything (e.g. on logout). */
+/** Revoke everything. `hooks/useAuth.ts` calls it on every sign-out (#558). */
 export function clearLocalPreviews(): void {
   if (!hasObjectURL) return
   for (const e of previews.values()) URL.revokeObjectURL(e.url)

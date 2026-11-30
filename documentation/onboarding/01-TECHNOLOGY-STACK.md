@@ -39,7 +39,7 @@ The dependencies the web app runs on and why. Versions live only in
 | HTTP | `httpx` + `tenacity` | retrying external calls |
 | AI | SpeciesNet, DINOv3 (Wildlife Brain), `ethos-u-vela` | inference, embeddings, model conversion |
 | Hosted VLM | `google-genai` (Gemini API SDK) | animal-presence filter step (`services/gemini_presence.py`); no torch, ships in the lean API image; prices and token rules in `services/gemini_pricing.py` |
-| Logging | `structlog` | structured JSON logs |
+| Logging | `structlog` | JSON lines on Lambda for CloudWatch, readable lines elsewhere, filtered at `LOG_LEVEL` (`app/logging_setup.py`) |
 | Errors | `sentry-sdk` | optional, via `SENTRY_DSN` |
 | Lint/test | `ruff`, `pytest`, `pyright` | `pyproject.toml` config (line length 150, pyright settings) |
 
@@ -47,9 +47,10 @@ One requirements file per kind of image, each installed by a `backend/Dockerfile
 `requirements.txt` (every image, and all the lean `api` target has): `requirements-ml.txt` (the
 `worker` and `gpu` targets: torch, SpeciesNet, BioCLIP, DINOv3), `requirements-lambda.txt` (the
 `lambda` target that both AWS Lambda functions run: the CPU clustering stack, no torch) and
-`requirements-dev.txt` (tests and linting, with the ML set in the `dev` target). A dependency of
-code that runs on the `cpu` Lambda function goes in `requirements-lambda.txt`, or the function
-fails to import it.
+`requirements-dev.txt` (tests and linting, with the ML set in the `dev` target).
+`requirements-ml.txt` takes the clustering stack from `requirements-lambda.txt` (`-r`), so the
+Dockerfile copies both wherever it installs the ML set. A dependency of code that runs on the
+`cpu` Lambda function goes in `requirements-lambda.txt`, or the function fails to import it.
 
 ## External services
 

@@ -100,32 +100,6 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
 
     client = create_service_client()
 
-    async def update_model_status(status: str, error_message: str | None = None, **kwargs):
-        payload = {"status": status, **kwargs}
-        if error_message:
-            payload["error_message"] = error_message
-        # Append to processing_log
-
-        log_entry = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "status": status,
-            "job_id": job_id,
-        }
-        if error_message:
-            log_entry["error"] = error_message
-
-        # TODO(schema): Use a JSONB append RPC to prevent race conditions on processing_log
-        try:
-            existing_query = client.table("ai_models").select("processing_log").eq("id", model_id)
-            existing = await asyncio.to_thread(existing_query.execute)
-            current_log = rows_of(existing)[0].get("processing_log") or [] if existing.data else []
-            current_log.append(log_entry)
-            payload["processing_log"] = current_log
-        except Exception:
-            payload["processing_log"] = [log_entry]
-        update_query = client.table("ai_models").update(payload).eq("id", model_id)
-        await asyncio.to_thread(update_query.execute)
-
     try:
         # ── Idempotency guard ────────────────────────────────────
         check_query = client.table("ai_models").select("status").eq("id", model_id)
@@ -139,7 +113,7 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
         # underway. 'uploaded' is the enum's "in storage, not yet validated" state
         # (ai_model_status has no separate 'validating' value — writing one fails
         # with a 22P02 enum error and kills the job at ~10%).
-        await update_model_status("uploaded")
+        await _append_model_status(client, model_id, job_id, "uploaded")
         logger.info("convert_job_processing", **log_ctx)
 
         # The convert endpoint stores the upload via blob_store (local, in-process —
@@ -223,8 +197,11 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
         int_version = int(major_version) if major_version.isdigit() else 1
 
         # 6. Update the ai_models row to 'validated'
-        await update_model_status(
-            status="validated",
+        await _append_model_status(
+            client,
+            model_id,
+            job_id,
+            "validated",
             file_hash=file_hash,
             model_path=result_path_tfl,
             labels_path=result_path_txt,
@@ -247,7 +224,7 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
 
     except Exception as e:
         try:
-            await update_model_status("failed", error_message=str(e))
+            await _append_model_status(client, model_id, job_id, "failed", error_message=str(e))
         except Exception as status_err:
             logger.warning("failed_to_update_model_status_on_error", error=str(status_err))
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
@@ -265,7 +242,13 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
 async def _append_model_status(
     client, model_id: str, job_id: str, status: str, error_message: str | None = None, training: dict | None = None, **fields
 ):
-    """Set ``ai_models.status`` (+ any columns) and append an entry to ``processing_log``."""
+    """Set ``ai_models.status`` (+ any columns) and append an entry to ``processing_log``.
+
+    A read then a write, not an atomic append, and no entry is lost: a model's log is written
+    only by the one job its route enqueued (convert or train), one awaited call at a time, and
+    no path runs a job twice (the ``cpu`` function's ``MaximumRetryAttempts: 0``, ARQ's
+    ``max_tries = 1``).
+    """
     payload = {"status": status, **fields}
     if error_message:
         payload["error_message"] = error_message
@@ -274,7 +257,6 @@ async def _append_model_status(
         log_entry["error"] = error_message
     if training:
         log_entry["training"] = training
-    # TODO(schema): Use a JSONB append RPC to prevent race conditions on processing_log
     try:
         existing = await asyncio.to_thread(client.table("ai_models").select("processing_log").eq("id", model_id).execute)
         current_log = (rows_of(existing)[0].get("processing_log") or []) if existing.data else []
@@ -1083,7 +1065,7 @@ async def annotate_deployments_job(
 
 
 async def upload_drive_images_job(job_id: str, payload: dict):
-    """Upload analysed images to Google Drive.
+    """Archive the uploaded originals: to S3 on AWS, to Google Drive on a local backend or the Azure rollback.
 
     Emits structured ``ProgressEvent``\\s throughout so the frontend can
     render deterministic progress (no string parsing).  Runs through
@@ -1162,7 +1144,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                         )
                         last_event_ts = time.monotonic()
 
-        # ── Phase 1: DOWNLOAD from Azure Storage ─────────────
+        # ── Phase 1: DOWNLOAD from temporary storage ─────────────
         await start_phase(job_id, ProgressPhase.DOWNLOAD)
 
         files_with_bytes = []
@@ -1192,7 +1174,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                             total=total_files,
                             file_index=idx + 1,
                             filename=entry["filename"],
-                            message=f"📥 Loaded image {download_completed}/{total_files} from Azure Storage ✓",
+                            message=f"📥 Loaded image {download_completed}/{total_files} from temporary storage ✓",
                         ),
                     )
                 else:
@@ -1253,7 +1235,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 job_id,
                 status=JobStatus.FAILED,
                 error="No files could be downloaded from storage",
-                message="Failed: could not download any files from Azure Storage.",
+                message="Failed: could not download any files from temporary storage.",
             )
             return
 
@@ -1764,7 +1746,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             job_id,
             status=JobStatus.FAILED,
             error=str(e),
-            message=f"❌ Failed to upload to Google Drive: {str(e)}",
+            message=f"❌ Failed to save the images to storage: {str(e)}",
         )
         logger.error(
             "job_failed",

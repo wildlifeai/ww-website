@@ -77,8 +77,9 @@ class PipelineStepResult(BaseModel):
     def seconds_per_frame(self) -> Optional[float]:
         """Wall-clock seconds per frame for this step, None when it processed nothing (#171).
 
-        On the Cloud Run GPU job every second of every step is billed, so this, not only the
-        GPU models' share, is what the cost per photo is built from.
+        Every step's seconds are billed (on AWS, the models' on the REANNZ cluster and the rest in
+        the ``cpu`` function's ingest), so this, not only the GPU models' share, is what the cost
+        per photo is built from.
         """
         return round(self.duration_seconds / self.media_processed, 3) if self.media_processed else None
 
