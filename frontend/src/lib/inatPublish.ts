@@ -5,7 +5,7 @@
 // POST /api/inat/publish (backend/app/domain/inaturalist_publish.py): what blocks it, and the
 // notice its answer or its error gives. Success is shown only when something reached iNaturalist.
 
-import { isInatOff } from './inatOff'
+import { isFeatureDisabled } from './featureFlags'
 
 /** The route's limit on photos per request (`INatPublishRequest.media_ids`, max_length 200). */
 export const INAT_PUBLISH_MAX = 200
@@ -108,6 +108,6 @@ export function inatErrorNotice(err: unknown): CardNotice {
   if (/not connected to inaturalist/i.test(msg)) {
     return { ok: false, text: 'Not published: your iNaturalist account is not connected.', link: CONNECT_LINK }
   }
-  if (isInatOff(err)) return { ok: false, text: 'Not published: iNaturalist is switched off on this server.' }
+  if (isFeatureDisabled(err)) return { ok: false, text: 'Not published: iNaturalist is switched off on this server.' }
   return { ok: false, text: `Not published: ${msg}` }
 }

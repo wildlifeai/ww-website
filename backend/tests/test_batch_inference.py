@@ -249,6 +249,34 @@ async def test_the_cluster_job_asks_for_pages_and_reads_each_part_just_before_it
     assert done == {"jobs": [{"job_id": JOB, "parts_total": 2, "failed_media": ["gone"]}]}
 
 
+class ScriptedApi(FakeApi):
+    """FakeApi whose lease route gives ``answers`` in turn."""
+
+    def __init__(self, answers: list[dict]):
+        super().__init__({})
+        self.answers = list(answers)
+
+    async def post(self, path: str, body: dict) -> dict:
+        if path == "/api/worker/lease":
+            self.calls.append((path, body))
+            return self.answers.pop(0)
+        return await super().post(path, body)
+
+
+@pytest.mark.parametrize("grouping", [True, False])
+async def test_the_cluster_job_asks_again_while_the_api_says_a_grouping_may_follow(tmp_path, grouping):
+    """#572: the annotate job it ran is still being ingested; the grouping it queues, if any, runs in this job."""
+    photos = [{"media_id": m, "deployment_id": DEP, "path": f"/media/{m}"} for m in PHOTOS]
+    crops = [{"media_id": m, "deployment_id": DEP, "url": f"https://crops/{m}"} for m in PHOTOS]
+    wait = {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": 0.01}
+    then = [_manifest(crops, kind="embed", models={"dinov3": settings.EMBEDDING_DEFAULT_MODEL})] if grouping else []
+    api = ScriptedApi([_manifest(photos), wait, wait, *then, {"lease_id": None}])
+
+    assert await batch_infer.run(api, tmp_path / "work", FAKES) == 1 + len(then)  # pyright: ignore[reportArgumentType]
+    assert not api.answers  # it stopped at the bare null, not before
+    assert len([p for p, _ in api.calls if p.endswith("/done")]) == 1 + len(then)
+
+
 async def test_fetch_follows_the_apis_redirect_without_the_token():
     """An original too large for the API's answer comes from a presigned copy; the token stays with the API."""
     import httpx
@@ -484,7 +512,12 @@ async def test_finalize_waits_for_every_part_then_closes_the_job_once(ingest_env
 
     created = AsyncMock(return_value="e0000000-0000-4000-8000-000000000000")
     monkeypatch.setattr(ingest, "create_job", created)
-    enqueue = AsyncMock()
+
+    async def queued(*args):
+        # Before the job is marked complete: the cluster reads "complete" as "grouping queued" (#572).
+        assert not any(c.kwargs.get("status") for c in ingest.update_job.await_args_list)  # pyright: ignore[reportAttributeAccessIssue]
+
+    enqueue = AsyncMock(side_effect=queued)
     monkeypatch.setattr("app.jobs.dispatch.enqueue_job", enqueue)
     monkeypatch.setattr("app.services.notifications_service.emit_detection_notifications", AsyncMock())
 
@@ -644,6 +677,134 @@ async def test_a_second_ingest_of_a_running_part_does_nothing(ingest_env):
     async with locks.exclusive(f"batch-ingest:{LEASE}:{JOB}:1"):
         assert await ingest.ingest_results_part(LEASE, JOB, 1) == "busy"
     assert ingest_env == []
+
+
+# ── a later try finishes the photos a stopped one began, writing no row twice (#531) ──
+
+
+class _Stopped(BaseException):
+    """The ``cpu`` function's timeout: the process stops and no handler runs."""
+
+
+@pytest.fixture
+def real_ingest(tmp_path, monkeypatch, photos_on_disk):
+    """``ingest_results_part`` on the real pipeline over an in-memory database: Gemini presence
+    (answered at the call, one at a time), then SpeciesNet from the cluster's own results part.
+
+    ``asked`` lists the photos Gemini was asked about; asking about a photo in ``stop_at`` stops
+    the process. ``reset()`` empties the database and the part's markers.
+    """
+    from types import SimpleNamespace
+
+    from app.domain.batch_lease import attempt_key, ingested_key, part_key
+    from app.schemas.pipeline import PipelineStepType
+    from app.services import gemini_presence as gp
+    from tests.fake_postgrest import FakeDB
+
+    photos = list(PHOTOS)
+    state = SimpleNamespace(db=None, asked=[], stop_at=set(), photos=photos)
+
+    async def reset() -> None:
+        media = [
+            {"id": m, "deployment_id": DEP, "file_path": m, "file_name": f"{m}.jpg", "timestamp": f"2026-11-27T03:41:0{n}+00:00"}
+            for n, m in enumerate(photos)
+        ]
+        state.db = FakeDB({"media": media, "observations": []})
+        state.asked.clear()
+        for key in (attempt_key(LEASE, JOB, 1), ingested_key(LEASE, JOB, 1)):
+            await object_store.delete_object(key)
+
+    state.reset = reset
+    frames = {data: m for m, data in PHOTOS.items()}
+
+    def presence(images, variant, model, **kw):
+        (media_id,) = [frames[i] for i in images]
+        if media_id in state.stop_at:
+            raise _Stopped()
+        state.asked.append(media_id)
+        verdict = gp.PresenceVerdict(has_animal=True, confidence=0.9, description="a rat by the bait")
+        return gp.PresenceResult(model=model, variant=variant, verdicts=[verdict])
+
+    monkeypatch.setattr(gp, "presence", presence)
+    monkeypatch.setattr(settings, "FF_GEMINI_PRESENCE_ENABLED", True)
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "GEMINI_PRESENCE_VARIANT", "single")
+    monkeypatch.setattr(settings, "GEMINI_PRESENCE_CONCURRENCY", 1)
+    monkeypatch.setattr(settings, "FF_PER_CROP_CLASSIFY_ENABLED", False)
+    monkeypatch.setattr("app.services.media_evidence.table_available", lambda svc: False)
+    monkeypatch.setattr("app.domain.pipeline.create_service_client", lambda: state.db)
+    monkeypatch.setattr("app.domain.edge_reflection.reflect_edge_deployment", AsyncMock())
+    steps = [PipelineStepType.GEMINI_PRESENCE, PipelineStepType.SPECIESNET]
+    monkeypatch.setattr("app.jobs.definitions.build_pipeline_steps", lambda: steps)
+    monkeypatch.setattr(ingest, "refresh_job", AsyncMock(return_value=True))
+    monkeypatch.setattr(ingest, "update_job", AsyncMock())
+    monkeypatch.setattr(ingest, "finalize_if_complete", AsyncMock(return_value=False))
+    dispatch = {"backend": "batch", "name": "annotate_deployments_job", "kind": "annotate", "args": [[DEP], "u1"], "kwargs": {}}
+    monkeypatch.setattr(ingest, "_dispatch_of", AsyncMock(return_value=dispatch))
+
+    async def setup() -> SimpleNamespace:
+        items = [{"media_id": m, "deployment_id": DEP, "path": f"/media/{m}"} for m in photos]
+        manifest = _manifest(items, per_detection=False)
+        manifest["part_max_photos"] = 10
+        api = FakeApi(manifest)
+        await batch_infer.run(api, tmp_path / "work", FAKES)  # pyright: ignore[reportArgumentType]
+        (data,) = api.parts.values()
+        await object_store.put_object(part_key(LEASE, JOB, 1), data)
+        await reset()
+        return state
+
+    return setup
+
+
+def _observations(db) -> list[dict]:
+    """The observation rows minus what differs try to try (ids, times)."""
+    rows = [{k: v for k, v in r.items() if k != "id" and "timestamp" not in k and not k.endswith("_at")} for r in db.tables["observations"]]
+    return sorted(rows, key=lambda r: json.dumps(r, sort_keys=True, default=str))
+
+
+async def test_a_later_try_finishes_the_photos_a_stopped_one_began_and_writes_no_row_twice(real_ingest, requeue):
+    state = await real_ingest()
+    photos, gemini = state.photos, settings.GEMINI_PRESENCE_MODEL
+    assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"  # one try, nothing in its way
+    clean = _observations(state.db)
+    assert {r["media_id"] for r in clean if r["source_model_version"] == gemini} == set(photos)
+    assert {r["media_id"] for r in clean if r["source_model_version"] == speciesnet_service.SPECIESNET_VERSION} == set(photos)
+
+    await state.reset()
+    state.stop_at.add(photos[-1])  # the cpu function stops while Gemini looks at the last photo
+    with pytest.raises(_Stopped):
+        await ingest.ingest_results_part(LEASE, JOB, 1)
+    kept = _observations(state.db)
+    assert {r["media_id"] for r in kept} == set(photos[:-1]) and {r["source_model_version"] for r in kept} == {gemini}
+
+    await _done(1)
+    assert await ingest.released_lease_decision(LEASE, JOB, now=_at(18)) == ("keep", "")  # the tick queues try 2
+    state.stop_at.clear()
+    assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"
+    assert _observations(state.db) == clean  # every photo has every step's rows, none twice
+    assert state.asked == photos  # Gemini was asked again only about the photo it had no verdict for
+
+    await ingest._write_part(LEASE, JOB, 1, attempt=3)  # one more try over the same photos
+    assert _observations(state.db) == clean and state.asked == photos
+
+
+def test_a_resumed_run_keeps_out_only_the_photos_a_person_ruled_on():
+    from app.domain.pipeline import fetch_pipeline_media
+    from app.schemas.pipeline import PipelineStepType
+    from tests.fake_postgrest import FakeDB
+
+    m1, m2, m3 = PHOTOS
+    rows = [
+        {"id": "o1", "deployment_id": DEP, "media_id": m1, "source_type": "ai", "ai_origin": "cloud", "review_status": "ai_reviewed"},
+        {"id": "o2", "deployment_id": DEP, "media_id": m2, "source_type": "human", "review_status": "human_reviewed"},
+    ]
+    db = FakeDB({"media": [{"id": m, "deployment_id": DEP} for m in PHOTOS], "observations": rows})
+    steps = [PipelineStepType.GEMINI_PRESENCE, PipelineStepType.SPECIESNET]
+
+    assert [m["id"] for m in fetch_pipeline_media(db, DEP, steps, media_ids=[m1, m2, m3])] == [m3]  # m1 reads as done
+    assert [m["id"] for m in fetch_pipeline_media(db, DEP, steps, media_ids=[m1, m2, m3], resume=True)] == [m1, m3]
+    with pytest.raises(ValueError):
+        fetch_pipeline_media(db, DEP, steps, resume=True)  # never the whole deployment
 
 
 async def test_finalize_runs_an_embed_job_on_all_its_vectors(monkeypatch):

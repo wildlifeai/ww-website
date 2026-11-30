@@ -24,6 +24,9 @@ try:
     from app.config import settings
     from app.jobs.definitions import JOBS
     from app.jobs.dispatch import GPU_PENDING_KEY
+    from app.logging_setup import configure_logging
+
+    configure_logging()
 
     def _arq_adapter(func):
         """Adapt a ctx-free job definition to ARQ's ``func(ctx, *args)`` signature."""
