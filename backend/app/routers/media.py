@@ -23,7 +23,7 @@ from app.domain.media_resolver import MediaRef, serve_media
 from app.domain.pipeline import PipelineBusyError
 from app.domain.soft_delete import now_iso, restore_media_as_user, soft_delete_media_as_user
 from app.jobs.pipeline_run import start_selected_run
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiError, ApiMeta, ApiResponse, feature_disabled
 from app.schemas.pipeline import PipelineStepType
 from app.services import supabase_client
 from app.services.db_utils import row_of, rows_of
@@ -36,11 +36,7 @@ router = APIRouter(prefix="/api/media", tags=["media"])
 _REGISTRY_SELECT = "id, file_path, file_name, timestamp, deployment_id, media_assets(thumbnail_url, preview_url, animal_crop_url, storage_provider)"
 
 
-def _registry_disabled(req_id: str | None) -> ApiResponse:
-    return ApiResponse(
-        error=ApiError(code="FEATURE_DISABLED", message="Media Registry is disabled (FF_MEDIA_REGISTRY_ENABLED)."),
-        meta=ApiMeta(request_id=req_id),
-    )
+REGISTRY_OFF = "Media Registry is disabled (FF_MEDIA_REGISTRY_ENABLED)."
 
 
 @router.get("/{media_id}/image", dependencies=[Depends(require_media_access)])
@@ -110,7 +106,7 @@ async def resolve_media_url(
     """
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_MEDIA_REGISTRY_ENABLED:
-        return _registry_disabled(req_id)
+        return feature_disabled(req_id, REGISTRY_OFF)
 
     client = supabase_client.create_anon_client()
     row = row_of(client.table("media").select(_REGISTRY_SELECT).eq("id", media_id).maybe_single().execute())
@@ -133,10 +129,7 @@ async def box_crop(request: Request, media_id: str, observation_id: str, user=De
     ``FF_LABEL_CHECKS_ENABLED``."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_LABEL_CHECKS_ENABLED:
-        return ApiResponse(
-            error=ApiError(code="FEATURE_DISABLED", message="Box crops are part of label checks (FF_LABEL_CHECKS_ENABLED)."),
-            meta=ApiMeta(request_id=req_id),
-        )
+        return feature_disabled(req_id, "Box crops are part of label checks (FF_LABEL_CHECKS_ENABLED).")
     try:
         url = await write_box_crop(media_id, observation_id)
     except BoxCropRefused as e:
@@ -157,7 +150,7 @@ async def media_registry(
     """Paginated media list with pre-resolved URLs, null where only the private original exists."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_MEDIA_REGISTRY_ENABLED:
-        return _registry_disabled(req_id)
+        return feature_disabled(req_id, REGISTRY_OFF)
 
     offset = (page - 1) * page_size
     client = supabase_client.create_anon_client()
@@ -186,7 +179,7 @@ async def enqueue_thumbnail_backfill(
     """Enqueue an async job to generate thumbnails/previews for existing media."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_MEDIA_REGISTRY_ENABLED:
-        return _registry_disabled(req_id)
+        return feature_disabled(req_id, REGISTRY_OFF)
 
     from app.jobs.definitions import start_thumbnail_backfill
 
@@ -290,10 +283,7 @@ async def run_pipeline_selected(
     """
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_PIPELINE_ENABLED:
-        return ApiResponse(
-            error=ApiError(code="FEATURE_DISABLED", message="The AI pipeline is disabled (FF_PIPELINE_ENABLED)."),
-            meta=ApiMeta(request_id=req_id),
-        )
+        return feature_disabled(req_id, "The AI pipeline is disabled (FF_PIPELINE_ENABLED).")
     if not body.media_ids:
         return ApiResponse(
             error=ApiError(code="VALIDATION_ERROR", message="media_ids cannot be empty."),

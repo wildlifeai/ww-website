@@ -21,7 +21,6 @@ def test_brain_flag_defaults_on_and_its_neighbours_stay_off():
     fields = type(settings).model_fields
     assert fields["FF_WILDLIFE_BRAIN_ENABLED"].default is True
     assert fields["FF_ACTIVE_LEARNING_ENABLED"].default is False
-    assert fields["FF_LOCAL_EMBEDDING_ENABLED"].default is False
 
 
 # ── unavailable_reason ───────────────────────────────────────────────
@@ -198,7 +197,7 @@ def test_embed_route_queues_a_job(brain_client, monkeypatch):
 
     monkeypatch.setattr(store, "create_job", _create_job)
     monkeypatch.setattr(dispatch, "enqueue_job", _enqueue)
-    r = brain_client.post("/api/brain/embed/d1", json={"mode": "server"})
+    r = brain_client.post("/api/brain/embed/d1", json={})
     assert r.status_code == 200
     assert r.json()["data"]["job_id"] == "job1"
     assert queued == [("embed_deployment_job", ("job1", "d1", None))]

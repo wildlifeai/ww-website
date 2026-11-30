@@ -1,7 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect */
 import { useState, useEffect, useCallback } from 'react'
 import { apiClient } from '../lib/apiClient'
-import { isInatOff } from '../lib/inatOff'
+import { isFeatureDisabled } from '../lib/featureFlags'
 import { publishInRounds, type INatPublishResult, type PublishProgress } from '../lib/inatPublishRounds'
 
 export type { INatPublishResult }
@@ -10,7 +10,7 @@ export type { INatPublishResult }
  * useINat — iNaturalist connection status + publish action for the web app.
  *
  * - `connected` / `username`: from GET /api/inat/status
- * - `enabled`: false when FF_INAT_ENABLED is off (the status route answers 404 "not enabled")
+ * - `enabled`: false when FF_INAT_ENABLED is off (the status route answers FEATURE_DISABLED)
  * - `publish(mediaIds, opts)`: POST /api/inat/publish (burst-consolidated upload), in rounds
  *   until every photo is reached (lib/inatPublishRounds.ts), `opts.onProgress` after each,
  *   answering once for them all
@@ -31,7 +31,7 @@ export function useINat() {
       setConnected(!!d.connected)
       setUsername(d.inat_username ?? null)
     } catch (e) {
-      if (isInatOff(e)) setEnabled(false)
+      if (isFeatureDisabled(e)) setEnabled(false)
       setConnected(false)
     }
   }, [])

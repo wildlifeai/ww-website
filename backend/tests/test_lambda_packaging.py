@@ -91,8 +91,8 @@ def test_the_cpu_function_runs_a_job_event(monkeypatch):
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "cpu")
     update = AsyncMock()
     monkeypatch.setattr("app.jobs.definitions.update_job", update)
-    resp = _client().post("/events", json={"ww-job": "embeddings_backup_job", "args": ["job-1"], "kwargs": {}})
-    assert resp.status_code == 200 and resp.json() == {"ran": "embeddings_backup_job"}
+    resp = _client().post("/events", json={"ww-job": "embed_deployments_job", "args": ["job-1", []], "kwargs": {}})
+    assert resp.status_code == 200 and resp.json() == {"ran": "embed_deployments_job"}
     assert update.await_args.args[0] == "job-1"
 
 
@@ -102,15 +102,15 @@ def test_a_spilled_payload_is_read_then_dropped(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "cpu")
     update = AsyncMock()
     monkeypatch.setattr("app.jobs.definitions.update_job", update)
-    asyncio.run(object_store.store_blob("payloads/p1.json", json.dumps({"args": ["job-2"], "kwargs": {}}).encode()))
-    resp = _client().post("/events", json={"ww-job": "embeddings_backup_job", "payload_key": "payloads/p1.json"})
+    asyncio.run(object_store.store_blob("payloads/p1.json", json.dumps({"args": ["job-2", []], "kwargs": {}}).encode()))
+    resp = _client().post("/events", json={"ww-job": "embed_deployments_job", "payload_key": "payloads/p1.json"})
     assert resp.status_code == 200 and update.await_args.args[0] == "job-2"
     assert asyncio.run(object_store.retrieve_blob("payloads/p1.json")) == (None, None)
 
 
 def test_jobs_are_refused_on_the_api_function_and_unknown_names_everywhere(monkeypatch):
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "api")
-    assert _client().post("/events", json={"ww-job": "embeddings_backup_job", "args": ["j"]}).status_code == 403
+    assert _client().post("/events", json={"ww-job": "embed_deployments_job", "args": ["j", []]}).status_code == 403
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "cpu")
     assert _client().post("/events", json={"ww-job": "os_system", "args": []}).status_code == 400
     assert _client().post("/events", json={"something": "else"}).status_code == 400

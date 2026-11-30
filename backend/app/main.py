@@ -16,6 +16,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.config import settings
+from app.logging_setup import configure_logging
 from app.middleware.logging import LoggingMiddleware
 from app.middleware.rate_limit import limiter
 from app.middleware.request_id import RequestIDMiddleware
@@ -47,6 +48,7 @@ logger = structlog.get_logger()
 
 # The API needs its database; the settings default empty only for the GPU image.
 settings.require_supabase()
+configure_logging()
 
 
 @asynccontextmanager
@@ -181,6 +183,8 @@ async def unhandled_exception_handler(request, exc):
 
 
 # ── Routers ──────────────────────────────────────────────────────────
+# Every router is mounted whatever the flags say: a route behind a flag checks it itself and
+# answers FEATURE_DISABLED (schemas/common.py, feature_disabled), which the website's probes read.
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(jobs.router)
@@ -195,8 +199,12 @@ app.include_router(media.router)
 app.include_router(public_api.router)
 app.include_router(inaturalist.router)
 app.include_router(uploads.router)
-# Answers FEATURE_DISABLED while FF_LABEL_CHECKS_ENABLED is off, which the website's probe reads.
 app.include_router(label_checks.router)
+app.include_router(camtrapdp.router)
+app.include_router(pipeline.router)
+app.include_router(brain.router)
+app.include_router(qa.router)
+app.include_router(intelligence.router)
 # The REANNZ batch's lease endpoints: 404 until WORKER_TOKEN_SHA256 is set, not in the OpenAPI document.
 app.include_router(worker.router)
 # Lambda Web Adapter hands non-HTTP events (job invokes, the scheduled tick) to POST /events.
@@ -204,16 +212,6 @@ if settings.WW_LAMBDA_ROLE:
     from app import lambda_events
 
     app.include_router(lambda_events.router)
-if settings.FF_CAMTRAPDP_IMPORT_ENABLED:
-    app.include_router(camtrapdp.router)
-if settings.FF_PIPELINE_ENABLED:
-    app.include_router(pipeline.router)
-if settings.FF_WILDLIFE_BRAIN_ENABLED:
-    app.include_router(brain.router)
-if settings.FF_ACTIVE_LEARNING_ENABLED:
-    app.include_router(qa.router)
-if settings.FF_INTELLIGENCE_ENABLED:
-    app.include_router(intelligence.router)
 
 
 # ── Health check ─────────────────────────────────────────────────────

@@ -15,7 +15,7 @@ from app.dependencies import get_user_client, get_verified_user, require_not_dem
 from app.domain.gbif_dataset import GbifNotFound, GbifUnavailable, dataset_summary, parse_dataset_key, save_dataset_key_as_user
 from app.domain.open_deployments import OpenDeploymentConflict
 from app.domain.soft_delete import check_deleted_at, now_iso, restore_project_as_user, soft_delete_project_as_user
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiMeta, ApiResponse, feature_disabled
 from app.services.supabase_client import create_service_client
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -151,7 +151,7 @@ async def set_gbif_dataset(
     """
     meta = ApiMeta(request_id=getattr(request.state, "request_id", None))
     if not settings.FF_GBF_REPORT_ENABLED:
-        return ApiResponse(error=ApiError(code="FEATURE_DISABLED", message="The GBF report is disabled (FF_GBF_REPORT_ENABLED)."), meta=meta)
+        return feature_disabled(meta.request_id, "The GBF report is disabled (FF_GBF_REPORT_ENABLED).")
 
     pid = _project_uuid(project_id)
     text = (body.dataset or "").strip()

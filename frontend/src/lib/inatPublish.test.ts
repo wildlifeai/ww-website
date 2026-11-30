@@ -9,7 +9,6 @@ import {
   inatPublishNotice,
   type InatPublishAnswer,
 } from './inatPublish'
-import { isInatOff } from './inatOff'
 
 const answer = (over: Partial<InatPublishAnswer> = {}): InatPublishAnswer => ({
   observations_created: 0,
@@ -92,18 +91,10 @@ describe('inatErrorNotice', () => {
   })
 
   it('says when iNaturalist is switched off, and passes other refusals through', () => {
-    expect(inatErrorNotice(new ApiError('UNKNOWN', 'iNaturalist integration is not enabled')).text)
+    expect(inatErrorNotice(new ApiError('FEATURE_DISABLED', 'iNaturalist is disabled (FF_INAT_ENABLED).')).text)
       .toBe('Not published: iNaturalist is switched off on this server.')
     expect(inatErrorNotice(new ApiError('UNKNOWN', 'You need the Project Member role to change this project.')).text)
       .toBe('Not published: You need the Project Member role to change this project.')
     expect(inatErrorNotice('boom').text).toBe('Not published: boom')
-  })
-})
-
-describe('isInatOff', () => {
-  it('reads the switched-off answer from the message or the status code', () => {
-    expect(isInatOff(new ApiError('UNKNOWN', 'iNaturalist integration is not enabled'))).toBe(true)
-    expect(isInatOff(new ApiError('HTTP_404', 'Request failed'))).toBe(true)
-    expect(isInatOff(new ApiError('NETWORK_ERROR', 'Could not reach the server'))).toBe(false)
   })
 })

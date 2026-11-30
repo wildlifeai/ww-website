@@ -7,7 +7,8 @@ Provides endpoints for:
 - Clustering observations into ecological events
 - Computing deployment effort statistics
 
-All business logic is delegated to domain/ modules.
+All business logic is delegated to domain/ modules. Every route answers FEATURE_DISABLED while
+``FF_PIPELINE_ENABLED`` is off.
 """
 
 import asyncio
@@ -16,17 +17,20 @@ import structlog
 from fastapi import APIRouter, Depends, Request
 
 from app.authz import assert_write, require_deployment_access, require_deployment_write
+from app.config import settings
 from app.dependencies import get_current_user, get_privileged_client, get_verified_user, require_not_demo
 from app.domain.events import cluster_deployment_events, compute_deployment_effort
 from app.domain.pipeline import PipelineBusyError
 from app.jobs.pipeline_run import start_pipeline_run
 from app.middleware.rate_limit import limiter
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiError, ApiMeta, ApiResponse, feature_disabled
 from app.schemas.pipeline import ClusterEventsRequest, PipelineRunRequest
 
 logger = structlog.get_logger()
 
 router = APIRouter(prefix="/api/pipeline", tags=["pipeline"])
+
+PIPELINE_OFF = "The AI pipeline is disabled (FF_PIPELINE_ENABLED)."
 
 
 # ── Pipeline Execution ───────────────────────────────────────────────
@@ -48,6 +52,8 @@ async def run_inference_pipeline(
     Requires authentication.
     """
     req_id = getattr(request.state, "request_id", None)
+    if not settings.FF_PIPELINE_ENABLED:
+        return feature_disabled(req_id, PIPELINE_OFF)
     # Object-level authz: the pipeline writes with the service role (RLS-bypassing), so the
     # caller must be able to change this deployment's project (project_member or above).
     await assert_write(user.id, deployment_id=body.deployment_id)
@@ -98,6 +104,8 @@ async def cluster_events(
     Requires authentication.
     """
     req_id = getattr(request.state, "request_id", None)
+    if not settings.FF_PIPELINE_ENABLED:
+        return feature_disabled(req_id, PIPELINE_OFF)
     # Object-level authz: clustering replaces this deployment's events, a write.
     await assert_write(user.id, deployment_id=body.deployment_id)
 
@@ -141,6 +149,8 @@ async def compute_effort(
     Requires authentication.
     """
     req_id = getattr(request.state, "request_id", None)
+    if not settings.FF_PIPELINE_ENABLED:
+        return feature_disabled(req_id, PIPELINE_OFF)
 
     try:
         result = await compute_deployment_effort(deployment_id)
@@ -174,6 +184,8 @@ async def get_effort(
     Returns the last computed values from the deployment_effort table.
     """
     req_id = getattr(request.state, "request_id", None)
+    if not settings.FF_PIPELINE_ENABLED:
+        return feature_disabled(req_id, PIPELINE_OFF)
 
     try:
         svc = await get_privileged_client()

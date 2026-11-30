@@ -18,7 +18,7 @@ from app.config import settings
 from app.dependencies import get_current_user, get_user_client
 from app.domain.gbf_report import gbf_report
 from app.middleware.rate_limit import limiter
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiMeta, ApiResponse, feature_disabled
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -49,7 +49,7 @@ async def get_gbf_report(
     ``organisation_manager`` of its organisation, or ``ww_admin``; ``404`` otherwise."""
     meta = ApiMeta(request_id=getattr(request.state, "request_id", None))
     if not settings.FF_GBF_REPORT_ENABLED:
-        return ApiResponse(error=ApiError(code="FEATURE_DISABLED", message="The GBF report is disabled (FF_GBF_REPORT_ENABLED)."), meta=meta)
+        return feature_disabled(meta.request_id, "The GBF report is disabled (FF_GBF_REPORT_ENABLED).")
 
     ids = _project_ids(project_ids)
     if date_from > date_to:
