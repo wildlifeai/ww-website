@@ -12,8 +12,8 @@
  * Keyboard: arrow keys move, Enter picks the highlighted suggestion (the first by default), Esc
  * closes the list; a second Esc reaches the caller (the viewer closes its label bar).
  *
- * iNaturalist is feature-flagged on the backend; when disabled the search endpoint 404s and the
- * picker falls back to local results without an error.
+ * iNaturalist is feature-flagged on the backend; when disabled the search endpoint answers
+ * FEATURE_DISABLED and the picker falls back to local results without an error.
  */
 import { useState, useEffect, useCallback, useId, useMemo, useRef, useSyncExternalStore } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'

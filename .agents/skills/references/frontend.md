@@ -26,6 +26,9 @@ Rules:
 * `useAuth` keeps one `user` object per signed-in person (`lib/authUser.ts`): Supabase re-sends
   the session on every token refresh, and a new object reset every effect keyed on `user`
   (#154). Keep that guard, and key new effects on `user?.id` where the object is not needed.
+  Drop what must not outlive a session in the `SIGNED_OUT` listener at the top of
+  `hooks/useAuth.ts`, not in `logout`: it runs once for the app and also sees a sign-out in
+  another tab and a session that can no longer refresh (#558).
 * A page filtered by the top-bar project picker reads `queryProjectIds` and `noProjectSelected`
   from `useProjectSelection` and renders `NoProjectSelected` when nothing is ticked. An empty
   selection means none, never all; the rule lives in `lib/projectSelection.ts` (#214). Sign-in
@@ -49,31 +52,35 @@ Rules:
   Where ww-backend counts them for you, call its function instead of reading every row: Insights
   uses `insights_observation_counts` and `deployment_daily_counts` (`lib/insightsReads.ts`, #334).
 * A route whose feature flag is off answers HTTP 200 with `FEATURE_DISABLED`, which `apiClient`
-  throws. Show a link to a flagged page (Dataset Health, UMAP, Cluster Review) only when
+  throws; read it with `isFeatureDisabled` (`lib/featureFlags.ts`), never a 404 or a message
+  (#559). Show a link to a flagged page (Dataset Health, UMAP, Cluster Review) only when
   `useFeatureEnabled(feature, id)` is true: one cached probe per feature, not one per row
   (`lib/featureFlags.ts`, UI audit decision 6). The probe can take seconds on Lambda, so a place
   that should not jump when it answers (the grid's Review tab) reads `useFeatureState`, which
   keeps "not known yet" apart, and shows a placeholder until it is true.
-* A route that raises `HTTPException` (every `/api/inat` route) reaches `apiClient` as code
-  `UNKNOWN` with the `detail` as its message, and the status is lost, so match the message
-  (`lib/inatOff.ts`, `inatErrorNotice` in `lib/inatPublish.ts`).
+* A route that raises `HTTPException` reaches `apiClient` as code `UNKNOWN` with the `detail` as
+  its message, and the status is lost, so match the message (`inatErrorNotice` in
+  `lib/inatPublish.ts`).
 * A guide's text is a chunk of its own: the public guides index in the first-load chunk imports
   only each guide's frontmatter (the `ww-guide-meta` plugin in `vite.config.ts`, `?meta`), and
   `GuideDetailPage` loads the text. Don't import a guide's markdown anywhere eager, or every
-  guide lands in the 190 kB first-load budget again (about 1.3 kB brotlied for a 4 KB guide).
+  guide lands in the 175 kB first-load budget again (about 1.3 kB brotlied for a 4 KB guide).
 * On AWS a GPU job (AI analysis, grouping) stays `queued` until a REANNZ batch leases it, and
   the job API sets `batch_wait` meanwhile, with the wait to state (`usual_wait_minutes`, from
   `BATCH_MAX_WAIT_MINUTES` and `BATCH_CRON_INTERVAL_MINUTES`): word it with `batchWaitText`
-  (`lib/batchWait.ts`), never as a run at 0% or a hard-coded hour (#460). The upload job's final
-  message states the same wait with the backend's `store.wait_in_words`, so change the two
-  together (#432). A batch job (`gpu_batch`) reports every few minutes, so the dock's 15 s stall
+  (`lib/batchWait.ts`), never as a run at 0% or a hard-coded hour (#460), and name what waits by
+  the job's `kind` with `waitingWork`: AI analysis, the Wildlife Brain's grouping, or both
+  (#574). The upload job's final message states the same wait with the backend's
+  `store.wait_in_words`, so change the two together (#432). A batch job (`gpu_batch`) reports every few minutes, so the dock's 15 s stall
   rule skips it. The upload dock keeps a polled job only when `jobChanged`
   (`components/toolkit/pipelineProgress.ts`) counts a change, so a new job field the dock shows
   must count there, or a job whose status stays `queued` never shows it.
 * A job's final `message` shows on the site only for a job with no events, or beside a
   `result_url`'s download link: the dock and Processing history show an upload's events. So a
   line the uploader must read is an event, and a fact the dock acts on is a field of the job's
-  `result`, as `result.ai` is (`aiNotRun` in `pipelineProgress.ts`, #432).
+  `result`, as `result.ai` is (`aiNotRun` and `aiQueued` in `pipelineProgress.ts`, #432). The
+  dock can finish without following the AI job the upload queued, so its title and AI step read
+  `result.ai`, not the absence of an AI job (#573).
 * A page that listens to Supabase Realtime reads again after every re-subscribe and on return to
   the tab: Realtime does not resend changes missed while disconnected, and `refetchOnWindowFocus`
   is off site-wide (`lib/queryClient.ts`). LoRaWAN values arrive in `lorawan_parsed_messages`, a

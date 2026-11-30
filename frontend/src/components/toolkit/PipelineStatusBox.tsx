@@ -1,8 +1,7 @@
 import { useRef, useState, useEffect } from 'react'
 import { CircleCheck, Info, TriangleAlert } from 'lucide-react'
 import type { BatchWait, ProgressPhase, ProgressSummary } from '../../types/job'
-import { batchWaitText } from '../../lib/batchWait'
-import { aiAnalysisStatus, aiBatchWait, aiNotRun, uploadsStored } from './pipelineProgress'
+import { aiAnalysisStatus, aiBatchWait, deriveAiStep, uploadsStored } from './pipelineProgress'
 
 export type LogEntry = {
   ts: number
@@ -30,6 +29,8 @@ export type PipelineJob = {
   gpuBatch?: boolean
   /** Why this upload job did not run the AI ("turned off for this upload"); null when it ran or queued it. */
   aiNotRun?: string | null
+  /** This upload job handed its AI to another job (`result.ai` is `queued`). */
+  aiQueued?: boolean
 }
 
 export type PipelineState = {
@@ -157,25 +158,10 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
     status: driveStatus, progress: driveStatus === 'active' ? driveProg : null,
   }
 
-  // 3 · AI analysis (on AWS it can first wait for the GPU batch, shown as pending; an upload that
-  // did not run it says why, #432)
+  // 3 · AI analysis (deriveAiStep: running, waiting for the GPU run, not run, done or failed)
   const ai = aiAnalysisStatus(state)
-  const wait = aiBatchWait(state)
-  const notRun = aiNotRun(state)
   const aiFailed = aiJobs.some((j) => j.status === 'failed')
-  let aiStatus: StepStatus
-  if (aiJobs.length === 0) aiStatus = done && notRun == null ? 'done' : 'pending'
-  else if (wait) aiStatus = 'pending'
-  else if (ai?.active) aiStatus = 'active'
-  else if (aiFailed) aiStatus = 'error'
-  else aiStatus = 'done'
-  const aiDetail =
-    wait ? batchWaitText(wait)
-    : notRun != null ? `Not run: ${notRun}`
-    : aiStatus === 'pending' ? 'Waiting for upload to finish'
-    : aiStatus === 'error' ? 'Analysis failed: see the technical details'
-    : aiStatus === 'done' ? 'Species identified'
-    : 'Detecting animals, then identifying species'
+  const { status: aiStatus, detail: aiDetail } = deriveAiStep(state, phase)
   const aiStep: StepView = {
     key: 'ai', label: 'Analysing with AI', detail: aiDetail,
     status: aiStatus, progress: aiStatus === 'active' && ai ? ai.progress : null,

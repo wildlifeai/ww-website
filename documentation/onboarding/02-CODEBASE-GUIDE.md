@@ -67,8 +67,9 @@ SD card) hide for a user who can write to no project (`hooks/useWritableProjects
 `/guides/:slug` (lazy-loaded); `/support` redirects to `/faq`. The other public pages are in the main
 chunk so they render without a "Loading…" first; every protected page is lazy-loaded.
 
-`/login` and `/signup` are one `LoginPage`: email sign-in (Supabase Auth UI), an email sign-up form
-that sends `given_name` and `family_name` (`lib/signUp.ts`), and Google sign-in on both. With
+`/login` and `/signup` are one `LoginPage`, the site's own forms over supabase-js (#565): email
+sign-in and a forgotten-password form (`lib/signIn.ts`), an email sign-up form that sends
+`given_name` and `family_name` (`lib/signUp.ts`), and Google sign-in on both. With
 `VITE_GOOGLE_CLIENT_ID` set that is Google's own button (`lib/googleIdentity.ts`): the ID token
 comes back to the page and goes to `signInWithIdToken`, so Google's consent screen names this site,
 not `<ref>.supabase.co`; each site origin must be an Authorised JavaScript origin of that client.
@@ -128,23 +129,25 @@ middleware/→ request id, structured logging, rate limiting, CORS
 registries/→ static config (camera configs, model + embedding registries)
 ```
 
-**Routers** (`/api/*`, registered in `app/main.py`): `auth` (demo session), `admin` (system-admin
-device list), `jobs`, `deployments`, `projects`, `exif`, `manifest`, `exports`, `reports` (the GBF
-report, answering `FEATURE_DISABLED` without `FF_GBF_REPORT_ENABLED`), `models`, `media`,
-`public_api`, `inaturalist`, `uploads` (presigned S3 uploads), `label_checks` (a project's label
-checks in numbers and a recompute, answering `FEATURE_DISABLED` without `FF_LABEL_CHECKS_ENABLED`),
-`worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), `lambda_events` (`/events`, only under
-`WW_LAMBDA_ROLE`), and, each behind its feature flag, `camtrapdp`,
-`pipeline`, `brain`
-(embeddings/clusters/UMAP/similarity), `qa` (AI-vs-human agreement), `intelligence`
-(dataset health/alerts).
+**Routers** (`/api/*`, registered in `app/main.py`, every one mounted whatever the flags say; a
+route whose flag is off answers `FEATURE_DISABLED`, #559): `auth` (demo session), `admin`
+(system-admin device list), `jobs`, `deployments`, `projects`, `exif`, `manifest`, `exports`,
+`reports` (the GBF report, `FF_GBF_REPORT_ENABLED`), `models`, `media`, `public_api`,
+`inaturalist` (`FF_INAT_ENABLED`), `uploads` (presigned S3 uploads), `label_checks` (a project's
+label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp` (the import,
+`FF_CAMTRAPDP_IMPORT_ENABLED`), `pipeline` (`FF_PIPELINE_ENABLED`), `brain`
+(embeddings/clusters/UMAP/similarity, `FF_WILDLIFE_BRAIN_ENABLED`), `qa` (AI-vs-human agreement,
+`FF_ACTIVE_LEARNING_ENABLED`), `intelligence` (dataset health/alerts, `FF_INTELLIGENCE_ENABLED`),
+`worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), and
+`lambda_events` (`/events`, mounted only under `WW_LAMBDA_ROLE`).
 
 **Key domain modules**: `exif`, `photo_preprocessing`, `pipeline` (SpeciesNet steps), `events`,
 `wildlife_brain` + `embedding_lifecycle` + `active_learning` (the DINOv3 "Brain"),
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
 `intelligence`, `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
 `public_api`, `gbf_report` + `gbif_dataset` (the GBF report and a project's GBIF dataset),
-`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits).
+`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits), `drive_archive` (the copy of the
+Drive originals to S3).
 
 **The AWS path** (behind settings whose defaults keep Azure,
 [settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)): `app/aws_params.py` (SSM
@@ -152,7 +155,8 @@ parameters into the environment) and `app/lambda_events.py`; `services/object_st
 S3 or a local directory, and the archive), `services/incoming.py` (presigned uploads),
 `services/lambda_invoke.py` (jobs to the `cpu` function); `jobs/batch_infer.py` (the cluster's
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
-`jobs/pipeline_run.py` (*Run AI again*), `jobs/camtrapdp_import.py`, `jobs/inat_sync.py`.
+`jobs/pipeline_run.py` (*Run AI again*), `jobs/camtrapdp_import.py`, `jobs/inat_sync.py`,
+`jobs/drive_archive.py` (`migrate_archive_job`, migration step 7).
 
 ### Adding a feature (backend)
 

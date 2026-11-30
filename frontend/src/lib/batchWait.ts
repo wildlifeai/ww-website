@@ -26,6 +26,26 @@ export function batchWaitText(wait: BatchWait): string {
  *  clustering that follows an AI run on the batch (the backend's `create_job` kinds). */
 const GROUPING_KINDS = new Set(['ai_embed', 'ai_reprocess', 'embedding'])
 
+const GROUPING_WORK = 'grouping similar animals (Wildlife Brain)'
+
+/** What the jobs waiting for the GPU run will do, named by kind (#574): grouping for the kinds
+ *  above, AI analysis for the rest (annotate, `ai_run`), both when both wait. `work` follows
+ *  the wait, `after` says what the run brings, and `then` ends a banner about other work. */
+export function waitingWork(jobs: readonly Pick<JobSummary, 'kind'>[]): { work: string; after: string; then: string } {
+  const grouping = jobs.filter(j => GROUPING_KINDS.has(j.kind ?? '')).length
+  if (grouping === 0) {
+    return { work: 'AI analysis', after: 'The photos are uploaded; their labels appear after the run.', then: 'AI analysis then waits for the next GPU run.' }
+  }
+  if (grouping === jobs.length) {
+    return { work: GROUPING_WORK, after: 'The groups appear after the run.', then: 'Grouping similar animals (Wildlife Brain) then waits for the next GPU run.' }
+  }
+  return {
+    work: `AI analysis and ${GROUPING_WORK}`,
+    after: 'The photos are uploaded; their labels and groups appear after the run.',
+    then: `AI analysis and ${GROUPING_WORK} then wait for the next GPU run.`,
+  }
+}
+
 /** The newest grouping job on the deployment that has not finished, from a newest-first list. */
 export function pendingGrouping(jobs: readonly JobSummary[], deploymentId: string | undefined): JobSummary | undefined {
   if (!deploymentId) return undefined

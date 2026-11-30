@@ -15,6 +15,7 @@ from typing import Any
 
 import structlog
 
+from app.jobs.drive_archive import migrate_archive_job
 from app.jobs.inat_sync import sync_inat_job
 from app.jobs.store import (
     complete_phase,
@@ -100,32 +101,6 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
 
     client = create_service_client()
 
-    async def update_model_status(status: str, error_message: str | None = None, **kwargs):
-        payload = {"status": status, **kwargs}
-        if error_message:
-            payload["error_message"] = error_message
-        # Append to processing_log
-
-        log_entry = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "status": status,
-            "job_id": job_id,
-        }
-        if error_message:
-            log_entry["error"] = error_message
-
-        # TODO(schema): Use a JSONB append RPC to prevent race conditions on processing_log
-        try:
-            existing_query = client.table("ai_models").select("processing_log").eq("id", model_id)
-            existing = await asyncio.to_thread(existing_query.execute)
-            current_log = rows_of(existing)[0].get("processing_log") or [] if existing.data else []
-            current_log.append(log_entry)
-            payload["processing_log"] = current_log
-        except Exception:
-            payload["processing_log"] = [log_entry]
-        update_query = client.table("ai_models").update(payload).eq("id", model_id)
-        await asyncio.to_thread(update_query.execute)
-
     try:
         # ── Idempotency guard ────────────────────────────────────
         check_query = client.table("ai_models").select("status").eq("id", model_id)
@@ -139,7 +114,7 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
         # underway. 'uploaded' is the enum's "in storage, not yet validated" state
         # (ai_model_status has no separate 'validating' value — writing one fails
         # with a 22P02 enum error and kills the job at ~10%).
-        await update_model_status("uploaded")
+        await _append_model_status(client, model_id, job_id, "uploaded")
         logger.info("convert_job_processing", **log_ctx)
 
         # The convert endpoint stores the upload via blob_store (local, in-process —
@@ -223,8 +198,11 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
         int_version = int(major_version) if major_version.isdigit() else 1
 
         # 6. Update the ai_models row to 'validated'
-        await update_model_status(
-            status="validated",
+        await _append_model_status(
+            client,
+            model_id,
+            job_id,
+            "validated",
             file_hash=file_hash,
             model_path=result_path_tfl,
             labels_path=result_path_txt,
@@ -247,7 +225,7 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
 
     except Exception as e:
         try:
-            await update_model_status("failed", error_message=str(e))
+            await _append_model_status(client, model_id, job_id, "failed", error_message=str(e))
         except Exception as status_err:
             logger.warning("failed_to_update_model_status_on_error", error=str(status_err))
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
@@ -265,7 +243,13 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
 async def _append_model_status(
     client, model_id: str, job_id: str, status: str, error_message: str | None = None, training: dict | None = None, **fields
 ):
-    """Set ``ai_models.status`` (+ any columns) and append an entry to ``processing_log``."""
+    """Set ``ai_models.status`` (+ any columns) and append an entry to ``processing_log``.
+
+    A read then a write, not an atomic append, and no entry is lost: a model's log is written
+    only by the one job its route enqueued (convert or train), one awaited call at a time, and
+    no path runs a job twice (the ``cpu`` function's ``MaximumRetryAttempts: 0``, ARQ's
+    ``max_tries = 1``).
+    """
     payload = {"status": status, **fields}
     if error_message:
         payload["error_message"] = error_message
@@ -274,7 +258,6 @@ async def _append_model_status(
         log_entry["error"] = error_message
     if training:
         log_entry["training"] = training
-    # TODO(schema): Use a JSONB append RPC to prevent race conditions on processing_log
     try:
         existing = await asyncio.to_thread(client.table("ai_models").select("processing_log").eq("id", model_id).execute)
         current_log = (rows_of(existing)[0].get("processing_log") or []) if existing.data else []
@@ -1926,8 +1909,33 @@ async def reprocess_deployment_job(job_id: str, deployment_id: str, model_name: 
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
+async def _queue_reprocess_batches(job_id: str, deployment_ids: list[str], model_name: str | None) -> None:
+    """Queue a ``reprocess_deployment_job`` per deployment for the REANNZ batch, then close ``job_id`` (#464).
+
+    The ``cpu`` function cannot run DINOv3, so under ``WORKER_BACKEND=lambda`` each deployment
+    waits for the next GPU run as an embed batch of its own, owned by the caller, and supersedes
+    its runs at ingest, as a reprocess of that one deployment does.
+    """
+    from app.jobs.dispatch import enqueue_job
+
+    parent = await get_job(job_id)
+    user_id = parent.user_id if parent else None
+    job_ids = []
+    for deployment_id in deployment_ids:
+        label = f"Reprocess deployment {deployment_id[:8]}"
+        child = await create_job(user_id=user_id, kind="ai_reprocess", label=label, deployment_ids=[deployment_id])
+        await enqueue_job("reprocess_deployment_job", child, deployment_id, model_name)
+        job_ids.append(child)
+    usual = usual_batch_wait_minutes()
+    wait = f", usually within {wait_in_words(usual)}" if usual > 0 else ""
+    message = f"Queued {len(job_ids)} deployment(s) for the next GPU run{wait}" if job_ids else "No deployments to reprocess"
+    await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=message, result={"job_ids": job_ids})
+
+
 async def reprocess_project_job(job_id: str, project_id: str, model_name: str | None = None):
-    """Reprocess every deployment in a project (Phase 5.5)."""
+    """Reprocess every deployment in a project (Phase 5.5); on AWS, one GPU batch per deployment."""
+    from app.config import settings
+
     logger.info("job_start", job_type="reprocess_project", job_id=job_id, project_id=project_id)
     await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05, message="Reprocessing project…")
 
@@ -1935,8 +1943,11 @@ async def reprocess_project_job(job_id: str, project_id: str, model_name: str | 
         await update_job(job_id, progress=pct, message=msg)
 
     try:
-        from app.domain.embedding_lifecycle import reprocess_project
+        from app.domain.embedding_lifecycle import project_deployment_ids, reprocess_project
 
+        if settings.WORKER_BACKEND == "lambda":
+            await _queue_reprocess_batches(job_id, await project_deployment_ids(project_id), model_name)
+            return
         result = await reprocess_project(project_id, model_name=model_name, progress=_progress)
         await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"Reprocessed {result['deployments']} deployments")
     except Exception as e:
@@ -1945,7 +1956,9 @@ async def reprocess_project_job(job_id: str, project_id: str, model_name: str | 
 
 
 async def reprocess_all_job(job_id: str, model_name: str | None = None):
-    """Platform-wide re-embed (Phase 5.5). Caller must have confirmed."""
+    """Platform-wide re-embed (Phase 5.5); on AWS, one GPU batch per deployment. Caller must have confirmed."""
+    from app.config import settings
+
     logger.info("job_start", job_type="reprocess_all", job_id=job_id)
     await update_job(job_id, status=JobStatus.PROCESSING, progress=0.02, message="Global re-embed…")
 
@@ -1953,8 +1966,11 @@ async def reprocess_all_job(job_id: str, model_name: str | None = None):
         await update_job(job_id, progress=pct, message=msg)
 
     try:
-        from app.domain.embedding_lifecycle import reprocess_all
+        from app.domain.embedding_lifecycle import live_deployment_ids, reprocess_all
 
+        if settings.WORKER_BACKEND == "lambda":
+            await _queue_reprocess_batches(job_id, await live_deployment_ids(), model_name)
+            return
         result = await reprocess_all(model_name=model_name, dry_run=False, progress=_progress)
         await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"Reprocessed {result['deployments']} deployments")
     except Exception as e:
@@ -1977,27 +1993,6 @@ async def recompute_al_job(job_id: str, deployment_id: str):
         await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"Scored {count} media")
     except Exception as e:
         logger.error("job_failed", job_type="recompute_al", job_id=job_id, error=str(e))
-        await update_job(job_id, status=JobStatus.FAILED, error=str(e))
-
-
-async def embeddings_backup_job(job_id: str):
-    """Vector-store DR. No-op now that vectors live in Postgres (pgvector) under
-    Supabase PITR — there's no separate snapshot to take. Kept so the endpoint +
-    job name stay valid; completes immediately.
-    """
-    logger.info("job_start", job_type="embeddings_backup", job_id=job_id)
-    try:
-        from app.domain.embedding_lifecycle import backup_embeddings_snapshot
-
-        await backup_embeddings_snapshot()  # no-op (returns None)
-        await update_job(
-            job_id,
-            status=JobStatus.COMPLETED,
-            progress=1.0,
-            message="No snapshot needed — embeddings live in Postgres (covered by Supabase PITR).",
-        )
-    except Exception as e:
-        logger.error("job_failed", job_type="embeddings_backup", job_id=job_id, error=str(e))
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
@@ -2118,11 +2113,11 @@ JOBS = [
     reprocess_project_job,
     reprocess_all_job,
     recompute_al_job,
-    embeddings_backup_job,
     embed_deployments_job,
     ingest_results_part_job,
     finalize_batch_job,
     sync_inat_job,
     label_checks_job,
     nightly_label_checks_job,
+    migrate_archive_job,
 ]

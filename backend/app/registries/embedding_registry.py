@@ -40,7 +40,7 @@ class EmbeddingModelName(str, Enum):
     Each variant has its own dim + vector space (see module docstring).
     """
 
-    DINOV3_VITH = "dinov3-vith"  # ViT-H/16+ — server (Azure GPU). 1280-d. Highest quality.
+    DINOV3_VITH = "dinov3-vith"  # ViT-H/16+, server GPU (the REANNZ batch). 1280-d. Highest quality.
     DINOV3_VITS = "dinov3-vits"  # ViT-S/16 — local WebGPU / CPU dev. 384-d. Smaller, faster.
 
 

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Pure helpers over PipelineState — kept out of the component file so they can be shared
  *  (e.g. the Insights live banner) without tripping react-refresh's component-only rule. */
+import { batchWaitText } from '../../lib/batchWait'
 import type { BatchWait } from '../../types/job'
 import type { PipelineJob, PipelineState } from './PipelineStatusBox'
 
@@ -46,6 +47,61 @@ export function aiNotRun(state: PipelineState): string | null {
 }
 
 /**
+ * The upload queued its AI (`result.ai` is `queued`) and the dock follows no AI job, so the panel
+ * can finish while that job still waits for the GPU run: it then says so (#573). A followed AI
+ * job says where it is itself.
+ */
+export function aiQueued(state: PipelineState): boolean {
+  return !state.jobs.some((j) => j.fileCount === 0) && state.jobs.some((j) => j.fileCount > 0 && j.aiQueued)
+}
+
+/** The dock's title. A finished upload whose AI was not run or still waits says only the upload is complete. */
+export function dockLabel(phase: string, state: PipelineState): string {
+  const images = `${state.totalFiles} image${state.totalFiles !== 1 ? 's' : ''}`
+  switch (phase) {
+    case 'uploading':  return `Uploading ${images}…`
+    case 'processing': {
+      // On AWS the AI job can wait for the GPU batch first (#460).
+      if (aiBatchWait(state)) return 'Waiting for the next GPU run'
+      const activeJobPhase = state.jobs.find((j) => j.status === 'processing' || j.status === 'in_progress')?.currentPhase
+      if (activeJobPhase === 'ai_pipeline') return 'Running AI analysis…'
+      if (activeJobPhase === 'cleanup')     return 'Cleaning up…'
+      return `Saving ${images} to storage…`
+    }
+    case 'stalled':    return 'Still working…'
+    case 'completed':  return aiNotRun(state) != null || aiQueued(state) ? 'Upload complete' : 'Upload & analysis complete'
+    case 'failed':     return 'Upload failed'
+    default:           return 'Upload'
+  }
+}
+
+/**
+ * The panel's AI step. On AWS the AI can first wait for the GPU batch, shown as pending; an upload
+ * that did not run it says why (#432), and one that queued it says it waits (#573).
+ */
+export function deriveAiStep(state: PipelineState, phase: string): { status: 'pending' | 'active' | 'done' | 'error'; detail: string } {
+  const aiJobs = state.jobs.filter((j) => j.fileCount === 0)
+  const wait = aiBatchWait(state)
+  const notRun = aiNotRun(state)
+  const queued = aiQueued(state)
+  let status: 'pending' | 'active' | 'done' | 'error'
+  if (aiJobs.length === 0) status = phase === 'completed' && notRun == null && !queued ? 'done' : 'pending'
+  else if (wait) status = 'pending'
+  else if (aiAnalysisStatus(state)?.active) status = 'active'
+  else if (aiJobs.some((j) => j.status === 'failed')) status = 'error'
+  else status = 'done'
+  const detail =
+    wait ? batchWaitText(wait)
+    : notRun != null ? `Not run: ${notRun}`
+    : queued ? 'Waiting for the next GPU run'
+    : status === 'pending' ? 'Waiting for upload to finish'
+    : status === 'error' ? 'Analysis failed: see the technical details'
+    : status === 'done' ? 'Species identified'
+    : 'Detecting animals, then identifying species'
+  return { status, detail }
+}
+
+/**
  * True when a poll changed what the dock shows for a job. A job that starts waiting for the GPU
  * batch stays queued, so the wait and the batch flag count as changes themselves.
  */
@@ -59,7 +115,8 @@ export function jobChanged(prev: PipelineJob, next: PipelineJob): boolean {
     (next.eventCount ?? 0) > (prev.eventCount ?? 0) ||
     !prev.batchWait !== !next.batchWait ||
     !prev.gpuBatch !== !next.gpuBatch ||
-    (prev.aiNotRun ?? null) !== (next.aiNotRun ?? null)
+    (prev.aiNotRun ?? null) !== (next.aiNotRun ?? null) ||
+    !prev.aiQueued !== !next.aiQueued
   )
 }
 
