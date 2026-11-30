@@ -1987,27 +1987,6 @@ async def recompute_al_job(job_id: str, deployment_id: str):
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
-async def embeddings_backup_job(job_id: str):
-    """Vector-store DR. No-op now that vectors live in Postgres (pgvector) under
-    Supabase PITR — there's no separate snapshot to take. Kept so the endpoint +
-    job name stay valid; completes immediately.
-    """
-    logger.info("job_start", job_type="embeddings_backup", job_id=job_id)
-    try:
-        from app.domain.embedding_lifecycle import backup_embeddings_snapshot
-
-        await backup_embeddings_snapshot()  # no-op (returns None)
-        await update_job(
-            job_id,
-            status=JobStatus.COMPLETED,
-            progress=1.0,
-            message="No snapshot needed — embeddings live in Postgres (covered by Supabase PITR).",
-        )
-    except Exception as e:
-        logger.error("job_failed", job_type="embeddings_backup", job_id=job_id, error=str(e))
-        await update_job(job_id, status=JobStatus.FAILED, error=str(e))
-
-
 async def embed_deployments_job(job_id: str, deployment_ids: list[str], model_name: str | None = None):
     """Embed and cluster several deployments' crops: the clustering that follows an annotate batch."""
     logger.info("job_start", job_type="embed_deployments", job_id=job_id, deployments=len(deployment_ids))
@@ -2125,7 +2104,6 @@ JOBS = [
     reprocess_project_job,
     reprocess_all_job,
     recompute_al_job,
-    embeddings_backup_job,
     embed_deployments_job,
     ingest_results_part_job,
     finalize_batch_job,

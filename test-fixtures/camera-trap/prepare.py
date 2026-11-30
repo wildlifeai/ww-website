@@ -5,10 +5,10 @@ Reads deployments.json and, for every JPEG under ``source/<label>/``, writes an
 EXIF-stamped copy into ``MEDIA/<label>/IMAGES.000/`` so it binds to the matching
 seed deployment when uploaded to the Wildlife Watcher website.
 
-Binding (see ww-website/backend/app/domain/exif.py → match_deployment):
-  1. EXIF ``UserComment`` carries ``WW-DEPLOYMENT:<uuid>`` → exact deployment match.
-  2. EXIF GPS coords = the deployment's lat/lon → ~50 m proximity fallback.
-Both are written, so the images bind even if one signal is lost.
+Binding (see ww-website/backend/app/domain/exif.py, ``parse_exif_from_bytes`` and
+``resolve_deployment_source``): EXIF ``UserComment`` carries ``WW-DEPLOYMENT:<uuid>``,
+an exact deployment match. The deployment's lat/lon goes into EXIF GPS as well, but
+nothing binds on it.
 
 Usage:
     pip install pillow piexif

@@ -830,32 +830,8 @@
         "type": "object"
       },
       "EmbedRequest": {
-        "description": "Request to embed + cluster a deployment.\n\n``mode='server'`` enqueues a GPU embedding job. ``mode='client_vectors'``\naccepts vectors computed in-browser (WebGPU); HDBSCAN/UMAP still run server-side.",
+        "description": "Request to embed + cluster a deployment (a GPU embedding job).",
         "properties": {
-          "media_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "client_vectors: media ids aligned with vectors",
-            "title": "Media Ids"
-          },
-          "mode": {
-            "default": "server",
-            "enum": [
-              "server",
-              "client_vectors"
-            ],
-            "title": "Mode",
-            "type": "string"
-          },
           "model_name": {
             "anyOf": [
               {
@@ -867,24 +843,6 @@
             ],
             "description": "Embedding variant (defaults to server config)",
             "title": "Model Name"
-          },
-          "vectors": {
-            "anyOf": [
-              {
-                "items": {
-                  "items": {
-                    "type": "number"
-                  },
-                  "type": "array"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "client_vectors: 1280-d vectors",
-            "title": "Vectors"
           }
         },
         "title": "EmbedRequest",
@@ -952,73 +910,6 @@
           "taxon_id"
         ],
         "title": "INatAddTaxonBody",
-        "type": "object"
-      },
-      "INatBatchPollRequest": {
-        "description": "Request to poll multiple observation IDs.",
-        "properties": {
-          "observation_ids": {
-            "description": "Up to 200 observation IDs",
-            "items": {
-              "type": "integer"
-            },
-            "maxItems": 200,
-            "title": "Observation Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "observation_ids"
-        ],
-        "title": "INatBatchPollRequest",
-        "type": "object"
-      },
-      "INatCreateObservation": {
-        "description": "Request to create an iNaturalist observation.",
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "geoprivacy": {
-            "default": "obscured",
-            "description": "'open', 'obscured', or 'private'",
-            "title": "Geoprivacy",
-            "type": "string"
-          },
-          "latitude": {
-            "title": "Latitude",
-            "type": "number"
-          },
-          "longitude": {
-            "title": "Longitude",
-            "type": "number"
-          },
-          "observed_on": {
-            "description": "Date observed (YYYY-MM-DD)",
-            "title": "Observed On",
-            "type": "string"
-          },
-          "species_guess": {
-            "description": "Initial species ID from AI model",
-            "title": "Species Guess",
-            "type": "string"
-          }
-        },
-        "required": [
-          "species_guess",
-          "latitude",
-          "longitude",
-          "observed_on"
-        ],
-        "title": "INatCreateObservation",
         "type": "object"
       },
       "INatPublishRequest": {
@@ -2298,47 +2189,6 @@
         ]
       }
     },
-    "/api/brain/backup": {
-      "post": {
-        "description": "Vector-store DR. Retained for compatibility; a no-op now that embeddings live\nin Postgres (pgvector) under Supabase PITR \u2014 the job completes with nothing to do.",
-        "operationId": "backup_embeddings_endpoint_api_brain_backup_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": true,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Backup Embeddings Endpoint",
-        "tags": [
-          "brain"
-        ]
-      }
-    },
     "/api/brain/clusters/multi": {
       "post": {
         "description": "Aggregate clusters across multiple deployments.\n\nReturns clusters from each deployment's latest completed embedding run,\ngrouped by model variant (ViT-H vs ViT-S are separate vector spaces).\nOptionally filters member media by cluster_confidence >= min_confidence.\nOn Lambda, a selection over ``MULTI_CLUSTER_MAX_PHOTOS`` photos answers ``TOO_MANY_PHOTOS``.",
@@ -2677,7 +2527,7 @@
     },
     "/api/brain/embed/{deployment_id}": {
       "post": {
-        "description": "Embed + cluster a deployment. Server mode enqueues a GPU job.",
+        "description": "Embed + cluster a deployment: enqueues a GPU job.",
         "operationId": "embed_deployment_api_brain_embed__deployment_id__post",
         "parameters": [
           {
@@ -2787,56 +2637,6 @@
           }
         },
         "summary": "Embedding Runs",
-        "tags": [
-          "brain"
-        ]
-      }
-    },
-    "/api/brain/outliers/{deployment_id}": {
-      "get": {
-        "description": "HDBSCAN-rejected images (candidate expert-review queue).",
-        "operationId": "list_outliers_api_brain_outliers__deployment_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "deployment_id",
-            "required": true,
-            "schema": {
-              "title": "Deployment Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": true,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Outliers",
         "tags": [
           "brain"
         ]
@@ -4107,138 +3907,6 @@
           }
         },
         "summary": "Inat Disconnect",
-        "tags": [
-          "inaturalist"
-        ]
-      }
-    },
-    "/api/inat/observations": {
-      "post": {
-        "description": "Create an iNaturalist observation.\n\nUses the Wildlife Watcher AI model's prediction as the species_guess.\nDefault geoprivacy is 'obscured' to protect sensitive locations.",
-        "operationId": "create_inat_observation_api_inat_observations_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": true,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/INatCreateObservation"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Inat Observation",
-        "tags": [
-          "inaturalist"
-        ]
-      }
-    },
-    "/api/inat/observations/poll": {
-      "post": {
-        "description": "Batch poll identification status for multiple observations.",
-        "operationId": "batch_poll_inat_observations_api_inat_observations_poll_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/INatBatchPollRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Batch Poll Inat Observations",
-        "tags": [
-          "inaturalist"
-        ]
-      }
-    },
-    "/api/inat/observations/{observation_id}/status": {
-      "get": {
-        "description": "Poll identification status for an iNat observation.\n\nThis is a public query \u2014 no auth required for public observations.",
-        "operationId": "get_inat_observation_status_api_inat_observations__observation_id__status_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "observation_id",
-            "required": true,
-            "schema": {
-              "title": "Observation Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Inat Observation Status",
         "tags": [
           "inaturalist"
         ]

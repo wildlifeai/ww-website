@@ -226,7 +226,7 @@ A **fresh container only has the env you explicitly set** — feature flags and 
 | Var | Enables |
 |-----|---------|
 | `FF_INAT_ENABLED` + `INAT_TOKEN_KEY` (the optional OAuth app adds `INAT_CLIENT_ID`, `INAT_CLIENT_SECRET`, `INAT_REDIRECT_URI`) | iNaturalist publish and sync, on the API only. Steps: [iNaturalist](#inaturalist). |
-| `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` / `SENDGRID_API_KEY` / `ACS_CONNECTION_STRING` | Notification email. |
+| `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` / `SENDGRID_API_KEY` | Notification email. |
 | `SENTRY_DSN`, `LOG_LEVEL` | Error tracking / log verbosity. |
 
 > **Quick audit** of a container's current env:
@@ -457,8 +457,8 @@ vector database.
    `qdrant-client` dependency are gone.
 3. Each row is stamped with **`embedding_model`** and the RPC **filters on it at read time**
    (`WHERE embedding_model = $1`, plus a `CASE` guard on `<=>`) so a model/weights change can't mix
-   incompatible vector dims. DR is automatic — the vectors are a Postgres table under Supabase PITR, so
-   the `/api/brain/backup` job is now a **no-op**.
+   incompatible vector dims. DR is automatic: the vectors are a Postgres table under Supabase PITR, so
+   there is no separate backup job.
 
 > The heavy ML inference (DINOv3/SpeciesNet on GPU) is a separate concern. On AWS, dev and
 > production, it runs as REANNZ batches ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)), on
