@@ -1083,7 +1083,7 @@ async def annotate_deployments_job(
 
 
 async def upload_drive_images_job(job_id: str, payload: dict):
-    """Upload analysed images to Google Drive.
+    """Archive the uploaded originals: to S3 on AWS, to Google Drive on a local backend or the Azure rollback.
 
     Emits structured ``ProgressEvent``\\s throughout so the frontend can
     render deterministic progress (no string parsing).  Runs through
@@ -1162,7 +1162,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                         )
                         last_event_ts = time.monotonic()
 
-        # ── Phase 1: DOWNLOAD from Azure Storage ─────────────
+        # ── Phase 1: DOWNLOAD from temporary storage ─────────────
         await start_phase(job_id, ProgressPhase.DOWNLOAD)
 
         files_with_bytes = []
@@ -1192,7 +1192,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                             total=total_files,
                             file_index=idx + 1,
                             filename=entry["filename"],
-                            message=f"📥 Loaded image {download_completed}/{total_files} from Azure Storage ✓",
+                            message=f"📥 Loaded image {download_completed}/{total_files} from temporary storage ✓",
                         ),
                     )
                 else:
@@ -1253,7 +1253,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 job_id,
                 status=JobStatus.FAILED,
                 error="No files could be downloaded from storage",
-                message="Failed: could not download any files from Azure Storage.",
+                message="Failed: could not download any files from temporary storage.",
             )
             return
 
@@ -1764,7 +1764,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             job_id,
             status=JobStatus.FAILED,
             error=str(e),
-            message=f"❌ Failed to upload to Google Drive: {str(e)}",
+            message=f"❌ Failed to save the images to storage: {str(e)}",
         )
         logger.error(
             "job_failed",
