@@ -1,25 +1,6 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Integration tests for routers — health check and basic endpoint validation.
-
-Tests that require Redis are marked with @pytest.mark.skipif to gracefully
-degrade when Redis is not available (local dev without Docker).
-"""
-
-import pytest
-
-_redis_available = False
-try:
-    import redis as _redis_sync
-
-    _r = _redis_sync.Redis.from_url("redis://localhost:6379")
-    _r.ping()
-    _redis_available = True
-    _r.close()
-except Exception:
-    pass
-
-needs_redis = pytest.mark.skipif(not _redis_available, reason="Redis not available")
+"""Integration tests for routers: health check and basic endpoint validation."""
 
 
 def test_health_check(client):
@@ -46,14 +27,15 @@ def test_openapi_schema_valid(client):
     assert "/api/jobs/{job_id}" in schema["paths"]
 
 
-@needs_redis
-def test_job_not_found(client):
+def test_job_not_found(client, monkeypatch):
     """GET /api/jobs/{unknown_id} should return 404 (for an authenticated caller)."""
     from types import SimpleNamespace
 
     from app.dependencies import get_current_user
+    from app.jobs import store
     from app.main import app
 
+    monkeypatch.setattr(store, "_hydrate_from_supabase", lambda job_id: None)
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id="test-user", email="t@ww.ai")
     try:
         response = client.get("/api/jobs/nonexistent-job-id")
@@ -68,13 +50,16 @@ def test_job_status_requires_auth(client):
     assert response.status_code in (401, 403, 422)  # missing/invalid Authorization header
 
 
-@needs_redis
-def test_sscma_catalog(client):
+def test_sscma_catalog(client, monkeypatch):
     """GET /api/models/sscma/catalog should return 200 with data array."""
+
+    async def _catalog():
+        return [{"uuid": "m1"}]
+
+    monkeypatch.setattr("app.routers.models.get_sscma_catalog", _catalog)
     response = client.get("/api/models/sscma/catalog")
     assert response.status_code == 200
-    body = response.json()
-    assert "data" in body
+    assert response.json()["data"] == [{"uuid": "m1"}]
 
 
 def test_unhandled_exception_returns_cors_headers():

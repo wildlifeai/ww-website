@@ -2,7 +2,15 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../config/supabase'
 import { apiClient } from '../lib/apiClient'
 import { nextAuthUser } from '../lib/authUser'
+import { clearLocalPreviews } from '../lib/localPreviewStore'
 import type { User } from '@supabase/supabase-js'
+
+// One listener for the app, not one per useAuth caller. Every way out arrives as SIGNED_OUT: the
+// account menu, Exit demo, another tab, and a session that can no longer refresh. It revokes this
+// tab's upload previews, which otherwise pin each photo in memory until the tab closes (#558).
+supabase.auth.onAuthStateChange((event) => {
+  if (event === 'SIGNED_OUT') clearLocalPreviews()
+})
 
 /** Mint a session for the shared read-only demo account and sign in.
  *

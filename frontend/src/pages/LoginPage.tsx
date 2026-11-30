@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Auth } from '@supabase/auth-ui-react'
-import { ThemeSupa } from '@supabase/auth-ui-shared'
 import { supabase } from '../config/supabase'
 import { useAuth } from '../hooks/useAuth'
 import { DemoLoginButton } from '../components/common/DemoLoginButton'
-import { MIN_PASSWORD_LENGTH, signUpMetadata, signUpProblem, type SignUpFields } from '../lib/signUp'
+import { MIN_PASSWORD_LENGTH, createAccount, signUpProblem, type SignUpFields } from '../lib/signUp'
+import { sendPasswordReset, signInWithEmail, signInWithGoogleRedirect, signInWithGoogleToken } from '../lib/signIn'
 import { loadGoogleIdentity, newNonce } from '../lib/googleIdentity'
 import { usePageMeta } from '../lib/pageMeta'
 import { returnPath } from '../lib/returnPath'
 
 /**
- * Log in (/login) and create an account (/signup), by email or with Google (#116, #187).
+ * Log in (/login) and create an account (/signup), by email or with Google (#116, #187), and ask
+ * for a password reset link. The forms are the site's own over supabase-js (#565): the calls are
+ * in lib/signIn.ts and lib/signUp.ts, and the messages are Supabase's own.
  *
  * Google sign-in uses Google's own button when VITE_GOOGLE_CLIENT_ID is set, so the consent
  * screen names this site rather than the Supabase project's domain (lib/googleIdentity.ts);
@@ -51,14 +52,7 @@ export function LoginPage({ mode = 'sign_in' }: { mode?: 'sign_in' | 'sign_up' }
           <p style={{ fontSize: '0.8125rem', opacity: 0.75, margin: '0 0 1rem' }}>
             Signed up with Google? You have no password: use Continue with Google, or set one here.
           </p>
-          <Auth
-            supabaseClient={supabase}
-            appearance={AUTH_APPEARANCE}
-            providers={[]}
-            redirectTo={siteUrl + '/reset-password'}
-            view="forgotten_password"
-            showLinks={false}
-          />
+          <ForgottenPasswordForm redirectTo={siteUrl + '/reset-password'} />
           <div style={{ textAlign: 'center', marginTop: '1rem' }}>
             <button type="button" onClick={() => setForgotten(false)} style={LINK_BUTTON}>Back to log in</button>
           </div>
@@ -71,14 +65,7 @@ export function LoginPage({ mode = 'sign_in' }: { mode?: 'sign_in' | 'sign_up' }
             <SignUpForm redirectTo={siteUrl + '/'} />
           ) : (
             <>
-              <Auth
-                supabaseClient={supabase}
-                appearance={AUTH_APPEARANCE}
-                providers={[]}
-                redirectTo={siteUrl + '/'}
-                view="sign_in"
-                showLinks={false}
-              />
+              <SignInForm />
               <div style={{ textAlign: 'center', marginTop: '0.5rem' }}>
                 <button type="button" onClick={() => setForgotten(true)} style={LINK_BUTTON}>Forgot your password?</button>
               </div>
@@ -127,9 +114,7 @@ function GoogleIdentityButton({ clientId, text }: { clientId: string; text: 'sig
           nonce: nonce.hashed,
           ux_mode: 'popup',
           callback: ({ credential }) => {
-            supabase.auth
-              .signInWithIdToken({ provider: 'google', token: credential, nonce: nonce.raw })
-              .then(({ error: err }) => setError(err ? err.message : null))
+            signInWithGoogleToken(supabase, credential, nonce.raw).then(setError)
           },
         })
         // 336 px fills the card: 400 px wide less 2rem padding each side.
@@ -156,9 +141,7 @@ function GoogleRedirectButton({ redirectTo }: { redirectTo: string }) {
     setBusy(true)
     setError(null)
     try {
-      // Leaves the page for Google on success; only a refusal comes back here.
-      const { error: err } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } })
-      if (err) setError(err.message)
+      setError(await signInWithGoogleRedirect(supabase, redirectTo))
     } finally {
       setBusy(false)
     }
@@ -180,6 +163,82 @@ function GoogleRedirectButton({ redirectTo }: { redirectTo: string }) {
   )
 }
 
+/** Email and password. On success the session arrives and the page moves on (useAuth). */
+function SignInForm() {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      setError(await signInWithEmail(supabase, email, password))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} style={FORM}>
+      <label style={FIELD}>
+        Email
+        <input type="email" name="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" style={INPUT} />
+      </label>
+      <label style={FIELD}>
+        Password
+        <input type="password" name="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" style={INPUT} />
+      </label>
+      {error && <p role="alert" style={ERROR_TEXT}>{error}</p>}
+      <button type="submit" className="btn" disabled={busy} style={SUBMIT}>
+        {busy ? 'Signing in…' : 'Sign in'}
+      </button>
+    </form>
+  )
+}
+
+/** Emails a link to /reset-password; the form stays, so the visitor can send it again. */
+function ForgottenPasswordForm({ redirectTo }: { redirectTo: string }) {
+  const [email, setEmail] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [sent, setSent] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const emailInput = useRef<HTMLInputElement>(null)
+
+  // The button that opened this form is gone, so focus moves to its one field.
+  useEffect(() => { emailInput.current?.focus() }, [])
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    setSent(false)
+    try {
+      const err = await sendPasswordReset(supabase, email, redirectTo)
+      setError(err)
+      setSent(!err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form onSubmit={submit} style={FORM}>
+      <label style={FIELD}>
+        Email
+        <input ref={emailInput} type="email" name="email" value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" style={INPUT} />
+      </label>
+      {sent && <p role="status" style={NOTICE_TEXT}>Check your email for the password reset link.</p>}
+      {error && <p role="alert" style={ERROR_TEXT}>{error}</p>}
+      <button type="submit" className="btn" disabled={busy} style={SUBMIT}>
+        {busy ? 'Sending reset instructions…' : 'Send reset password instructions'}
+      </button>
+    </form>
+  )
+}
+
 function SignUpForm({ redirectTo }: { redirectTo: string }) {
   const [fields, setFields] = useState<SignUpFields>({ firstName: '', lastName: '', email: '', password: '' })
   const [error, setError] = useState<string | null>(null)
@@ -193,15 +252,9 @@ function SignUpForm({ redirectTo }: { redirectTo: string }) {
     setBusy(true)
     setError(null)
     try {
-      const { data, error: err } = await supabase.auth.signUp({
-        email: fields.email.trim(),
-        password: fields.password,
-        options: { data: signUpMetadata(fields), emailRedirectTo: redirectTo },
-      })
-      if (err) { setError(err.message); return }
-      // With email confirmation on there is no session yet: the user confirms, then lands back
-      // here signed in. With it off, the session arrives now and the page redirects home.
-      if (!data.session) setSentTo(fields.email.trim())
+      const { error: err, confirm } = await createAccount(supabase, fields, redirectTo)
+      if (err) { setError(err); return }
+      if (confirm) setSentTo(fields.email.trim())
     } finally {
       setBusy(false)
     }
@@ -222,7 +275,7 @@ function SignUpForm({ redirectTo }: { redirectTo: string }) {
   }
 
   return (
-    <form onSubmit={submit} noValidate style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+    <form onSubmit={submit} noValidate style={FORM}>
       <div style={{ display: 'flex', gap: '0.75rem' }}>
         <label style={FIELD}>First name<input {...field('firstName')} autoComplete="given-name" style={INPUT} /></label>
         <label style={FIELD}>Last name<input {...field('lastName')} autoComplete="family-name" style={INPUT} /></label>
@@ -234,7 +287,7 @@ function SignUpForm({ redirectTo }: { redirectTo: string }) {
         <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>At least {MIN_PASSWORD_LENGTH} characters.</span>
       </label>
       {error && <p role="alert" style={ERROR_TEXT}>{error}</p>}
-      <button type="submit" className="btn" disabled={busy} style={{ padding: '0.6rem 1rem' }}>
+      <button type="submit" className="btn" disabled={busy} style={SUBMIT}>
         {busy ? 'Creating your account…' : 'Create account'}
       </button>
     </form>
@@ -251,31 +304,6 @@ function Divider() {
   )
 }
 
-/**
- * The Auth UI follows the OS colour scheme through the site's own tokens (UI audit 05 #17):
- * its colours are CSS values, so var() resolves against index.css in light and dark alike.
- * ThemeSupa's defaults fail WCAG AA here: white on its #3fcf8e brand button is 2:1 and its
- * #7e7e7e labels 3.9:1 on --surface (#212). The brand stays the light-mode primary in both
- * schemes, since white on the dark-mode primary is under 3:1; 6.5:1 with white text.
- */
-const AUTH_APPEARANCE = {
-  theme: ThemeSupa,
-  variables: {
-    default: {
-      colors: {
-        brand: '#006e1c',
-        brandAccent: '#005a17',
-        inputText: 'var(--text-color)',
-        inputLabelText: 'var(--text-muted)',
-        inputBorder: 'var(--border)',
-        inputBackground: 'var(--bg-color)',
-        dividerBackground: 'var(--border)',
-        anchorTextColor: 'var(--text-muted)',
-      },
-    },
-  },
-}
-
 const LINK_BUTTON: React.CSSProperties = {
   background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer',
   fontSize: '0.875rem', textDecoration: 'underline', padding: '0.25rem',
@@ -285,9 +313,12 @@ const GOOGLE_BUTTON: React.CSSProperties = {
   padding: '0.6rem 1rem', fontSize: '0.9375rem', fontWeight: 500, cursor: 'pointer',
   background: '#fff', color: '#1f1f1f', border: '1px solid #dadce0', borderRadius: 'var(--radius)',
 }
+const FORM: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.75rem' }
+const SUBMIT: React.CSSProperties = { padding: '0.6rem 1rem' }
 const FIELD: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.3rem', fontSize: '0.875rem', fontWeight: 500, flex: 1 }
 const INPUT: React.CSSProperties = {
   padding: '0.5rem 0.625rem', borderRadius: 'var(--radius)', border: '1px solid var(--border)',
   backgroundColor: 'var(--bg-color)', color: 'var(--text-color)', fontSize: '0.875rem', boxSizing: 'border-box', width: '100%',
 }
 const ERROR_TEXT: React.CSSProperties = { color: 'var(--error)', fontSize: '0.8125rem', margin: '0.5rem 0 0' }
+const NOTICE_TEXT: React.CSSProperties = { fontSize: '0.875rem', lineHeight: 1.5, margin: '0.5rem 0 0' }

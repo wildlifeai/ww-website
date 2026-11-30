@@ -18,7 +18,8 @@ ww-backend's schema is caught here and not in production. ``COLUMNS`` lists the 
 each table the API reads, from ww-backend dev's supabase/schema.sql (10 Oct 2026; the cluster
 and observation provenance columns 25 Oct 2026; ``embedding_runs``, observation_events and
 annotation_runs 22 Nov 2026; deployment_moves 26 Nov 2026; media file_name, file_mediatype
-and uploaded_by 27 Nov 2026; media file_hash 1 Dec 2026). ``like`` takes ``%`` and ``_``.
+and uploaded_by 27 Nov 2026; the observation columns the pipeline steps write and media file_hash
+1 Dec 2026). ``like`` takes ``%`` and ``_``.
 """
 
 from __future__ import annotations
@@ -85,6 +86,10 @@ COLUMNS = {
         "bbox_w",
         "bbox_h",
         "crop_url",
+        # What the pipeline steps write and read back (35_observations.sql, 1 Dec 2026, #531).
+        "source_model_version",
+        "classifier_category",
+        "observation_comments",
     },
     "observation_events": {
         "id",

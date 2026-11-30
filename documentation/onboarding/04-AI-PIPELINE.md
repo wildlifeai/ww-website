@@ -99,7 +99,10 @@ media that **don't already have a cloud `source_type='ai'` observation**, so re-
 re-uploading) a deployment processes only the *new* images. Camera AI rows (`ai_origin='edge'`)
 don't count: they are reflected before the pipeline runs, on the upload job and in
 `auto_annotate_deployments` alike (#161). The manual endpoint accepts `only_unannotated=false`
-to force a full re-run. Each run records an `annotation_runs` row (steps, threshold, observation
+to force a full re-run. A later try of a REANNZ results part's ingest is the exception: it keeps
+out only the photos a person has ruled on
+([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)).
+Each run records an `annotation_runs` row (steps, threshold, observation
 count, `created_by`) for provenance. Every read pages past PostgREST's 1,000-row cap.
 
 **A human verdict is final (#284).** A photo with a live `human_reviewed`, `expert_reviewed` or

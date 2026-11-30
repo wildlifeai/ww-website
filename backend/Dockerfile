@@ -19,7 +19,7 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--worker
 
 # --- Dev target (base + test tooling + heavy ML so local in-process embedding works) ---
 FROM base AS dev
-COPY requirements-dev.txt requirements-ml.txt ./
+COPY requirements-dev.txt requirements-ml.txt requirements-lambda.txt ./
 RUN pip install --no-cache-dir -r requirements-dev.txt -r requirements-ml.txt
 # OpenCV (pulled in by speciesnet/yolov5) loads these system libs at runtime —
 # without them inference fails with e.g. `libxcb.so.1: cannot open shared object file`.
@@ -33,7 +33,8 @@ CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload
 # Runs the ARQ worker that processes embedding/inference jobs off the lean API.
 # Activating offload also requires Redis + switching enqueue to ARQ (see jobs/worker.py).
 FROM base AS worker
-COPY requirements-ml.txt .
+# requirements-ml.txt includes requirements-lambda.txt (-r), so both files are copied.
+COPY requirements-ml.txt requirements-lambda.txt ./
 RUN pip install --no-cache-dir -r requirements-ml.txt
 # OpenCV system libs (see dev target) — required for speciesnet/yolov5 inference.
 # After pip so it doesn't invalidate the ML pip layer cache.

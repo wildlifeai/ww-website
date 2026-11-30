@@ -7,6 +7,8 @@ GPU jobs dispatched under ``WORKER_BACKEND=lambda`` wait in ``api_jobs`` with a
 :func:`pending_summary`, its Slurm job takes work with :func:`claim`, reports with
 :func:`heartbeat`, uploads results parts (:func:`part_target`, :func:`store_part`),
 announces each (:func:`part_complete`, which starts ingest) and ends with :func:`finish`.
+It asks for more until :func:`lease_answer` says nothing more can come, which waits for the
+groupings its own annotate jobs queue once ingested (#572).
 
 State lives where no stale copy can overwrite it:
 
@@ -65,6 +67,15 @@ logger = structlog.get_logger()
 
 # Seconds of L4 time budgeted per photo for the Slurm --time (twice the measured 1.5 s).
 SECONDS_PER_PHOTO_BUDGET = 3
+# The grouping an annotate job queues when it is finalised runs in the same Slurm job (#572), so
+# the --time also covers the last part's ingest, at up to 12 s a photo with Gemini presence
+# (BATCH_PART_MAX_PHOTOS), and DINOv3 on the job's deployments, at twice the measured 0.6 s a
+# photo (57 photos in 34 s on one L4, 2026-11-21).
+INGEST_SECONDS_PER_PHOTO_BUDGET = 12
+EMBED_SECONDS_PER_PHOTO_BUDGET = 1.2
+# How often the cluster asks again while a job it ran still has to queue its grouping. A pace
+# only: the cluster stops asking when the API answers that nothing more can come.
+GROUPING_RETRY_SECONDS = 30
 PART_UPLOAD_TTL_SECONDS = 900
 PART_CONTENT_TYPE = "application/gzip"
 # Photos in one items page. A presigned item is 1.5 to 3 KB, most of it the Lambda role's
@@ -164,6 +175,18 @@ def _estimate_photos(dispatch: dict) -> int:
     return _count_media(_job_deployments(dispatch))
 
 
+def queues_grouping(dispatch: dict) -> bool:
+    """Finalising this batch job queues more GPU work: an annotate job's grouping (``jobs/ingest._finalize_annotate``)."""
+    return dispatch.get("kind") == "annotate" and settings.FF_WILDLIFE_BRAIN_ENABLED
+
+
+def _grouping_seconds(dispatches: list[dict]) -> float:
+    """Slurm time for the groupings these jobs queue once finalised: the last part's ingest, then
+    DINOv3 on every photo of their deployments (an upper bound on the crops). Blocking."""
+    photos = sum(_count_media(_job_deployments(d)) for d in dispatches if queues_grouping(d))
+    return settings.BATCH_PART_MAX_PHOTOS * INGEST_SECONDS_PER_PHOTO_BUDGET + photos * EMBED_SECONDS_PER_PHOTO_BUDGET if photos else 0.0
+
+
 async def pending_summary() -> dict:
     """What the cron needs: whether to submit a Slurm job, which image, and for how long."""
 
@@ -174,7 +197,8 @@ async def pending_summary() -> dict:
         oldest = min((str((r.get("job_data") or {}).get("dispatch", {}).get("queued_at") or "") for r in rows), default="")
         oldest_minutes = (now - datetime.fromisoformat(oldest)).total_seconds() / 60 if oldest else 0.0
         submit = bool(rows) and (photos >= settings.BATCH_MIN_PHOTOS or oldest_minutes >= settings.BATCH_MAX_WAIT_MINUTES)
-        minutes = 10 + math.ceil(photos * SECONDS_PER_PHOTO_BUDGET / 60)
+        grouping = _grouping_seconds([(r.get("job_data") or {}).get("dispatch") or {} for r in rows])
+        minutes = 10 + math.ceil((photos * SECONDS_PER_PHOTO_BUDGET + grouping) / 60)
         return {
             "jobs": len(rows),
             "photos": photos,
@@ -394,6 +418,54 @@ async def _complete_empty(job_id: str, dispatch: dict) -> None:
     """A batch job with no photos left: close it as its in-process run would have."""
     message = "No new photos to analyse" if dispatch.get("kind") == "annotate" else "No crops to embed"
     await patch_job_data(job_id, {"progress": 1.0, "message": message}, status=JobStatus.COMPLETED)
+
+
+def _slurm_job_rows(slurm_job_id: str) -> list[dict]:
+    """Jobs leased in the Slurm job ``slurm_job_id`` and not finished. Blocking."""
+    resp = (
+        create_service_client()
+        .table("api_jobs")
+        .select("id, job_data")
+        .eq("status", JobStatus.PROCESSING.value)
+        .eq("job_data->lease->>slurm_job_id", slurm_job_id)
+        .execute()
+    )
+    return rows_of(resp)
+
+
+async def awaiting_grouping(slurm_job_id: str) -> list[str]:
+    """Jobs the Slurm job reported done whose grouping is still to be queued: not finalised yet (#572).
+
+    Finalising queues the grouping before it marks the job complete (``jobs/ingest._finalize_annotate``),
+    so a job that has left this list has its grouping in the queue already.
+    """
+    if not slurm_job_id or not settings.FF_WILDLIFE_BRAIN_ENABLED:
+        return []
+    awaiting: list[str] = []
+    for row in await asyncio.to_thread(_slurm_job_rows, slurm_job_id):
+        jd = row.get("job_data") or {}
+        lease_id = str((jd.get("lease") or {}).get("id") or "")
+        if queues_grouping(jd.get("dispatch") or {}) and lease_id and await object_store.object_exists(done_key(lease_id, row["id"])):
+            awaiting.append(row["id"])
+    return awaiting
+
+
+async def lease_answer(max_photos: Optional[int] = None, slurm_job_id: str = "", paged: bool = False) -> dict:
+    """``POST /api/worker/lease``: a manifest (:func:`claim`); ``lease_id`` null with ``awaiting`` and
+    ``retry_after_seconds`` while a job this Slurm job ran is still to queue its grouping; else
+    ``{"lease_id": None}``, nothing more can come.
+
+    The jobs are read before the queue: a job finalised in between has queued its grouping
+    already, so :func:`claim` finds it, and a bare null never leaves a grouping behind.
+    """
+    awaiting = await awaiting_grouping(slurm_job_id)
+    manifest = await claim(max_photos, slurm_job_id, paged=paged)
+    if manifest:
+        return manifest
+    if awaiting:
+        logger.info("batch_lease_awaits_grouping", slurm_job_id=slurm_job_id, jobs=awaiting)
+        return {"lease_id": None, "awaiting": awaiting, "retry_after_seconds": GROUPING_RETRY_SECONDS}
+    return {"lease_id": None}
 
 
 # ── a live lease ─────────────────────────────────────────────────────

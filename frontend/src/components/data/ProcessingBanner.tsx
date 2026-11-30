@@ -5,12 +5,13 @@
 // upload or AI run is still processing a deployment the user is looking at, the grid would
 // otherwise show empty cards with no reason. Driven by the user's active jobs (GET /api/jobs),
 // intersected with the deployments currently in view. A run that only makes thumbnails (an
-// upload without the AI, or a Retry) says so, not that the AI is analysing, and an AI run that
-// waits for the next GPU run (AWS, `batch_wait`) says that, not "Analysing 0%".
+// upload without the AI, or a Retry) says so, not that the AI is analysing, and work that
+// waits for the next GPU run (AWS, `batch_wait`) says that, not "Analysing 0%", naming it by
+// kind: AI analysis, the Wildlife Brain's grouping, or both (#574).
 import { Link } from 'react-router-dom'
 import { ChartColumn, Clock, RefreshCw } from 'lucide-react'
 import { useJobsList } from '../../hooks/useJobs'
-import { batchWaitText } from '../../lib/batchWait'
+import { batchWaitText, waitingWork } from '../../lib/batchWait'
 import { onlyMakingThumbnails } from '../../lib/thumbnailRetry'
 import { Banner, BannerProgress } from '../ui/Banner'
 import { SMALL_BTN } from './gridStyles'
@@ -31,7 +32,9 @@ export function ProcessingBanner({ deployments }: { deployments: readonly { id: 
   const isOne = depIds.length === 1
   // A job waiting for the GPU run has not started, so its 0% is no progress: only running jobs count.
   const running = active.filter(j => !j.batch_wait)
-  const wait = active.find(j => j.batch_wait)?.batch_wait ?? null
+  const waiting = active.filter(j => j.batch_wait)
+  const wait = waiting[0]?.batch_wait ?? null
+  const { work, after, then } = waitingWork(waiting)
   // Progress from the active AI job(s) (now reported per-deployment); the analysing job carries it.
   const pct = Math.round(Math.max(0, ...running.map(j => j.progress ?? 0)) * 100)
   // Insights takes the deployment parameter once per deployment.
@@ -40,8 +43,8 @@ export function ProcessingBanner({ deployments }: { deployments: readonly { id: 
   if (running.length === 0 && wait) {
     return (
       <Banner tone="info" icon={Clock}>
-        <strong>{batchWaitText(wait)}</strong>: AI analysis of {isOne ? 'deployment ' : 'deployments '}
-        <strong>{shown}</strong>. The photos are uploaded; their labels appear after the run.
+        <strong>{batchWaitText(wait)}</strong>: {work} of {isOne ? 'deployment ' : 'deployments '}
+        <strong>{shown}</strong>. {after}
       </Banner>
     )
   }
@@ -51,7 +54,7 @@ export function ProcessingBanner({ deployments }: { deployments: readonly { id: 
       <Banner tone="info" icon={RefreshCw} footer={<BannerProgress pct={pct} />}>
         <strong>Making thumbnails {pct}%</strong>: {isOne ? 'deployment ' : 'deployments '}
         <strong>{shown}</strong>. The photos appear as they are ready.
-        {wait && ' AI analysis then waits for the next GPU run.'}
+        {wait && ` ${then}`}
       </Banner>
     )
   }

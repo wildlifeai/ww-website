@@ -1,7 +1,7 @@
 # Backend architecture, security and feature flags
 
-The layering rule, the async job system, where secrets may live, and how unfinished work is
-gated.
+The layering rule, the async job system, logging, where secrets may live, and how unfinished
+work is gated.
 
 ## Backend Architecture Invariant
 
@@ -153,6 +153,18 @@ Live infrastructure detail: `documentation/resources/cloud-infrastructure.md`. E
 history**. Read it for *why*, never as a description of current behaviour.
 
 
+## Logging
+
+Each entry point (`main.py`, `jobs/worker.py`, `jobs/batch_infer.main`) calls
+`logging_setup.configure_logging()` once at startup; its docstring says what goes where. A new
+entry point calls it too, or it prints every debug event in structlog's development format.
+
+* The tick's Embedded Metric Format line (`lambda_events.emf_line`) is printed, never logged, so
+  it stays the bare JSON object CloudWatch reads as the `batch-queue-stuck` alarm's metric.
+* `LOG_LEVEL` drops quieter events before any processor runs, `capture_logs` included, so
+  `tests/conftest.py` sets it to `debug`; a test that asserts a debug event relies on that.
+
+
 ## Security Invariant
 
 The rule for `SUPABASE_SERVICE_ROLE_KEY` and secrets is in
@@ -187,5 +199,8 @@ itself with `app/authz.py` (levels and status codes:
 
 The rule, and where an AI flag must be set, is in [AGENTS.md](../../../AGENTS.md#non-negotiables).
 A flag is an `FF_*` setting in `backend/app/config.py`, off by default for unfinished work, and a
-route whose flag is off answers `FEATURE_DISABLED` instead of running (the website side is in
-[frontend.md](frontend.md)).
+route whose flag is off answers `feature_disabled(req_id, message)` (`schemas/common.py`, HTTP 200
+with `FEATURE_DISABLED`) instead of running (the website side is in [frontend.md](frontend.md)).
+Mount the router whatever the flag says and check the flag in each route, never by leaving the
+router out of `main.py`: an unmounted route answers 404, which the website does not read as off,
+and drops out of `openapi.json`, which is exported with the flags at their defaults (#559).

@@ -32,7 +32,7 @@ The two repos promote **differently**, and that asymmetry is why this is safe:
 | Repo | dev | staging / production |
 |---|---|---|
 | **ww-backend** (schema) | **destructive reset + full reseed** (`db reset --no-seed` then `seed.sql` + `dev/data.sql` + fixtures), which is why the demo Rat model + deployment exist only on dev | **schema-only `supabase db push`**: additive migrations, **no reset, no reseed** ([deploy_cloud_projects.yml](https://github.com/wildlifeai/ww-backend/blob/main/.github/workflows/deploy_cloud_projects.yml)) |
-| **ww-website** (app) | merge to `dev`, then deploy the AWS `ww-dev` stack by hand, or with `deploy-aws.yml` once it is on `main` ([deployment guide](deployment-guide.md#aws-deploy-awsyml)) | a `dev` to `main` release → build + roll `ww-backend` / `ww-embedding-worker` (`.github/workflows/deploy-backend.yml`; there is no staging branch) |
+| **ww-website** (app) | merge to `dev`, then `deploy-aws.yml` on `dev` with target `dev` ([deployment guide](deployment-guide.md#aws-deploy-awsyml)) | a `dev` to `main` release, then `deploy-aws.yml` on `main` with target `prod` (there is no staging branch) |
 
 **Consequences:**
 - The `dual_ai_v0` migration (`observations.ai_origin` + `device_alert_rules`) is
@@ -109,7 +109,7 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
       resolves and `device_alert_rules` exists.
 - [ ] **3. Promote the app to production.** Edge reflection, the badge and the EXIF
       NUL fix are on `main`; a `dev` to `main` release carries anything newer. Confirm
-      API + worker roll.
+      `deploy-aws.yml` with target `prod` ran after it.
 - [ ] **4. Repeat this demo on staging** to validate end-to-end (§8) before prod.
 - [x] **5. Set the feature flag.** On in production: `FF_EDGE_REFLECT_ENABLED` in `/ww/prod/`
       since the move to AWS on 2026-11-29, copied from the Azure API and worker (checked that
@@ -133,13 +133,14 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
 2. Stamp a few JPEGs with `UserComment = "rat: 87; not rat: 13; "` (or use real device
    frames). Upload via `POST /api/exif/parse` with
    `upload_to_drive=true`, `run_ai=true`, `assigned_deployment_id=<demo deployment>`.
-3. The worker (KEDA-woken on `api_jobs`) runs the Cloud pipeline **and** edge reflection.
+3. The upload job on the `cpu` function reflects the edge scores; the REANNZ batch (12:00 and
+   17:00) runs the Cloud models, and the `cpu` function's ingest writes their rows.
 4. **Assert:** `observations` for the deployment contain `ai_origin='edge'` rows (one per
    target label at/above threshold) *beside* the `ai_origin='cloud'` SpeciesNet rows, and
    the annotation panel shows 📟 Camera AI next to ☁ Cloud AI.
 
-> Gotcha checklist if no edge rows appear: `FF_EDGE_REFLECT_ENABLED` on the **worker**
-> (not just the API); the project has a `model_id` with a non-empty `label_map`;
+> Gotcha checklist if no edge rows appear: `FF_EDGE_REFLECT_ENABLED` in `/ww/<env>/`
+> (on the Azure rollback, on the **worker** as well as the API); the project has a `model_id` with a non-empty `label_map`;
 > `media.exif_metadata.user_comment_fields` is populated (needs the §6 NUL fix);
 > the upload used `upload_to_drive=true` (otherwise nothing is persisted).
 
@@ -147,7 +148,8 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
 
 ## 9. Rollback
 
-- **Flag:** set `FF_EDGE_REFLECT_ENABLED=false` (API + worker) — reflection stops; no
+- **Flag:** set `FF_EDGE_REFLECT_ENABLED=false` in `/ww/<env>/` and restart both functions
+  (on the Azure rollback, API + worker): reflection stops; no
   edge rows are written. Existing edge rows are inert (they're normal `ai_reviewed`
   observations and can be filtered by `ai_origin`).
 - **Schema:** the additive column/table are harmless if unused; no rollback needed.

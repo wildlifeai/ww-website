@@ -39,7 +39,7 @@ from app.services.supabase_client import create_service_client
 logger = structlog.get_logger()
 
 # Steps that run a model on the GPU (SpeciesNet's detector and classifier, BioCLIP). The others
-# run on the CPU or call an API, but on the Cloud Run GPU job their seconds are billed too.
+# run on the CPU or call an API; on AWS the REANNZ batch runs only the models (inference_cache).
 GPU_MODEL_STEPS = frozenset({PipelineStepType.SPECIESNET, PipelineStepType.BIOCLIP})
 
 
@@ -113,7 +113,7 @@ def newest_first(media: list[dict]) -> list[dict]:
 
 
 class MediaPreparationStep(PipelineStep):
-    """Generate thumbnail + preview renditions into media_assets (Azure CDN).
+    """Generate thumbnail + preview renditions into media_assets (Supabase Storage CDN).
 
     Runs before SpeciesNet so the UI grid and (later) crops have CDN URLs and
     never hit Google Drive on the hot path. Creates no observations.
@@ -1741,6 +1741,7 @@ def fetch_pipeline_media(
     force: bool = False,
     media_ids: list[str] | None = None,
     sequence_tag: bool = False,
+    resume: bool = False,
 ) -> list[dict]:
     """The media a run of ``steps`` on ``deployment_id`` would touch, with the guards applied.
 
@@ -1759,6 +1760,12 @@ def fetch_pipeline_media(
       media, so a normal run only touches NEW images.
     - **Human verdicts (always, unless force):** skip media a person has ruled on. Each step
       checks again just before it writes (without_human_verdicts).
+    - **Resume (a later try of a REANNZ results part's ingest, #531):** only the human-verdict
+      guard applies. The run chose ``media_ids`` already, and the try it resumes stopped after
+      writing some of their rows (Gemini verdicts as they answer, say), which the other two
+      guards would read as done. Each step skips (Gemini presence) or replaces (SpeciesNet,
+      BioCLIP, evidence fusion) its own rows on a photo, so the photos are finished and no row
+      is written twice.
 
     Every read pages past PostgREST's 1,000-row cap; id breaks ordering ties.
     """
@@ -1767,6 +1774,8 @@ def fetch_pipeline_media(
         PipelineStepType.BIOCLIP: BIOCLIP_VERSION,
     }
     run_versions = [step_versions[s] for s in steps if s in step_versions]
+    if resume and not media_ids:
+        raise ValueError("resume needs the media_ids of the run it resumes")
 
     def _media_query():
         columns = "id, deployment_id, file_path, file_name, file_mediatype, timestamp"
@@ -1782,6 +1791,9 @@ def fetch_pipeline_media(
     rows = read_all(_media_query)
     if force or not rows:
         return rows
+    if resume:
+        held = human_verdict_media_ids(svc, deployment_id=deployment_id)
+        return [m for m in rows if m["id"] not in held]
 
     skip: set[str] = set()
     if run_versions:
@@ -1825,6 +1837,7 @@ async def run_pipeline(
     on_progress: Optional[Callable[[str, int, int], Awaitable[None]]] = None,
     on_start: Optional[Callable[[], Awaitable[None]]] = None,
     wait: bool = True,
+    resume: bool = False,
 ) -> PipelineRunResult:
     """Execute a sequence of pipeline steps on a deployment.
 
@@ -1845,6 +1858,8 @@ async def run_pipeline(
         on_start: Awaited once the run holds the deployment, before it reads the media.
         wait: Wait for a run already on this deployment (default), or raise
             ``PipelineBusyError`` at once.
+        resume: Finish ``media_ids`` for a run whose earlier try stopped part way: only the
+            human-verdict guard applies (:func:`fetch_pipeline_media`).
 
     The lock (``services.locks.exclusive``) spans every process that shares Redis or, with
     no Redis, the database; its docstring has the exact guarantee.
@@ -1869,7 +1884,7 @@ async def run_pipeline(
             if on_start is not None:
                 await on_start()
             return await _run_pipeline_held(
-                deployment_id, steps, confidence_threshold, config, user_id, only_unannotated, force, media_ids, on_step, on_progress
+                deployment_id, steps, confidence_threshold, config, user_id, only_unannotated, force, media_ids, on_step, on_progress, resume
             )
     except LockBusy as exc:
         raise PipelineBusyError(deployment_id) from exc
@@ -1886,6 +1901,7 @@ async def _run_pipeline_held(
     media_ids: list[str] | None,
     on_step: Optional[Callable[[str, int, int], Awaitable[None]]],
     on_progress: Optional[Callable[[str, int, int], Awaitable[None]]],
+    resume: bool = False,
 ) -> PipelineRunResult:
     """The body of :func:`run_pipeline`, run while it holds the deployment."""
     overall_start = time.monotonic()
@@ -1908,7 +1924,7 @@ async def _run_pipeline_held(
 
     # 1. Fetch media for the deployment, applying the guards (fetch_pipeline_media says which).
     media = await asyncio.to_thread(
-        fetch_pipeline_media, svc, deployment_id, steps, only_unannotated=only_unannotated, force=force, media_ids=media_ids
+        fetch_pipeline_media, svc, deployment_id, steps, only_unannotated=only_unannotated, force=force, media_ids=media_ids, resume=resume
     )
 
     if not media:
