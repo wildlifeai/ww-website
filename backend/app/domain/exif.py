@@ -9,7 +9,7 @@ fallback for custom EXIF tags produced by the camera firmware.
 import io
 import re
 import struct
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 import structlog
 
@@ -441,51 +441,6 @@ def _extract_deployment_id(parsed_data: Dict[str, Any]) -> Optional[str]:
         )
         if match:
             return match.group(0)
-
-    return None
-
-
-def match_deployment(
-    exif_data: Dict[str, Any],
-    deployments: List[Dict[str, Any]],
-) -> Optional[Dict[str, Any]]:
-    """Cross-reference EXIF data with deployment records.
-
-    Matches based on:
-    1. deployment_id from custom EXIF tag (exact match)
-    2. GPS proximity (within ~50m) + date overlap
-
-    Returns the best-matching deployment dict, or None.
-    """
-    deployment_id = exif_data.get("deployment_id")
-
-    # Priority 1: exact ID match
-    if deployment_id:
-        for d in deployments:
-            if str(d.get("id", "")).lower() == deployment_id.lower():
-                return d
-
-    # Priority 2: GPS proximity
-    lat = exif_data.get("latitude")
-    lon = exif_data.get("longitude")
-    if lat is not None and lon is not None:
-        best_match = None
-        best_distance = float("inf")
-
-        for d in deployments:
-            d_lat = d.get("latitude")
-            d_lon = d.get("longitude")
-            if d_lat is None or d_lon is None:
-                continue
-
-            # Approximate distance in degrees (~0.0005° ≈ 50m)
-            distance = ((lat - d_lat) ** 2 + (lon - d_lon) ** 2) ** 0.5
-            if distance < 0.0005 and distance < best_distance:
-                best_distance = distance
-                best_match = d
-
-        if best_match:
-            return best_match
 
     return None
 

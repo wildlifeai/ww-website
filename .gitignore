@@ -14,9 +14,6 @@ env/
 .vscode/
 .idea/
 
-# Streamlit
-.streamlit/
-
 # Agent files — PERSONAL configs only.
 # The SHARED agent layer is committed on purpose and must stay committable:
 #   AGENTS.md, CLAUDE.md, .agents/**  (skills, DESIGN.md)

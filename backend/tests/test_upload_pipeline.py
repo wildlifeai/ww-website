@@ -9,6 +9,7 @@ Covers:
   - Input validation (file type, size, required fields)
   - Role-based access control for family creation
   - Idempotency guard in convert_model_job
+  - The processing_log append both model jobs share
   - SHA-256 hash computation
   - Storage path format
   - API response contract
@@ -236,6 +237,23 @@ class TestConvertModelJobIdempotency:
         mock_update_job.assert_called()
         completed_calls = [c for c in mock_update_job.call_args_list if c.kwargs.get("progress") == 1.0]
         assert len(completed_calls) >= 1, "Expected at least one COMPLETED update_job call"
+
+
+class TestAppendModelStatus:
+    async def test_appends_to_the_existing_log(self):
+        """The one ``processing_log`` helper both model jobs use keeps the log and adds an entry."""
+        from app.jobs.definitions import _append_model_status
+
+        client = MagicMock()
+        read = client.table.return_value.select.return_value.eq.return_value.execute
+        read.return_value = MagicMock(data=[{"processing_log": [{"status": "uploaded"}]}])
+
+        await _append_model_status(client, "model-1", "job-1", "failed", error_message="boom", file_type="model")
+
+        payload = client.table.return_value.update.call_args.args[0]
+        assert (payload["status"], payload["error_message"], payload["file_type"]) == ("failed", "boom", "model")
+        assert [e["status"] for e in payload["processing_log"]] == ["uploaded", "failed"]
+        assert (payload["processing_log"][-1]["job_id"], payload["processing_log"][-1]["error"]) == ("job-1", "boom")
 
 
 # ────────────────────────────────────────────────────────────

@@ -1,7 +1,7 @@
 # Backend architecture, security and feature flags
 
-The layering rule, the async job system, where secrets may live, and how unfinished work is
-gated.
+The layering rule, the async job system, logging, where secrets may live, and how unfinished
+work is gated.
 
 ## Backend Architecture Invariant
 
@@ -151,6 +151,18 @@ Rules:
 Live infrastructure detail: `documentation/resources/cloud-infrastructure.md`. Everything under
 `documentation/development reports/_archive/` (including `v2-architecture-plan.md`) is **frozen
 history**. Read it for *why*, never as a description of current behaviour.
+
+
+## Logging
+
+Each entry point (`main.py`, `jobs/worker.py`, `jobs/batch_infer.main`) calls
+`logging_setup.configure_logging()` once at startup; its docstring says what goes where. A new
+entry point calls it too, or it prints every debug event in structlog's development format.
+
+* The tick's Embedded Metric Format line (`lambda_events.emf_line`) is printed, never logged, so
+  it stays the bare JSON object CloudWatch reads as the `batch-queue-stuck` alarm's metric.
+* `LOG_LEVEL` drops quieter events before any processor runs, `capture_logs` included, so
+  `tests/conftest.py` sets it to `debug`; a test that asserts a debug event relies on that.
 
 
 ## Security Invariant

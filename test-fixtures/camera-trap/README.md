@@ -62,19 +62,21 @@ idempotent (`ON CONFLICT` / `IF NOT EXISTS`).
    the seeded deployment, and the **AI/annotation pipeline** runs (SpeciesNet → crop →
    BioCLIP, plus DINOv3 embeddings). Iterate on features against the same data every time.
 
-> The pipeline needs the uploaded images to be hosted (the upload buffers them to
-> Azure/Drive), which `resolve_media` then fetches for the models. That happens
+> The pipeline needs the uploaded images to be hosted (the upload stores them in S3 on cloud
+> dev, or in Azure Blob and Drive for a local backend), which `resolve_media` then fetches for the models. That happens
 > automatically as part of the website upload — nothing to configure.
 
 ---
 
 ## How binding works (EXIF)
 
-`ww-website/backend/app/domain/exif.py → match_deployment` resolves an image to a deployment by:
+`ww-website/backend/app/domain/exif.py` (`parse_exif_from_bytes`, then
+`resolve_deployment_source`) resolves an image to a deployment by:
 
 1. **Exact deployment UUID** from a custom EXIF tag, checked in order
    **`Deployment_ID` (0xF200)** → `UserComment` → `Custom_Data`. ✅ primary, verified.
-2. **GPS proximity** (~50 m) to the deployment coordinates. ⚠️ fallback only — see Notes.
+2. The **`MEDIA/<8-hex>/` folder prefix**, only when the image carries no EXIF id at all (a BMP
+   frame). GPS plays no part.
 
 **Real Wildlife.ai cameras (WW500) already embed the deployment UUID in `Deployment_ID`.**
 That's why the images in `sdcard/` need **no stamping** — they self-bind on upload. The
@@ -191,8 +193,8 @@ deliberately don't.**
 > **Two matching paths are exercised:** (1) the frontend pre-upload check
 > (`AnalyseImages.tsx` → `/api/deployments/validate`) reads the `MEDIA/<8-hex>/` **folder prefix**
 > and surfaces the `not_found` / `no_access` banners — which is why the `MEDIA/<HEX>/` structure is
-> preserved here; (2) the backend `match_deployment` (`domain/exif.py`) binds each image by the full
-> **EXIF UUID**. Both should agree.
+> preserved here; (2) the backend `resolve_deployment_source` (`domain/exif.py`) binds each image
+> by the full **EXIF UUID**. Both should agree.
 
 > **BMP + JPEG both included.** In the device's diagnostic "Save BMP" mode the camera **alternates**
 > one format per frame (even→BMP grayscale-raw, odd→JPG), so a BMP and a JPG are *different* captures,
@@ -243,10 +245,9 @@ ON CONFLICT (id) DO NOTHING;
 
 ## Notes / known issues
 
-- **GPS fallback is unreliable.** `prepare.py` writes GPS as big-endian (`MM`) via `piexif`,
-  but the backend parser (`exif.py _format_value`, the `"<II"` unpack) assumes little-endian, so
-  GPS reads back as `None`. The **UUID path is what matters** and works; fix the parser to honour
-  the detected endianness if you need the proximity fallback.
+- **GPS reads back as `None`.** `prepare.py` writes GPS as big-endian (`MM`) via `piexif`,
+  but the backend parser (`exif.py _format_value`, the `"<II"` unpack) assumes little-endian.
+  Binding uses only the UUID, so this matters only where the GPS itself is read.
 - **Curate a mix** when adding templates: animal frames (SpeciesNet detections), blank frames
   (blank handling), and night/IR frames.
 - `exports/*.json` holds deployment **metadata only** (no secrets) — safe to commit as the

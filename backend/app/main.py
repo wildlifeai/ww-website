@@ -16,6 +16,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.config import settings
+from app.logging_setup import configure_logging
 from app.middleware.logging import LoggingMiddleware
 from app.middleware.rate_limit import limiter
 from app.middleware.request_id import RequestIDMiddleware
@@ -47,6 +48,7 @@ logger = structlog.get_logger()
 
 # The API needs its database; the settings default empty only for the GPU image.
 settings.require_supabase()
+configure_logging()
 
 
 @asynccontextmanager

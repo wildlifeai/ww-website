@@ -1,6 +1,6 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Redis cache-aside pattern.
+"""In-memory cache-aside, per process.
 
 Provides a simple ``cached()`` helper for caching expensive lookups
 (SSCMA catalog, manifest input hashes, etc.) with configurable TTL.
