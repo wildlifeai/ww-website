@@ -31,6 +31,8 @@ from typing import Any, Callable, Optional
 
 import structlog
 
+from app.logging_setup import configure_logging
+
 logger = structlog.get_logger()
 
 DOWNLOAD_CONCURRENCY = 8
@@ -327,6 +329,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--work", required=True, help="Scratch directory for the photos (nobackup)")
     parser.add_argument("--max-leases", type=int, default=0, help="Stop after this many leases (0: until none is left)")
     args = parser.parse_args(argv)
+    configure_logging()
     token = Path(args.token_file).expanduser().read_text(encoding="utf-8").strip()
 
     async def _go() -> int:
