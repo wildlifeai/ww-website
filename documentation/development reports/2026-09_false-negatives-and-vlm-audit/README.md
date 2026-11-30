@@ -263,7 +263,7 @@ python scripts/eval_presence.py labels-2026-09-26.csv --root <export folder> --v
     --cache eval_cache.jsonl --cache-only --speciesnet-results speciesnet.json --speciesnet-root /photos --out strata.md
 ```
 
-**The pipeline**, set on the ARQ worker (the API only needs them when the pipeline runs in-process):
+**The pipeline**, set in `/ww/<env>/` on AWS, where the `cpu` function's ingest runs these steps (on the Azure rollback, on the ARQ worker; the API only needs them when the pipeline runs in-process):
 
 ```
 FF_ML_ENABLED=true

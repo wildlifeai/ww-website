@@ -17,7 +17,7 @@ import { ArrowRight, Minus, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useUploadStore } from '../../contexts/UploadContext'
 import { PipelineStatusBox } from '../toolkit/PipelineStatusBox'
-import { aiBatchWait, aiNotRun } from '../toolkit/pipelineProgress'
+import { dockLabel } from '../toolkit/pipelineProgress'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -29,21 +29,6 @@ function semaphoreColor(phase: string): string {
     case 'failed':    return 'var(--error, #f44336)'
     case 'stalled':   return 'var(--warning, #FF9800)'
     default:          return 'var(--primary, #3b82f6)'
-  }
-}
-
-function dockLabel(phase: string, totalFiles: number, activeJobPhase?: string | null, aiWaits = false, aiSkipped = false): string {
-  switch (phase) {
-    case 'uploading':  return `Uploading ${totalFiles} image${totalFiles !== 1 ? 's' : ''}…`
-    case 'processing':
-      if (aiWaits) return 'Waiting for the next GPU run'
-      if (activeJobPhase === 'ai_pipeline') return 'Running AI analysis…'
-      if (activeJobPhase === 'cleanup')     return 'Cleaning up…'
-      return `Saving ${totalFiles} image${totalFiles !== 1 ? 's' : ''} to storage…`
-    case 'stalled':    return 'Still working…'
-    case 'completed':  return aiSkipped ? 'Upload complete' : 'Upload & analysis complete'
-    case 'failed':     return 'Upload failed'
-    default:           return 'Upload'
   }
 }
 
@@ -86,12 +71,7 @@ export function ProgressDock() {
   if (dockState === 'hidden') return null
 
   const color = semaphoreColor(phase)
-  // Active job's current backend phase, used to distinguish Drive sync vs AI analysis
-  const activeJobPhase = pipelineState.jobs.find(
-    (j) => j.status === 'processing' || j.status === 'in_progress',
-  )?.currentPhase
-  // On AWS the AI job can wait for the GPU batch first (#460); an upload may not run it at all (#432).
-  const label = dockLabel(phase, pipelineState.totalFiles, activeJobPhase, !!aiBatchWait(pipelineState), aiNotRun(pipelineState) != null)
+  const label = dockLabel(phase, pipelineState)
   const isActive = phase === 'uploading' || phase === 'processing' || phase === 'stalled'
   const isDone = phase === 'completed' || phase === 'failed'
   const hasErrors = pipelineState.jobs.some(

@@ -1,13 +1,11 @@
-# Heavy ML dependencies — installed only in the embedding-worker (and dev) images,
-# NOT in the lean production API image. Code that uses these imports them lazily
+# Heavy ML dependencies, installed only in the worker, gpu and dev images (Dockerfile), not in
+# the lean api or lambda images. Code that uses these imports them lazily
 # (services/dinov3.py, services/speciesnet_service.py, domain/wildlife_brain.py),
 # so the API boots without them.
+-r requirements-lambda.txt       # The CPU clustering stack (hdbscan, scikit-learn, umap-learn)
 torch>=2.2                       # DINOv3 inference
 transformers>=4.40               # DINOv3 model loading
 huggingface_hub>=0.23            # Gated DINOv3 model download
-hdbscan>=0.8.33                  # Density clustering of embeddings
-scikit-learn>=1.4                # Clustering/reduction utilities
-umap-learn>=0.5                  # UMAP 2D/50D reduction (stable coords)
 speciesnet==5.0.6               # Detector + species classifier ensemble. Pinned: 5.0.6 changed the output
 #                                  format (classification moved into detections[].processed_classification)
 #                                  without a major bump, so check speciesnet_service's parser before raising it.

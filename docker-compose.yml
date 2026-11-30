@@ -63,7 +63,6 @@ services:
       - FF_BIOCLIP_ENABLED=${FF_BIOCLIP_ENABLED:-false}
       - BIOCLIP_DEVICE=${BIOCLIP_DEVICE:-cpu}
       - FF_MEDIA_REGISTRY_ENABLED=${FF_MEDIA_REGISTRY_ENABLED:-false}
-      - FF_LOCAL_EMBEDDING_ENABLED=${FF_LOCAL_EMBEDDING_ENABLED:-false}
       # Species Brain training (Annotations → Actions → Create species ID model). The job
       # runs on the worker when REDIS_URL is set, so the worker carries the same values.
       - FF_MODEL_TRAINING_ENABLED=${FF_MODEL_TRAINING_ENABLED:-false}

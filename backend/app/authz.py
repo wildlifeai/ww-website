@@ -426,10 +426,6 @@ async def require_media_access(media_id: str, user=Depends(get_current_user)) ->
     await assert_access(user.id, media_id=media_id)
 
 
-async def require_cluster_access(cluster_assignment_id: str, user=Depends(get_current_user)) -> None:
-    await assert_access(user.id, cluster_assignment_id=cluster_assignment_id)
-
-
 async def require_deployment_write(deployment_id: str, user=Depends(get_current_user)) -> None:
     await assert_write(user.id, deployment_id=deployment_id)
 

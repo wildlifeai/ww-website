@@ -94,17 +94,6 @@ export function useUmapCoords(deploymentId?: string) {
   })
 }
 
-export function useOutliers(deploymentId?: string) {
-  return useQuery({
-    queryKey: ['brain', 'outliers', deploymentId],
-    queryFn: async () => {
-      const r = (await apiClient.get(`/api/brain/outliers/${deploymentId}`)) as any
-      return r.data as { outliers: Array<{ media_id: string; cluster_confidence: number | null }>; count: number }
-    },
-    enabled: !!deploymentId,
-  })
-}
-
 export function useSimilarImages(mediaId: string | null, n = 20) {
   return useQuery({
     queryKey: ['brain', 'similar', mediaId, n],
@@ -180,7 +169,7 @@ export function useEmbedDeployment() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (deploymentId: string) => {
-      const r = (await apiClient.post(`/api/brain/embed/${deploymentId}`, { mode: 'server' })) as any
+      const r = (await apiClient.post(`/api/brain/embed/${deploymentId}`)) as any
       return r.data as { job_id: string; status: string }
     },
     // The Clusters page reads the new job from the jobs list (a GPU batch wait, #460): stay

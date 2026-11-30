@@ -24,7 +24,7 @@ from app.domain.camtrapdp_export import ExportCaller, ExportSelection, open_sign
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job
 from app.middleware.rate_limit import limiter
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiMeta, ApiResponse, feature_disabled
 from app.schemas.exports import CamtrapExportRequest
 from app.schemas.job import JobCreateResponse
 
@@ -46,8 +46,7 @@ async def start_camtrapdp_export(
     """
     meta = ApiMeta(request_id=getattr(request.state, "request_id", None))
     if not settings.camtrapdp_export_enabled:
-        message = "CamtrapDP export is disabled (FF_CAMTRAPDP_EXPORT_ENABLED, or no object store for its ZIPs)."
-        return ApiResponse(error=ApiError(code="FEATURE_DISABLED", message=message), meta=meta)
+        return feature_disabled(meta.request_id, "CamtrapDP export is disabled (FF_CAMTRAPDP_EXPORT_ENABLED, or no object store for its ZIPs).")
 
     project_id = str(body.project_id)
     await assert_access(user.id, project_id=project_id)
