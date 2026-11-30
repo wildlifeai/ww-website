@@ -80,7 +80,7 @@ Where each runs, as of 2026-11-29:
 
 * **Production** (the staging tier), AWS `ww-prod` since 2026-11-29, and **cloud dev**, AWS
   `ww-dev` since 2026-11-26, both `WORKER_BACKEND=lambda`: functions `ww-<env>-api` and
-  `ww-<env>-cpu`, with GPU batches on the REANNZ cluster under Spyfish's `wildlife03546`, and no
+  `ww-<env>-cpu`, with GPU batches on the REANNZ cluster under Wildlife Watcher's project `wildlife04955`, and no
   Redis or ARQ worker
   ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws)).
 * **Azure**, production's rollback until step 8: Redis + the ARQ GPU worker (`ww-redis` +

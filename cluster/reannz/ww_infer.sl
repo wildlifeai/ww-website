@@ -9,7 +9,7 @@
 # One job per environment at a time (Spyfish: never two jobs on the same survey). ww_cron.sh
 # repeats it on the command line, which replaces this line when a pull job comes first.
 #SBATCH --dependency=singleton
-#SBATCH --account=wildlife03546
+#SBATCH --account=wildlife04955
 # L4 in genoa, the cheapest GPU and enough for inference. The Blackwell pro_6000 failed
 # Spyfish's torch; an a100 means milan. h100 is in genoa too, for a long L4 queue.
 #SBATCH --partition=genoa
@@ -20,9 +20,9 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=8G
 #SBATCH --time=01:00:00
-#SBATCH --output=/nesi/project/wildlife03546/ww/slurm_logs/%x_%j.out
+#SBATCH --output=/nesi/project/wildlife04955/ww/slurm_logs/%x_%j.out
 
-PROJECT=/nesi/project/wildlife03546/ww
+PROJECT=/nesi/project/wildlife04955/ww
 : "${SIF:?SIF not set (submit through ww_cron.sh)}"
 : "${WW_API:?WW_API not set}"
 : "${WW_ENV:?WW_ENV not set}"
@@ -33,7 +33,7 @@ echo "$(date -Is) [$WW_ENV] job $SLURM_JOB_ID on $(hostname), image ${WW_GPU_IMA
 # only prints a notice until it is removed, so the job loads no module.
 
 # nobackup is staging only (files untouched for 90 days are deleted); S3 is the record.
-WORK=/nesi/nobackup/wildlife03546/ww/$WW_ENV/$SLURM_JOB_ID
+WORK=/nesi/nobackup/wildlife04955/ww/$WW_ENV/$SLURM_JOB_ID
 mkdir -p "$WORK"
 trap 'rm -rf "$WORK"' EXIT
 
