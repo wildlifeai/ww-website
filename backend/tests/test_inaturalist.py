@@ -18,12 +18,7 @@ os.environ.setdefault("INAT_CLIENT_SECRET", "test_client_secret_for_encryption_k
 os.environ.setdefault("INAT_REDIRECT_URI", "http://localhost:8000/api/inat/callback")
 
 from app.config import settings
-from app.schemas.inaturalist import (
-    INatBatchPollRequest,
-    INatCallbackParams,
-    INatConnectionStatus,
-    INatCreateObservation,
-)
+from app.schemas.inaturalist import INatCallbackParams, INatConnectionStatus
 from app.services import inat_oauth
 from app.services.inat_oauth import (
     INAT_AUTH_URL,
@@ -290,17 +285,3 @@ class TestINatSchemas:
         )
         assert status.connected is True
         assert status.inat_username == "wildlife_user"
-
-    def test_create_observation_defaults(self):
-        obs = INatCreateObservation(
-            species_guess="Tui",
-            latitude=-36.848,
-            longitude=174.763,
-            observed_on="2026-04-12",
-        )
-        assert obs.geoprivacy == "obscured"
-        assert obs.description is None
-
-    def test_batch_poll_request(self):
-        req = INatBatchPollRequest(observation_ids=[1, 2, 3])
-        assert len(req.observation_ids) == 3

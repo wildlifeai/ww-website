@@ -531,6 +531,36 @@
         "title": "CamtrapExportRequest",
         "type": "object"
       },
+      "ClusterEventsRequest": {
+        "description": "Request to cluster observations into ecological events.",
+        "properties": {
+          "deployment_id": {
+            "description": "UUID of the deployment to cluster",
+            "title": "Deployment Id",
+            "type": "string"
+          },
+          "gap_minutes": {
+            "default": 30,
+            "description": "Temporal gap (minutes) to split independent events",
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Gap Minutes",
+            "type": "integer"
+          },
+          "min_images": {
+            "default": 1,
+            "description": "Minimum media count for a valid event",
+            "minimum": 1.0,
+            "title": "Min Images",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deployment_id"
+        ],
+        "title": "ClusterEventsRequest",
+        "type": "object"
+      },
       "ConfirmClusterRequest": {
         "description": "Confirm an HDBSCAN cluster as a taxon (bulk-labels its member media).",
         "properties": {
@@ -830,32 +860,8 @@
         "type": "object"
       },
       "EmbedRequest": {
-        "description": "Request to embed + cluster a deployment.\n\n``mode='server'`` enqueues a GPU embedding job. ``mode='client_vectors'``\naccepts vectors computed in-browser (WebGPU); HDBSCAN/UMAP still run server-side.",
+        "description": "Request to embed + cluster a deployment (a GPU embedding job).",
         "properties": {
-          "media_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "client_vectors: media ids aligned with vectors",
-            "title": "Media Ids"
-          },
-          "mode": {
-            "default": "server",
-            "enum": [
-              "server",
-              "client_vectors"
-            ],
-            "title": "Mode",
-            "type": "string"
-          },
           "model_name": {
             "anyOf": [
               {
@@ -867,24 +873,6 @@
             ],
             "description": "Embedding variant (defaults to server config)",
             "title": "Model Name"
-          },
-          "vectors": {
-            "anyOf": [
-              {
-                "items": {
-                  "items": {
-                    "type": "number"
-                  },
-                  "type": "array"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "client_vectors: 1280-d vectors",
-            "title": "Vectors"
           }
         },
         "title": "EmbedRequest",
@@ -952,73 +940,6 @@
           "taxon_id"
         ],
         "title": "INatAddTaxonBody",
-        "type": "object"
-      },
-      "INatBatchPollRequest": {
-        "description": "Request to poll multiple observation IDs.",
-        "properties": {
-          "observation_ids": {
-            "description": "Up to 200 observation IDs",
-            "items": {
-              "type": "integer"
-            },
-            "maxItems": 200,
-            "title": "Observation Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "observation_ids"
-        ],
-        "title": "INatBatchPollRequest",
-        "type": "object"
-      },
-      "INatCreateObservation": {
-        "description": "Request to create an iNaturalist observation.",
-        "properties": {
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "geoprivacy": {
-            "default": "obscured",
-            "description": "'open', 'obscured', or 'private'",
-            "title": "Geoprivacy",
-            "type": "string"
-          },
-          "latitude": {
-            "title": "Latitude",
-            "type": "number"
-          },
-          "longitude": {
-            "title": "Longitude",
-            "type": "number"
-          },
-          "observed_on": {
-            "description": "Date observed (YYYY-MM-DD)",
-            "title": "Observed On",
-            "type": "string"
-          },
-          "species_guess": {
-            "description": "Initial species ID from AI model",
-            "title": "Species Guess",
-            "type": "string"
-          }
-        },
-        "required": [
-          "species_guess",
-          "latitude",
-          "longitude",
-          "observed_on"
-        ],
-        "title": "INatCreateObservation",
         "type": "object"
       },
       "INatPublishRequest": {
@@ -1475,6 +1396,52 @@
         "title": "ObservationsResponse",
         "type": "object"
       },
+      "PipelineRunRequest": {
+        "description": "Request to run an AI pipeline on a deployment.",
+        "properties": {
+          "confidence_threshold": {
+            "default": 0.2,
+            "description": "Minimum confidence to keep a detection",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence Threshold",
+            "type": "number"
+          },
+          "config": {
+            "additionalProperties": true,
+            "description": "Step-specific overrides (e.g. model path, batch_size)",
+            "title": "Config",
+            "type": "object"
+          },
+          "deployment_id": {
+            "description": "UUID of the target deployment",
+            "title": "Deployment Id",
+            "type": "string"
+          },
+          "only_unannotated": {
+            "default": true,
+            "description": "Only process media without an existing AI observation (idempotent + incremental). Set false to force a full re-run over every image in the deployment.",
+            "title": "Only Unannotated",
+            "type": "boolean"
+          },
+          "steps": {
+            "default": [
+              "speciesnet"
+            ],
+            "description": "Ordered list of pipeline steps to execute",
+            "items": {
+              "$ref": "#/components/schemas/PipelineStepType"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deployment_id"
+        ],
+        "title": "PipelineRunRequest",
+        "type": "object"
+      },
       "PipelineStepType": {
         "description": "Supported pipeline step types.",
         "enum": [
@@ -1841,6 +1808,39 @@
           "media_ids"
         ],
         "title": "RunSelectedRequest",
+        "type": "object"
+      },
+      "ShiftDetectionRequest": {
+        "description": "Two time windows to compare for ecological distribution shift (ISO-8601 UTC).",
+        "properties": {
+          "period_a_end": {
+            "description": "Period A end (ISO-8601)",
+            "title": "Period A End",
+            "type": "string"
+          },
+          "period_a_start": {
+            "description": "Period A start (ISO-8601)",
+            "title": "Period A Start",
+            "type": "string"
+          },
+          "period_b_end": {
+            "description": "Period B end (ISO-8601)",
+            "title": "Period B End",
+            "type": "string"
+          },
+          "period_b_start": {
+            "description": "Period B start (ISO-8601)",
+            "title": "Period B Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "period_a_start",
+          "period_a_end",
+          "period_b_start",
+          "period_b_end"
+        ],
+        "title": "ShiftDetectionRequest",
         "type": "object"
       },
       "TelemetryPoint": {
@@ -2298,47 +2298,6 @@
         ]
       }
     },
-    "/api/brain/backup": {
-      "post": {
-        "description": "Vector-store DR. Retained for compatibility; a no-op now that embeddings live\nin Postgres (pgvector) under Supabase PITR \u2014 the job completes with nothing to do.",
-        "operationId": "backup_embeddings_endpoint_api_brain_backup_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": true,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Backup Embeddings Endpoint",
-        "tags": [
-          "brain"
-        ]
-      }
-    },
     "/api/brain/clusters/multi": {
       "post": {
         "description": "Aggregate clusters across multiple deployments.\n\nReturns clusters from each deployment's latest completed embedding run,\ngrouped by model variant (ViT-H vs ViT-S are separate vector spaces).\nOptionally filters member media by cluster_confidence >= min_confidence.\nOn Lambda, a selection over ``MULTI_CLUSTER_MAX_PHOTOS`` photos answers ``TOO_MANY_PHOTOS``.",
@@ -2677,7 +2636,7 @@
     },
     "/api/brain/embed/{deployment_id}": {
       "post": {
-        "description": "Embed + cluster a deployment. Server mode enqueues a GPU job.",
+        "description": "Embed + cluster a deployment: enqueues a GPU job.",
         "operationId": "embed_deployment_api_brain_embed__deployment_id__post",
         "parameters": [
           {
@@ -2787,56 +2746,6 @@
           }
         },
         "summary": "Embedding Runs",
-        "tags": [
-          "brain"
-        ]
-      }
-    },
-    "/api/brain/outliers/{deployment_id}": {
-      "get": {
-        "description": "HDBSCAN-rejected images (candidate expert-review queue).",
-        "operationId": "list_outliers_api_brain_outliers__deployment_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "deployment_id",
-            "required": true,
-            "schema": {
-              "title": "Deployment Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": true,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Outliers",
         "tags": [
           "brain"
         ]
@@ -3803,7 +3712,7 @@
     },
     "/api/exif/parse": {
       "post": {
-        "description": "Parse EXIF metadata from one or more uploaded JPEG files.\n\nOptionally uploads images to Supabase Storage and enqueues an\nasync Google Drive upload job.\n\nForm fields\n-----------\nfiles : List[UploadFile]\n    JPEG image files to analyse.\npaths : List[str], optional\n    Relative paths from folder upload (e.g. ``MEDIA/655BC4E5/IMAGES.000/file.JPG``).\n    Used to extract deployment IDs from the SD card folder hierarchy.\nproject_id : str, optional\n    User-selected project ID for Drive folder organisation.\ndeployment_id : str, optional\n    User-selected deployment ID for Drive subfolder organisation.\nupload_to_drive : bool, optional\n    Whether to enqueue a Drive upload job (default ``False``).\nrun_ai : bool, optional\n    Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).\n    ``False`` uploads/archives only \u2014 no SpeciesNet/embedding.",
+        "description": "Parse EXIF metadata from one or more uploaded JPEG files.\n\nOptionally uploads images to Supabase Storage and enqueues the\nasync job that archives the originals (S3 on AWS, Google Drive locally).\n\nForm fields\n-----------\nfiles : List[UploadFile]\n    JPEG image files to analyse.\npaths : List[str], optional\n    Relative paths from folder upload (e.g. ``MEDIA/655BC4E5/IMAGES.000/file.JPG``).\n    Used to extract deployment IDs from the SD card folder hierarchy.\nproject_id : str, optional\n    User-selected project ID for Drive folder organisation.\ndeployment_id : str, optional\n    User-selected deployment ID for Drive subfolder organisation.\nupload_to_drive : bool, optional\n    Whether to enqueue the archive job (default ``False``).\nrun_ai : bool, optional\n    Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).\n    ``False`` uploads/archives only \u2014 no SpeciesNet/embedding.",
         "operationId": "parse_exif_api_exif_parse_post",
         "parameters": [
           {
@@ -4112,138 +4021,6 @@
         ]
       }
     },
-    "/api/inat/observations": {
-      "post": {
-        "description": "Create an iNaturalist observation.\n\nUses the Wildlife Watcher AI model's prediction as the species_guess.\nDefault geoprivacy is 'obscured' to protect sensitive locations.",
-        "operationId": "create_inat_observation_api_inat_observations_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": true,
-            "schema": {
-              "title": "Authorization",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/INatCreateObservation"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Inat Observation",
-        "tags": [
-          "inaturalist"
-        ]
-      }
-    },
-    "/api/inat/observations/poll": {
-      "post": {
-        "description": "Batch poll identification status for multiple observations.",
-        "operationId": "batch_poll_inat_observations_api_inat_observations_poll_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/INatBatchPollRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Batch Poll Inat Observations",
-        "tags": [
-          "inaturalist"
-        ]
-      }
-    },
-    "/api/inat/observations/{observation_id}/status": {
-      "get": {
-        "description": "Poll identification status for an iNat observation.\n\nThis is a public query \u2014 no auth required for public observations.",
-        "operationId": "get_inat_observation_status_api_inat_observations__observation_id__status_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "observation_id",
-            "required": true,
-            "schema": {
-              "title": "Observation Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Inat Observation Status",
-        "tags": [
-          "inaturalist"
-        ]
-      }
-    },
     "/api/inat/publish": {
       "post": {
         "description": "Publish selected Wildlife Watcher media to the user's iNaturalist account.\n\nConsolidates the selection into temporal-burst observations (one iNat\nobservation per encounter), drops by-catch (a photo whose label is not an\nanimal, or that shows a person), uploads each photo through the backend proxy\n(bypassing browser CORS), and records the mapping in inat_observations /\ninat_observation_media for status tracking.\n\nStarts no photo after about 15 seconds, and gives each iNaturalist step at most 10, so it\nanswers inside API Gateway's 30 s on AWS. Returns the photos it did not reach as\n``remaining_media_ids``: send those again to carry on, the rest of a burst joining the\nobservation it started (``useINat().publish`` does this).\n\nOnly photos in projects the caller can change (project_member or above) are published: the\nothers are left out, and ``403`` when that is all of them.",
@@ -4528,6 +4305,316 @@
         "summary": "Inat Set Token",
         "tags": [
           "inaturalist"
+        ]
+      }
+    },
+    "/api/intelligence/accumulation/{deployment_id}": {
+      "get": {
+        "description": "Species accumulation curve over time for a deployment.",
+        "operationId": "accumulation_endpoint_api_intelligence_accumulation__deployment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accumulation Endpoint",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/alerts/{project_id}": {
+      "get": {
+        "description": "Active (unacknowledged) conservation alerts for a project.",
+        "operationId": "alerts_api_intelligence_alerts__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Alerts",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/health/{project_id}": {
+      "get": {
+        "description": "Dataset health: species coverage, review funnel, outlier rate.",
+        "operationId": "health_report_api_intelligence_health__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Health Report",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/occupancy/{project_id}": {
+      "get": {
+        "description": "Species-assemblage overlap (Jaccard) between deployments.",
+        "operationId": "occupancy_endpoint_api_intelligence_occupancy__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Occupancy Endpoint",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/shift-detection/{deployment_id}": {
+      "post": {
+        "description": "Detect ecological distribution shift between two time windows.",
+        "operationId": "shift_detection_api_intelligence_shift_detection__deployment_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShiftDetectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Shift Detection",
+        "tags": [
+          "intelligence"
+        ]
+      }
+    },
+    "/api/intelligence/unknown-species/{org_id}": {
+      "get": {
+        "description": "Candidate (provisional) taxa awaiting expert confirmation.",
+        "operationId": "unknown_species_endpoint_api_intelligence_unknown_species__org_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "title": "Org Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unknown Species Endpoint",
+        "tags": [
+          "intelligence"
         ]
       }
     },
@@ -5552,7 +5639,7 @@
     },
     "/api/models/sscma/catalog": {
       "get": {
-        "description": "Return cached SSCMA model zoo catalog.\n\nUses Redis cache with 1-hour TTL to avoid hitting GitHub on every request.",
+        "description": "Return cached SSCMA model zoo catalog.\n\nCached in memory for an hour, per process, to avoid hitting GitHub on every request.",
         "operationId": "sscma_catalog_api_models_sscma_catalog_get",
         "responses": {
           "200": {
@@ -5769,6 +5856,206 @@
         "summary": "Put Label Map",
         "tags": [
           "models"
+        ]
+      }
+    },
+    "/api/pipeline/effort/{deployment_id}": {
+      "get": {
+        "description": "Retrieve cached effort statistics for a deployment.\n\nReturns the last computed values from the deployment_effort table.",
+        "operationId": "get_effort_api_pipeline_effort__deployment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Effort",
+        "tags": [
+          "pipeline"
+        ]
+      },
+      "post": {
+        "description": "Compute and store effort statistics for a deployment.\n\nCalculates trap nights, camera uptime, total events/media, and\nfalse trigger rate. Results are upserted into the deployment_effort table.\n\nRequires authentication.",
+        "operationId": "compute_effort_api_pipeline_effort__deployment_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compute Effort",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/api/pipeline/events/cluster": {
+      "post": {
+        "description": "Cluster observations into ecological events for a deployment.\n\nGroups observations by species, then splits by temporal gap to form\nindependent observation_events. Existing events for the deployment\nare replaced.\n\nRequires authentication.",
+        "operationId": "cluster_events_api_pipeline_events_cluster_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClusterEventsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cluster Events",
+        "tags": [
+          "pipeline"
+        ]
+      }
+    },
+    "/api/pipeline/run": {
+      "post": {
+        "description": "Queue an AI inference pipeline run on a deployment and answer with its job.\n\nThe job runs the given steps (e.g. media prep, SpeciesNet) on the deployment's media\nand writes observations with source_type='ai'; follow it with ``GET /api/jobs/{id}``.\nOn AWS it waits for the next REANNZ GPU batch.\n\nRequires authentication.",
+        "operationId": "run_inference_pipeline_api_pipeline_run_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Inference Pipeline",
+        "tags": [
+          "pipeline"
         ]
       }
     },
@@ -6002,6 +6289,106 @@
         "summary": "Restore Project Endpoint",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/qa/report/project/{project_id}": {
+      "get": {
+        "description": "AI-vs-human agreement for a project, with a line per deployment, in one request.",
+        "operationId": "qa_project_report_endpoint_api_qa_report_project__project_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Qa Project Report Endpoint",
+        "tags": [
+          "qa"
+        ]
+      }
+    },
+    "/api/qa/report/{deployment_id}": {
+      "get": {
+        "description": "AI-vs-human agreement (precision proxy) for a deployment.",
+        "operationId": "qa_report_endpoint_api_qa_report__deployment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Qa Report Endpoint",
+        "tags": [
+          "qa"
         ]
       }
     },

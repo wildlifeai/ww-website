@@ -4,7 +4,6 @@
 
 It carried no access dependency, so any signed-in user could read any deployment's QA numbers.
 The project report, ``/api/qa/report/project/{project_id}``, takes the same check on the project.
-The router is mounted only with ``FF_ACTIVE_LEARNING_ENABLED``, so the tests mount it themselves.
 """
 
 from types import SimpleNamespace

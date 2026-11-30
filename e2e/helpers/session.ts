@@ -33,8 +33,8 @@ export async function login(page: Page): Promise<void> {
   await page.goto('/login')
   await page.locator('input[type="email"]').first().fill(CREDS.email)
   await page.locator('input[type="password"]').first().fill(CREDS.password)
-  // The Supabase Auth UI also renders "Sign in with GitHub/Google" buttons —
-  // only the form's own submit is the email/password sign-in.
+  // Google, "Forgot your password?" and the demo are buttons outside the form, so the
+  // form's own submit is the email/password sign-in.
   await page.locator('form button[type="submit"]').first().click()
   // Session proof: supabase-js writes an sb-*-auth-token key to localStorage.
   await page.waitForFunction(
