@@ -26,6 +26,9 @@ Rules:
 * `useAuth` keeps one `user` object per signed-in person (`lib/authUser.ts`): Supabase re-sends
   the session on every token refresh, and a new object reset every effect keyed on `user`
   (#154). Keep that guard, and key new effects on `user?.id` where the object is not needed.
+  Drop what must not outlive a session in the `SIGNED_OUT` listener at the top of
+  `hooks/useAuth.ts`, not in `logout`: it runs once for the app and also sees a sign-out in
+  another tab and a session that can no longer refresh (#558).
 * A page filtered by the top-bar project picker reads `queryProjectIds` and `noProjectSelected`
   from `useProjectSelection` and renders `NoProjectSelected` when nothing is ticked. An empty
   selection means none, never all; the rule lives in `lib/projectSelection.ts` (#214). Sign-in
