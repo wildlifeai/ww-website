@@ -99,7 +99,6 @@ class Settings(BaseSettings):
     FF_MEDIA_REGISTRY_ENABLED: bool = Field(False, description="Enable Media Registry thumbnails/crops + resolve endpoints")
     FF_ACTIVE_LEARNING_ENABLED: bool = Field(False, description="Enable active-learning review queue scoring")
     FF_INTELLIGENCE_ENABLED: bool = Field(False, description="Enable conservation intelligence endpoints (health, alerts, shift)")
-    FF_LOCAL_EMBEDDING_ENABLED: bool = Field(False, description="Accept client-computed (WebGPU) embedding vectors")
     FF_LABEL_CHECKS_ENABLED: bool = Field(
         False,
         description=(
@@ -280,7 +279,6 @@ class Settings(BaseSettings):
         ),
     )
     EMBEDDING_BATCH_SIZE: int = Field(32, description="Batch size for GPU/CPU embedding extraction")
-    EMBEDDING_CHECKPOINT_EVERY: int = Field(1000, description="Write embeddings + Supabase every N images for restartable jobs")
 
     # ── General ──────────────────────────────────────────────────────
     GENERAL_ORG_ID: str = Field(
@@ -388,13 +386,12 @@ class Settings(BaseSettings):
 
     # ── Notifications: email channel ─────────────────────────────────
     # Provider for the email notification channel. 'none' = no-op stub (logs instead of
-    # sending). Set to 'azure_acs' | 'resend' | 'sendgrid' + the provider's credentials
+    # sending). Set to 'resend' | 'sendgrid' + the provider's credentials
     # to enable real delivery (see services/email_channel.py).
-    EMAIL_PROVIDER: str = Field("none", description="Email provider: none|azure_acs|resend|sendgrid")
+    EMAIL_PROVIDER: str = Field("none", description="Email provider: none|resend|sendgrid")
     EMAIL_FROM: str = Field("", description="From address for notification emails")
     RESEND_API_KEY: str = Field("")
     SENDGRID_API_KEY: str = Field("")
-    ACS_CONNECTION_STRING: str = Field("")
 
     model_config = {"env_file": ("../.env", ".env"), "env_file_encoding": "utf-8", "extra": "ignore"}
 

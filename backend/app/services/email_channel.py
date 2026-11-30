@@ -6,7 +6,6 @@ One interface, swappable provider behind ``EMAIL_PROVIDER``:
   - ``none``      → no-op stub that logs ``[email stub]`` (default; web channel still works)
   - ``resend``    → Resend HTTP API (RESEND_API_KEY)
   - ``sendgrid``  → Twilio SendGrid HTTP API (SENDGRID_API_KEY)
-  - ``azure_acs`` → Azure Communication Services Email (ACS_CONNECTION_STRING)
 
 Only the stub is wired today (provider decision deferred). Adding a real provider is a
 single function below — nothing else in the notifications path changes. All sends are
@@ -41,8 +40,6 @@ async def send_email(to: str, subject: str, body: str) -> bool:
             return await _send_resend(sender, to, subject, body)
         if provider == "sendgrid":
             return await _send_sendgrid(sender, to, subject, body)
-        if provider == "azure_acs":
-            return await _send_azure_acs(sender, to, subject, body)
         logger.warning("email_unknown_provider", provider=provider)
         return False
     except Exception as exc:  # noqa: BLE001 — email is non-critical
@@ -79,14 +76,3 @@ async def _send_sendgrid(sender: str, to: str, subject: str, body: str) -> bool:
     if not ok:
         logger.warning("email_sendgrid_error", status=r.status_code, body=r.text[:300])
     return ok
-
-
-async def _send_azure_acs(sender: str, to: str, subject: str, body: str) -> bool:
-    # Placeholder for the Azure Communication Services Email SDK/REST. Wire when chosen.
-    logger.warning("email_azure_acs_not_implemented", to=to)
-    return False
-
-
-def email_enabled() -> bool:
-    """True when a real provider is configured (i.e. not the no-op stub)."""
-    return (settings.EMAIL_PROVIDER or "none").lower() != "none"

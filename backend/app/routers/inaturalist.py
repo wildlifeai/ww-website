@@ -11,9 +11,8 @@ OAuth Flow:
   POST /api/inat/disconnect   → revoke stored token
 
 Observations:
-  POST /api/inat/observations            → create observation
-  GET  /api/inat/observations/{id}/status → poll identification results
-  POST /api/inat/observations/poll       → batch poll multiple observations
+  POST /api/inat/publish     → publish photos as observations
+  POST /api/inat/sync        → pull community identifications back (a job)
 """
 
 import asyncio
@@ -28,25 +27,12 @@ from fastapi.responses import RedirectResponse
 from app.authz import WRITE_REFUSED, writable_media_ids
 from app.config import settings
 from app.dependencies import get_current_user, require_not_demo
-from app.domain.inaturalist import (
-    INatDomainError,
-    batch_poll_observations,
-    create_observation,
-    get_inat_user_profile,
-    get_observation_status,
-)
+from app.domain.inaturalist import INatDomainError, get_inat_user_profile
 from app.domain.inaturalist_publish import publish_media_to_inat
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job
 from app.schemas.common import ApiMeta, ApiResponse
-from app.schemas.inaturalist import (
-    INatAddTaxonBody,
-    INatBatchPollRequest,
-    INatConnectionStatus,
-    INatCreateObservation,
-    INatObservationStatus,
-    INatPublishRequest,
-)
+from app.schemas.inaturalist import INatAddTaxonBody, INatConnectionStatus, INatPublishRequest
 from app.schemas.job import JobCreateResponse
 from app.services.inat_oauth import (
     INAT_API_BASE,
@@ -251,38 +237,6 @@ async def inat_disconnect(
 # ── Observations ─────────────────────────────────────────────────────
 
 
-@router.post("/observations", dependencies=[Depends(require_not_demo)])
-async def create_inat_observation(
-    body: INatCreateObservation,
-    request: Request,
-    user=Depends(get_current_user),
-):
-    """Create an iNaturalist observation.
-
-    Uses the Wildlife Watcher AI model's prediction as the species_guess.
-    Default geoprivacy is 'obscured' to protect sensitive locations.
-    """
-    _check_tokens()
-
-    try:
-        result = await create_observation(
-            user_id=user.id,
-            species_guess=body.species_guess,
-            latitude=body.latitude,
-            longitude=body.longitude,
-            observed_on=body.observed_on,
-            description=body.description,
-            geoprivacy=body.geoprivacy,
-        )
-    except INatDomainError as e:
-        raise HTTPException(400, detail=str(e))
-
-    return ApiResponse(
-        data=result,
-        meta=ApiMeta(request_id=getattr(request.state, "request_id", None)),
-    )
-
-
 @router.post("/publish", dependencies=[Depends(require_not_demo)])
 async def publish_to_inat(
     body: INatPublishRequest,
@@ -347,47 +301,6 @@ async def sync_inat(
     await enqueue_job("sync_inat_job", job_id, user.id)
     return ApiResponse(
         data=JobCreateResponse(job_id=job_id).model_dump(),
-        meta=ApiMeta(request_id=getattr(request.state, "request_id", None)),
-    )
-
-
-@router.get("/observations/{observation_id}/status")
-async def get_inat_observation_status(
-    observation_id: int,
-    request: Request,
-):
-    """Poll identification status for an iNat observation.
-
-    This is a public query — no auth required for public observations.
-    """
-    _check_feature()
-
-    try:
-        status = await get_observation_status(observation_id)
-    except INatDomainError as e:
-        raise HTTPException(404, detail=str(e))
-
-    return ApiResponse(
-        data=INatObservationStatus(**status).model_dump(),
-        meta=ApiMeta(request_id=getattr(request.state, "request_id", None)),
-    )
-
-
-@router.post("/observations/poll")
-async def batch_poll_inat_observations(
-    body: INatBatchPollRequest,
-    request: Request,
-):
-    """Batch poll identification status for multiple observations."""
-    _check_feature()
-
-    try:
-        results = await batch_poll_observations(body.observation_ids)
-    except INatDomainError as e:
-        raise HTTPException(400, detail=str(e))
-
-    return ApiResponse(
-        data=results,
         meta=ApiMeta(request_id=getattr(request.state, "request_id", None)),
     )
 

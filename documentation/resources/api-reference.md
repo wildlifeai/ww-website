@@ -252,9 +252,6 @@ see [05-ANNOTATION-WORKFLOW](../onboarding/05-ANNOTATION-WORKFLOW.md).
 | `POST /api/inat/token` | JWT | Connect with a personal API token pasted from iNaturalist (no OAuth app), body `{ api_token }`; checked against iNaturalist, then stored encrypted. It lasts about 24 h |
 | `GET /api/inat/status` | JWT | Connection status (`connected`, `inat_username`, …) |
 | `POST /api/inat/disconnect` | JWT | Revoke stored tokens |
-| `POST /api/inat/observations` | JWT | Create an observation — body `{ species_guess, latitude, longitude, observed_on, geoprivacy?, … }` |
-| `GET /api/inat/observations/{observation_id}/status` | None | Identification status for one observation |
-| `POST /api/inat/observations/poll` | JWT | Batch status for ≤200 observation ids (`{ observation_ids: [...] }`) |
 | `POST /api/inat/publish` | JWT · write | Only photos in projects the caller can **write** to are published, `403` when that is none of them. **Publish WW media to iNat**: consolidates bursts by temporal gap, leaves out a photo whose card label is not an animal or that any row says shows a person, proxy-uploads photos. Body `{ media_ids, gap_seconds?, geoprivacy? }` (default `obscured`) → `observations_created`, `photos_uploaded`, `skipped_*`, `errors`, `remaining_media_ids`. It starts no photo after about 15 s and gives each iNaturalist step (an observation, or one photo's read and upload) at most 10 s, none past 25 s, so it answers inside API Gateway's 30 s on AWS; a step that runs out counts as failed. It hands back the photos it did not reach: send them again (`useINat().publish` does, showing the photos reached after each round) and a burst carries on in the observation it started. A burst holding a photo the caller already published joins that photo's observation |
 | `POST /api/inat/sync` | JWT | Starts `sync_inat_job` and returns `{ job_id }`; poll `GET /api/jobs/{id}`, whose `message` gives the progress and, once `completed`, the counts. On AWS the job runs on the `cpu` function, elsewhere in the API process. **Pull community IDs back**: polls `quality_grade` and the community taxon of the caller's published observations, updates `sync_status` (the badge), and is meant to write the community taxon into WW as `source_type='consensus'` observations. Today the community taxon is never read, so only `sync_status` changes and nothing is written ([what happens today](../development%20reports/inaturalist-integration.md#what-happens-today-checked-25-oct-2026-123)). The job ends with `Synced <updated> of <checked>: <research> research grade, <disagreement> disagreement, <observations_written> community IDs written.` |
 | `GET /api/inat/taxa/search` | JWT | iNat taxa autocomplete — backs the `SpeciesPicker` alongside the local `taxa` table |
@@ -362,8 +359,7 @@ Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE
 > vectors live in `media_embeddings.embedding`, searched via the `match_media_embeddings` RPC. The former
 > **Qdrant** container has been **removed**; see
 > [deployment guide → Vector Store](deployment-guide.md#vector-store--pgvector-supabase).
-> `/api/brain/backup` is now a **no-op** (retained for compatibility): pgvector inherits Supabase PITR, so
-> there is no separate snapshot to take.
+> pgvector inherits Supabase PITR, so there is no separate vector snapshot or backup route.
 
 | Method · Path | Description |
 |---|---|
@@ -372,7 +368,6 @@ Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE
 | `GET /api/brain/clusters/{deployment_id}/labels` | The species each listed cluster's members carry ([#450](https://github.com/wildlifeai/ww-website/issues/450)): `?ids=` 1 to 50 cluster assignment ids (a cluster of another deployment is left out) → `{ clusters: [{ id, mixed, labels: [{ scientific_name, vernacular_name, taxon_id, photos, unreviewed }] }] }`. A member's label is its photo verdict, animal labels only; `unreviewed` counts the members no person has ruled on, which a confirm relabels; `mixed` when two labels are neither the same taxon nor a broader or narrower name of each other (lineage from `taxa`, by name for a label without a `taxon_id`) |
 | `POST /api/brain/clusters/multi` | Demo refused. Aggregate clusters across deployments, body `{ "deployment_ids": [...], "min_confidence": 0 }`; returns `clusters`, `media_clusters` (media→cluster map), `outlier_media_ids`. On AWS a selection of more than 50,000 photos answers `TOO_MANY_PHOTOS`, to stay inside the 6 MB answer and 30 s, until the grid asks only for its page's clusters ([#474](https://github.com/wildlifeai/ww-website/issues/474)) |
 | `GET /api/brain/umap/{deployment_id}` | Persisted 2-D UMAP scatter coordinates |
-| `GET /api/brain/outliers/{deployment_id}` | HDBSCAN-rejected images (expert-review candidates) |
 | `GET /api/brain/similar/{media_id}` | Nearest neighbours (`?n=20`, 1 to 100) among the photos of the anchor's organisation, in deployments the caller can read. `NOT_FOUND` envelope when the photo has no embedding |
 | `POST /api/brain/clusters/{cluster_assignment_id}/confirm` | **Write** (see [Access](#access)), demo refused. Confirm a cluster as a taxon: body `{ taxon_id?, scientific_name?, vernacular_name? }`. Adds a human row (carrying the run and cluster id) for each member with no human verdict yet; a member a person already labelled is skipped, so a cluster never overwrites a person's label (UI audit decision 2). → `{ cluster_assignment_id, observations_created, observation_ids, skipped }`. `ALREADY_CONFIRMED` envelope for a confirmed cluster |
 | `POST /api/brain/clusters/{cluster_assignment_id}/unconfirm` | **Write**, demo refused. Undo a confirm: deletes the human rows with the cluster's deployment, run and cluster id that still carry its label (a row a person has relabelled since stays), and sets the cluster back to `open` with no taxon, `confirmed_by` or `confirmed_at`. → `{ cluster_assignment_id, observations_deleted, kept }`. `NOT_CONFIRMED` envelope for a cluster that is not confirmed |
@@ -381,7 +376,6 @@ Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE
 | `POST /api/brain/reprocess/project/{project_id}` | **Write** (see [Access](#access)). Reprocess every deployment in a project |
 | `POST /api/brain/reprocess/all` | System admins only. Platform-wide re-embed: the default dry run returns a cost estimate; `confirm=true` executes |
 | `GET /api/brain/compare-runs` | Compare cluster assignments between two runs (`?run_a=&run_b=`) |
-| `POST /api/brain/backup` | System admins only. **No-op** (compat shim): pgvector inherits Supabase PITR, so there's no separate snapshot; the job completes with nothing to do |
 
 ### Active Learning & Review
 
