@@ -375,6 +375,10 @@ secret (ACA secret / vault, never in chat).
   branch (`dev.ww-website.pages.dev`; each build also gets `<id>.ww-website.pages.dev`). Branch
   control and what a build reports to GitHub: the deployment guide's
   [Preview Deployments](deployment-guide.md#preview-deployments).
+- **Google Search Console**: `ww-website.pages.dev` and `dev.ww-website.pages.dev` are URL-prefix
+  properties in Victor's Google account, verified by `frontend/public/google7ef0d6982d1e1c8c.html`
+  (deleting the file loses the verification). Safe Browsing flagged both as deceptive on 2026-11-28,
+  the custom domains not; its Security issues report is where a review is requested.
 - **DNS** for `wildlifewatcher.ai`; CDN + anonymous web analytics.
 - Maintenance: deploys are git-driven (Pages build on push); no servers to patch. The frontend's
   `VITE_API_BASE_URL` and the API's `ALLOWED_ORIGINS` must name each other: when an API moves, change both.
