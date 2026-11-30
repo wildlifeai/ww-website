@@ -120,8 +120,8 @@ async def reprocess_deployment(deployment_id: str, model_name: Optional[str] = N
     return await embed_and_cluster_deployment(deployment_id, model_name=model_name, created_by=created_by, progress=progress)
 
 
-async def reprocess_project(project_id: str, model_name: Optional[str] = None, created_by: Optional[str] = None, progress=None) -> dict:
-    """Reprocess every deployment in a project (sequentially)."""
+async def project_deployment_ids(project_id: str) -> list[str]:
+    """The project's live deployments, the ones a project reprocess covers."""
     from app.services.supabase_client import create_service_client
 
     svc = create_service_client()
@@ -130,7 +130,25 @@ async def reprocess_project(project_id: str, model_name: Optional[str] = None, c
         resp = svc.table("deployments").select("id").eq("project_id", project_id).is_("deleted_at", "null").execute()
         return [d["id"] for d in rows_of(resp)]
 
-    deployment_ids = await asyncio.to_thread(_deps)
+    return await asyncio.to_thread(_deps)
+
+
+async def live_deployment_ids() -> list[str]:
+    """Every live deployment, the ones a platform-wide reprocess covers."""
+    from app.services.supabase_client import create_service_client
+
+    svc = create_service_client()
+
+    def _deps():
+        resp = svc.table("deployments").select("id").is_("deleted_at", "null").execute()
+        return [d["id"] for d in rows_of(resp)]
+
+    return await asyncio.to_thread(_deps)
+
+
+async def reprocess_project(project_id: str, model_name: Optional[str] = None, created_by: Optional[str] = None, progress=None) -> dict:
+    """Reprocess every deployment in a project (sequentially)."""
+    deployment_ids = await project_deployment_ids(project_id)
     results = []
     for i, dep in enumerate(deployment_ids):
         if progress:
@@ -157,15 +175,7 @@ async def reprocess_all(model_name: Optional[str] = None, dry_run: bool = True, 
     if dry_run:
         return {"dry_run": True, "model_name": model_name, **estimate_embedding_cost(total)}
 
-    from app.services.supabase_client import create_service_client
-
-    svc = create_service_client()
-
-    def _deps():
-        resp = svc.table("deployments").select("id").is_("deleted_at", "null").execute()
-        return [d["id"] for d in rows_of(resp)]
-
-    deployment_ids = await asyncio.to_thread(_deps)
+    deployment_ids = await live_deployment_ids()
     for i, dep in enumerate(deployment_ids):
         if progress:
             await progress(i / max(1, len(deployment_ids)), f"Deployment {i + 1}/{len(deployment_ids)}")

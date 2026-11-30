@@ -1933,8 +1933,33 @@ async def reprocess_deployment_job(job_id: str, deployment_id: str, model_name: 
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
+async def _queue_reprocess_batches(job_id: str, deployment_ids: list[str], model_name: str | None) -> None:
+    """Queue a ``reprocess_deployment_job`` per deployment for the REANNZ batch, then close ``job_id`` (#464).
+
+    The ``cpu`` function cannot run DINOv3, so under ``WORKER_BACKEND=lambda`` each deployment
+    waits for the next GPU run as an embed batch of its own, owned by the caller, and supersedes
+    its runs at ingest, as a reprocess of that one deployment does.
+    """
+    from app.jobs.dispatch import enqueue_job
+
+    parent = await get_job(job_id)
+    user_id = parent.user_id if parent else None
+    job_ids = []
+    for deployment_id in deployment_ids:
+        label = f"Reprocess deployment {deployment_id[:8]}"
+        child = await create_job(user_id=user_id, kind="ai_reprocess", label=label, deployment_ids=[deployment_id])
+        await enqueue_job("reprocess_deployment_job", child, deployment_id, model_name)
+        job_ids.append(child)
+    usual = usual_batch_wait_minutes()
+    wait = f", usually within {wait_in_words(usual)}" if usual > 0 else ""
+    message = f"Queued {len(job_ids)} deployment(s) for the next GPU run{wait}" if job_ids else "No deployments to reprocess"
+    await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=message, result={"job_ids": job_ids})
+
+
 async def reprocess_project_job(job_id: str, project_id: str, model_name: str | None = None):
-    """Reprocess every deployment in a project (Phase 5.5)."""
+    """Reprocess every deployment in a project (Phase 5.5); on AWS, one GPU batch per deployment."""
+    from app.config import settings
+
     logger.info("job_start", job_type="reprocess_project", job_id=job_id, project_id=project_id)
     await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05, message="Reprocessing project…")
 
@@ -1942,8 +1967,11 @@ async def reprocess_project_job(job_id: str, project_id: str, model_name: str | 
         await update_job(job_id, progress=pct, message=msg)
 
     try:
-        from app.domain.embedding_lifecycle import reprocess_project
+        from app.domain.embedding_lifecycle import project_deployment_ids, reprocess_project
 
+        if settings.WORKER_BACKEND == "lambda":
+            await _queue_reprocess_batches(job_id, await project_deployment_ids(project_id), model_name)
+            return
         result = await reprocess_project(project_id, model_name=model_name, progress=_progress)
         await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"Reprocessed {result['deployments']} deployments")
     except Exception as e:
@@ -1952,7 +1980,9 @@ async def reprocess_project_job(job_id: str, project_id: str, model_name: str | 
 
 
 async def reprocess_all_job(job_id: str, model_name: str | None = None):
-    """Platform-wide re-embed (Phase 5.5). Caller must have confirmed."""
+    """Platform-wide re-embed (Phase 5.5); on AWS, one GPU batch per deployment. Caller must have confirmed."""
+    from app.config import settings
+
     logger.info("job_start", job_type="reprocess_all", job_id=job_id)
     await update_job(job_id, status=JobStatus.PROCESSING, progress=0.02, message="Global re-embed…")
 
@@ -1960,8 +1990,11 @@ async def reprocess_all_job(job_id: str, model_name: str | None = None):
         await update_job(job_id, progress=pct, message=msg)
 
     try:
-        from app.domain.embedding_lifecycle import reprocess_all
+        from app.domain.embedding_lifecycle import live_deployment_ids, reprocess_all
 
+        if settings.WORKER_BACKEND == "lambda":
+            await _queue_reprocess_batches(job_id, await live_deployment_ids(), model_name)
+            return
         result = await reprocess_all(model_name=model_name, dry_run=False, progress=_progress)
         await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"Reprocessed {result['deployments']} deployments")
     except Exception as e:
