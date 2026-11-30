@@ -79,35 +79,42 @@ jobs:
         working-directory: backend
         run: python scripts/export_openapi.py --check
 
-  # ── Backend: the image the deploy ships ──────────────────────────────
-  # deploy-backend.yml builds `--target api` on a push to main, so a
-  # Dockerfile or requirements change that breaks the image used to be found
-  # after merge, at deploy time (#224). This builds the same stage on the
-  # pull request, then starts it with the test env the pytest job uses and
-  # asks for /docs, which proves the entrypoint and the config validation,
-  # not just the build. The GPU `worker` stage is deployed separately and
-  # pulls the ML requirements, so it is not built here.
+  # ── Backend: the images the deploys ship ─────────────────────────────
+  # deploy-aws.yml builds the `lambda` stage (arm64) that dev and production run, and
+  # deploy-backend.yml the `api` stage of the Azure rollback, until #564 removes it. Both
+  # used to be found broken only at deploy time (#224), so each is built here on the pull
+  # request, on the architecture its deploy uses, then started with the test env the pytest
+  # job uses and asked for /docs, which proves the entrypoint and the config validation, not
+  # just the build. The `gpu` stage pulls the ML requirements and is built by deploy-aws.yml.
   backend-image:
-    name: Backend Docker image (api stage)
-    runs-on: ubuntu-latest
+    name: Backend Docker image (${{ matrix.target }} stage)
+    runs-on: ${{ matrix.runner }}
     needs: backend-lint
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: api
+            runner: ubuntu-latest
+          - target: lambda
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
-      - name: Build the api stage
+      - name: Build the ${{ matrix.target }} stage
         uses: docker/build-push-action@v7
         with:
           context: backend
           file: backend/Dockerfile
-          target: api
+          target: ${{ matrix.target }}
           push: false
           load: true
           tags: ww-backend:pr
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
 
       - name: Start it and ask for /docs
         run: |
@@ -118,12 +125,12 @@ jobs:
             ww-backend:pr
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8000/docs >/dev/null; then
-              echo "api answered /docs after ${i}s"
+              echo "${{ matrix.target }} answered /docs after ${i}s"
               exit 0
             fi
             sleep 1
           done
-          echo "::error::the api image started but /docs did not answer within 30 s"
+          echo "::error::the ${{ matrix.target }} image started but /docs did not answer within 30 s"
           docker logs api
           exit 1
 

@@ -43,7 +43,10 @@ class Settings(BaseSettings):
 
     # ── Observability ────────────────────────────────────────────────
     SENTRY_DSN: Optional[str] = Field(None, description="Sentry DSN for error tracking")
-    LOG_LEVEL: str = Field("info", description="Logging level")
+    LOG_LEVEL: str = Field(
+        "info",
+        description="Lowest structlog level printed: debug, info, warning, error or critical, any case; another name stops startup",
+    )
 
     # ── Feature Flags ────────────────────────────────────────────────
     FF_INAT_ENABLED: bool = Field(False)
