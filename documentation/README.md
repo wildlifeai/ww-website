@@ -85,7 +85,7 @@ are **not** kept current with the code.
 | [be-3-chart-specs-persistence](development%20reports/_archive/be-3-chart-specs-persistence.md) | Chart-spec persistence design note |
 | [site-map](development%20reports/_archive/site-map.md) | Old site map (pre-Toolkit/Insights nav) |
 | [gecko_monitoring_storyboard](development%20reports/_archive/gecko_monitoring_storyboard.md) | UX storyboard |
-| [2026-09_gcp-native-model-training](development%20reports/_archive/2026-09_gcp-native-model-training/README.md) | Species-model training as a Cloud Run job (`MODEL_TRAINER=gcp`); retired, its code goes with [#463](https://github.com/wildlifeai/ww-website/issues/463) |
+| [2026-09_gcp-native-model-training](development%20reports/_archive/2026-09_gcp-native-model-training/README.md) | Species-model training as a Cloud Run job (`MODEL_TRAINER=gcp`); retired, its code removed with [#555](https://github.com/wildlifeai/ww-website/issues/555) |
 | [2026-09_gcp-pilot-and-migration](development%20reports/_archive/2026-09_gcp-pilot-and-migration/README.md) | The Azure to Google Cloud plan and its ML-worker pilot, superseded on 2026-11-22 by the AWS and REANNZ migration |
 | [per-crop-classification-spec](development%20reports/_archive/per-crop-classification-spec.md) | Per-detection species classification (BioCLIP per crop), shipped behind `FF_PER_CROP_CLASSIFY_ENABLED` |
 | [access-test-seed-spec](development%20reports/_archive/access-test-seed-spec.md) | The access-scenario seed deployments, shipped as ww-backend's `seeds/dev/access_test_deployments.sql` |

@@ -138,9 +138,10 @@ All uploads are **async jobs**. The API returns a `job_id` immediately, and the 
 
 Design, limits and the class-order trap:
 [species-brain-training-spec](../development%20reports/species-brain-training-spec.md).
-Two trainers, by `MODEL_TRAINER`: `edge_impulse` (steps 3 to 4) or `gcp`, a Cloud Run job behind `FF_NATIVE_TRAINING_ENABLED` whose int8
-model the worker compiles with Vela and registers as in step 4. The `gcp` trainer is retiring:
-training moves to the REANNZ cluster with [#463](https://github.com/wildlifeai/ww-website/issues/463), and its report is archived: [2026-09_gcp-native-model-training](../development%20reports/_archive/2026-09_gcp-native-model-training/README.md).
+Edge Impulse is the only trainer until training moves to the REANNZ cluster with
+[#463](https://github.com/wildlifeai/ww-website/issues/463). The Google Cloud trainer was removed
+with [#555](https://github.com/wildlifeai/ww-website/issues/555); its report is archived:
+[2026-09_gcp-native-model-training](../development%20reports/_archive/2026-09_gcp-native-model-training/README.md).
 
 ### Pre-trained Model (GitHub Zoo)
 

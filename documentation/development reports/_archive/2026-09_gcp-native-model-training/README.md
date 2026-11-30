@@ -1,11 +1,13 @@
 # Species Brain training on Google Cloud (native trainer)
 
 > **Status:** 🕰️ Historical snapshot, archived 2026-11-26. The approach is retired: training moves
-> to the REANNZ cluster and this path's code (`backend/training/`, `services/gcp_training.py`,
-> `jobs/native_training.py`, merged with [#151](https://github.com/wildlifeai/ww-website/pull/151),
-> off behind `FF_NATIVE_TRAINING_ENABLED`) goes with
-> [#463](https://github.com/wildlifeai/ww-website/issues/463). No Google Cloud resource was ever
-> created. Below is the proposal as of 2026-09-29, unchanged.
+> to the REANNZ cluster ([#463](https://github.com/wildlifeai/ww-website/issues/463)). This path's
+> code (`backend/training/`, `services/gcp_training.py`, `jobs/native_training.py`,
+> `domain/trainer.py`, merged with [#151](https://github.com/wildlifeai/ww-website/pull/151), off
+> behind `FF_NATIVE_TRAINING_ENABLED`) was removed with
+> [#555](https://github.com/wildlifeai/ww-website/issues/555); its last version is
+> [`dev` at 15c1bb8](https://github.com/wildlifeai/ww-website/tree/15c1bb8b8e33bbc6f734b92a32f0ca5380b3c8d2/backend).
+> No Google Cloud resource was ever created. Below is the proposal as of 2026-09-29, unchanged.
 >
 > Original status: 📋 Proposal with code, 2026-09-29. Uncommitted on `feat/gcp-native-training-v2`,
 > stacked on [#151](https://github.com/wildlifeai/ww-website/pull/151) (the Edge Impulse
