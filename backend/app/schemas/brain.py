@@ -13,16 +13,9 @@ REVIEW_BATCH_MAX = 500
 
 
 class EmbedRequest(BaseModel):
-    """Request to embed + cluster a deployment.
+    """Request to embed + cluster a deployment (a GPU embedding job)."""
 
-    ``mode='server'`` enqueues a GPU embedding job. ``mode='client_vectors'``
-    accepts vectors computed in-browser (WebGPU); HDBSCAN/UMAP still run server-side.
-    """
-
-    mode: Literal["server", "client_vectors"] = "server"
     model_name: Optional[str] = Field(default=None, description="Embedding variant (defaults to server config)")
-    media_ids: Optional[list[str]] = Field(default=None, description="client_vectors: media ids aligned with vectors")
-    vectors: Optional[list[list[float]]] = Field(default=None, description="client_vectors: 1280-d vectors")
 
 
 class ConfirmClusterRequest(BaseModel):

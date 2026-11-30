@@ -334,6 +334,19 @@ async def test_pending_gate(monkeypatch, photos, minutes, submit):
     assert 20 <= summary["time_limit_minutes"] <= 360
 
 
+async def test_the_time_limit_leaves_room_for_the_grouping(monkeypatch):
+    """#572: the grouping an annotate job queues runs in the same Slurm job."""
+    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: [_queued_row()])
+    monkeypatch.setattr(batch_lease, "_count_media", lambda deps: 300)
+    monkeypatch.setattr(settings, "BATCH_PART_MAX_PHOTOS", 40)
+    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", False)
+    alone = (await batch_lease.pending_summary())["time_limit_minutes"]
+    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", True)
+    grouped = (await batch_lease.pending_summary())["time_limit_minutes"]
+    # 300 photos at 3 s; then a 40-photo part's ingest at 12 s and DINOv3 on 300 photos at 1.2 s.
+    assert (alone, grouped) == (10 + 15, 10 + 15 + 8 + 6)
+
+
 async def test_a_job_still_in_its_debounce_is_not_pending(monkeypatch):
     row = _queued_row()
     row["job_data"]["dispatch"]["not_before"] = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
@@ -396,6 +409,67 @@ async def test_claim_completes_a_job_with_nothing_left(leasing, monkeypatch):
 async def test_claim_returns_none_when_the_queue_is_empty(monkeypatch):
     monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: [])
     assert await batch_lease.claim() is None
+
+
+# ── the grouping a Slurm job's annotate job queues (#572) ────────────
+
+
+@pytest.fixture
+def slurm_job(monkeypatch, tmp_path):
+    """An annotate job leased in Slurm job 77 and reported done; ``rows`` are its processing jobs, ``log`` the reads."""
+    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
+    monkeypatch.setattr(settings, "LOCAL_OBJECT_STORE_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", True)
+    dispatch = _queued_row()["job_data"]["dispatch"]
+    rows = [{"id": JOB, "job_data": {"lease": {"id": "L1", "slurm_job_id": "77"}, "dispatch": dispatch}}]
+    log: list[str] = []
+
+    def slurm_job_rows(slurm_job_id):
+        log.append("jobs")
+        return [r for r in rows if r["job_data"]["lease"]["slurm_job_id"] == slurm_job_id]
+
+    async def claim(max_photos=None, slurm_job_id="", paged=False):
+        log.append("queue")
+
+    monkeypatch.setattr(batch_lease, "_slurm_job_rows", slurm_job_rows)
+    monkeypatch.setattr(batch_lease, "claim", claim)
+    (tmp_path / "results" / "L1" / JOB).mkdir(parents=True)
+    (tmp_path / "results" / "L1" / JOB / "_done.json").write_text("{}")
+    return SimpleNamespace(rows=rows, dispatch=dispatch, log=log, done=tmp_path / "results" / "L1" / JOB / "_done.json")
+
+
+async def test_the_lease_says_ask_again_until_the_annotate_job_is_finalised(slurm_job):
+    answer = await batch_lease.lease_answer(slurm_job_id="77", paged=True)
+    assert answer == {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": batch_lease.GROUPING_RETRY_SECONDS}
+    slurm_job.rows.clear()  # finalised: its grouping is queued, or it had none
+    assert await batch_lease.lease_answer(slurm_job_id="77", paged=True) == {"lease_id": None}
+
+
+@pytest.mark.parametrize("case", ["another slurm job", "no slurm job", "not reported done", "an embed job", "brain off"])
+async def test_the_lease_answers_a_bare_null_when_nothing_more_can_come(slurm_job, monkeypatch, case):
+    slurm_id = {"another slurm job": "78", "no slurm job": ""}.get(case, "77")
+    if case == "not reported done":  # a lease the heartbeat cancelled: the reaper requeues or fails the job
+        slurm_job.done.unlink()
+    if case == "an embed job":
+        slurm_job.dispatch["kind"] = "embed"
+    if case == "brain off":
+        monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", False)
+    assert await batch_lease.lease_answer(slurm_job_id=slurm_id, paged=True) == {"lease_id": None}
+    if case in ("no slurm job", "brain off"):
+        assert slurm_job.log == ["queue"]
+
+
+async def test_the_jobs_are_read_before_the_queue(slurm_job, monkeypatch):
+    """A job finalised between the two reads has queued its grouping already, so the queue holds it."""
+    grouping = {"lease_id": "L2", "jobs": [{"job_id": "the-grouping", "kind": "embed"}]}
+
+    async def claim(max_photos=None, slurm_job_id="", paged=False):
+        slurm_job.log.append("queue")
+        return grouping
+
+    monkeypatch.setattr(batch_lease, "claim", claim)
+    assert await batch_lease.lease_answer(slurm_job_id="77", paged=True) == grouping
+    assert slurm_job.log == ["jobs", "queue"]
 
 
 # A Lambda role's session token, about as long as AWS issues, goes into every presigned GET.
@@ -718,6 +792,7 @@ def test_lease_route_asks_for_pages_only_when_the_cluster_does(monkeypatch):
     monkeypatch.setattr(settings, "WORKER_TOKEN_SHA256", TOKEN_SHA)
     claim = AsyncMock(return_value=None)
     monkeypatch.setattr(batch_lease, "claim", claim)
+    monkeypatch.setattr(batch_lease, "awaiting_grouping", AsyncMock(return_value=[]))
     client = TestClient(app)
     auth = {"Authorization": f"Bearer {TOKEN}"}
     client.post("/api/worker/lease", json={"slurm_job_id": "7"}, headers=auth)  # an image from before paging

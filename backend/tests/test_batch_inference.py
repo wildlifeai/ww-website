@@ -249,6 +249,34 @@ async def test_the_cluster_job_asks_for_pages_and_reads_each_part_just_before_it
     assert done == {"jobs": [{"job_id": JOB, "parts_total": 2, "failed_media": ["gone"]}]}
 
 
+class ScriptedApi(FakeApi):
+    """FakeApi whose lease route gives ``answers`` in turn."""
+
+    def __init__(self, answers: list[dict]):
+        super().__init__({})
+        self.answers = list(answers)
+
+    async def post(self, path: str, body: dict) -> dict:
+        if path == "/api/worker/lease":
+            self.calls.append((path, body))
+            return self.answers.pop(0)
+        return await super().post(path, body)
+
+
+@pytest.mark.parametrize("grouping", [True, False])
+async def test_the_cluster_job_asks_again_while_the_api_says_a_grouping_may_follow(tmp_path, grouping):
+    """#572: the annotate job it ran is still being ingested; the grouping it queues, if any, runs in this job."""
+    photos = [{"media_id": m, "deployment_id": DEP, "path": f"/media/{m}"} for m in PHOTOS]
+    crops = [{"media_id": m, "deployment_id": DEP, "url": f"https://crops/{m}"} for m in PHOTOS]
+    wait = {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": 0.01}
+    then = [_manifest(crops, kind="embed", models={"dinov3": settings.EMBEDDING_DEFAULT_MODEL})] if grouping else []
+    api = ScriptedApi([_manifest(photos), wait, wait, *then, {"lease_id": None}])
+
+    assert await batch_infer.run(api, tmp_path / "work", FAKES) == 1 + len(then)  # pyright: ignore[reportArgumentType]
+    assert not api.answers  # it stopped at the bare null, not before
+    assert len([p for p, _ in api.calls if p.endswith("/done")]) == 1 + len(then)
+
+
 async def test_fetch_follows_the_apis_redirect_without_the_token():
     """An original too large for the API's answer comes from a presigned copy; the token stays with the API."""
     import httpx
@@ -484,7 +512,12 @@ async def test_finalize_waits_for_every_part_then_closes_the_job_once(ingest_env
 
     created = AsyncMock(return_value="e0000000-0000-4000-8000-000000000000")
     monkeypatch.setattr(ingest, "create_job", created)
-    enqueue = AsyncMock()
+
+    async def queued(*args):
+        # Before the job is marked complete: the cluster reads "complete" as "grouping queued" (#572).
+        assert not any(c.kwargs.get("status") for c in ingest.update_job.await_args_list)  # pyright: ignore[reportAttributeAccessIssue]
+
+    enqueue = AsyncMock(side_effect=queued)
     monkeypatch.setattr("app.jobs.dispatch.enqueue_job", enqueue)
     monkeypatch.setattr("app.services.notifications_service.emit_detection_notifications", AsyncMock())
 

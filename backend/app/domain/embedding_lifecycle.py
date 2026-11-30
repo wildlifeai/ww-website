@@ -190,16 +190,3 @@ async def compare_runs(run_a: str, run_b: str) -> dict:
     rows_a = await asyncio.to_thread(_fetch, run_a)
     rows_b = await asyncio.to_thread(_fetch, run_b)
     return {"run_a_id": run_a, "run_b_id": run_b, **summarize_run_comparison(rows_a, rows_b)}
-
-
-# ── Disaster recovery ────────────────────────────────────────────────
-
-
-async def backup_embeddings_snapshot() -> Optional[str]:
-    """No-op — vectors now live in Postgres (``media_embeddings.embedding``) and are
-    covered by Supabase PITR, so there is no separate vector-store snapshot to take.
-
-    Kept so the ``/api/brain/backup`` endpoint stays valid; returns None (nothing to do).
-    """
-    logger.info("embeddings_backup_noop", reason="pgvector covered by Supabase PITR")
-    return None

@@ -39,7 +39,7 @@ from app.services.supabase_client import create_service_client
 logger = structlog.get_logger()
 
 # Steps that run a model on the GPU (SpeciesNet's detector and classifier, BioCLIP). The others
-# run on the CPU or call an API, but on the Cloud Run GPU job their seconds are billed too.
+# run on the CPU or call an API; on AWS the REANNZ batch runs only the models (inference_cache).
 GPU_MODEL_STEPS = frozenset({PipelineStepType.SPECIESNET, PipelineStepType.BIOCLIP})
 
 
@@ -113,7 +113,7 @@ def newest_first(media: list[dict]) -> list[dict]:
 
 
 class MediaPreparationStep(PipelineStep):
-    """Generate thumbnail + preview renditions into media_assets (Azure CDN).
+    """Generate thumbnail + preview renditions into media_assets (Supabase Storage CDN).
 
     Runs before SpeciesNet so the UI grid and (later) crops have CDN URLs and
     never hit Google Drive on the hot path. Creates no observations.

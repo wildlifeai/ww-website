@@ -1,6 +1,6 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Unit tests for the EXIF domain — parse_exif_from_bytes and match_deployment."""
+"""Unit tests for the EXIF domain: parse_exif_from_bytes and resolve_deployment_source."""
 
 import struct
 
@@ -12,7 +12,6 @@ from app.domain.exif import (
     _extract_deployment_id,
     _format_value,
     _strip_nul,
-    match_deployment,
     parse_exif_from_bytes,
     parse_maker_note_fields,
     parse_user_comment_fields,
@@ -305,43 +304,6 @@ class TestCameraFields:
         _apply_camera_fields(data)
         assert "camera_variant" not in data
         assert "flash_fired" not in data
-
-
-class TestMatchDeployment:
-    def test_exact_id_match(self):
-        """deployment_id exact match takes priority."""
-        deployments = [
-            {"id": "aaaa-bbbb", "latitude": 0.0, "longitude": 0.0},
-            {"id": "cccc-dddd", "latitude": 10.0, "longitude": 10.0},
-        ]
-        exif = {"deployment_id": "cccc-dddd"}
-        result = match_deployment(exif, deployments)
-        assert result is not None
-        assert result["id"] == "cccc-dddd"
-
-    def test_gps_proximity_match(self):
-        """GPS within ~50m should match."""
-        deployments = [
-            {"id": "far-away", "latitude": 50.0, "longitude": 50.0},
-            {"id": "nearby", "latitude": -36.8485, "longitude": 174.7633},
-        ]
-        exif = {
-            "deployment_id": None,
-            "latitude": -36.8485,
-            "longitude": 174.7634,  # ~10m away
-        }
-        result = match_deployment(exif, deployments)
-        assert result is not None
-        assert result["id"] == "nearby"
-
-    def test_no_match_returns_none(self):
-        deployments = [{"id": "far", "latitude": 50.0, "longitude": 50.0}]
-        exif = {"deployment_id": None, "latitude": -36.0, "longitude": 174.0}
-        assert match_deployment(exif, deployments) is None
-
-    def test_empty_deployments(self):
-        exif = {"deployment_id": "some-id"}
-        assert match_deployment(exif, []) is None
 
 
 class TestResolveDeploymentSource:

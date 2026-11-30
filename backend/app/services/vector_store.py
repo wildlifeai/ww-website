@@ -229,11 +229,6 @@ class PgVectorService:
 
         return await asyncio.to_thread(_run)
 
-    async def create_snapshot(self) -> Optional[str]:
-        """No-op — pgvector rows are covered by Supabase PITR, so there's no snapshot to take."""
-        logger.info("pgvector_snapshot_noop", model=self.model_name)
-        return None
-
     async def health(self) -> dict[str, Any]:
         """Lightweight health probe for the admin page."""
         try:

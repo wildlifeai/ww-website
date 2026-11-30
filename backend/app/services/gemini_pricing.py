@@ -83,7 +83,6 @@ MEDIA_RESOLUTION_TOKENS: dict[str, int] = {
     "high": 1120,
     "ultra_high": 2240,
 }
-GEMINI3_DEFAULT_MEDIA_RESOLUTION = "high"
 
 # What a strict-JSON presence verdict costs in output tokens, used only by the
 # dry-run estimate (no API call), keyed by prompt version as
@@ -99,8 +98,6 @@ ASSUMED_OUTPUT_TOKENS: dict[str, tuple[int, int]] = {
     "v2": (120, 150),
     "v3": (65, 95),
 }
-ASSUMED_OUTPUT_TOKENS_PER_FRAME = ASSUMED_OUTPUT_TOKENS["v1"][0]
-ASSUMED_OUTPUT_TOKENS_PER_SHEET_CELL = ASSUMED_OUTPUT_TOKENS["v1"][1]
 
 
 def uses_media_resolution(model: str) -> bool:

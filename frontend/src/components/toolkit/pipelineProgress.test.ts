@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PipelineJob, PipelineState } from './PipelineStatusBox'
-import { aiBatchWait, aiNotRun, aiNotRunReason, jobChanged, serverDone, uploadsStored } from './pipelineProgress'
+import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, deriveAiStep, dockLabel, jobChanged, serverDone, uploadsStored } from './pipelineProgress'
 
 const WAIT = { queued_at: '2026-11-22T01:00:00+00:00', usual_wait_minutes: 300 }
 
@@ -39,6 +39,66 @@ describe('jobChanged', () => {
   it('counts an upload job that reports the AI was not run', () => {
     expect(jobChanged(drive('completed'), { ...drive('completed'), aiNotRun: 'turned off for this upload' })).toBe(true)
     expect(jobChanged({ ...drive('completed'), aiNotRun: null }, drive('completed'))).toBe(false)
+  })
+
+  it('counts an upload job that reports the AI was queued', () => {
+    expect(jobChanged(drive('completed'), { ...drive('completed'), aiQueued: true })).toBe(true)
+    expect(jobChanged({ ...drive('completed'), aiQueued: false }, drive('completed'))).toBe(false)
+  })
+})
+
+// An upload job by what its `result.ai` says (#432): ran, queued for another job, or not run.
+const ran = drive('completed')
+const queued: PipelineJob = { ...drive('completed'), aiQueued: true }
+const notRun: PipelineJob = { ...drive('completed'), aiNotRun: 'turned off for this upload' }
+
+describe('aiQueued', () => {
+  it('is true when an upload queued the AI and the dock follows no AI job (#573)', () => {
+    expect(aiQueued(state([queued]))).toBe(true)
+    expect(aiQueued(state([queued, notRun]))).toBe(true)
+  })
+
+  it('is false when the AI ran or was not run, and when the dock follows the AI job', () => {
+    expect(aiQueued(state([ran]))).toBe(false)
+    expect(aiQueued(state([notRun]))).toBe(false)
+    expect(aiQueued(state([queued, ai('completed')]))).toBe(false)
+    expect(aiQueued(state([]))).toBe(false)
+  })
+})
+
+describe('dockLabel', () => {
+  it('says the upload and analysis are complete only when the AI ran', () => {
+    expect(dockLabel('completed', state([ran]))).toBe('Upload & analysis complete')
+    expect(dockLabel('completed', state([queued, ai('completed')]))).toBe('Upload & analysis complete')
+  })
+
+  it('says only the upload is complete when the AI was queued or not run (#573, #432)', () => {
+    expect(dockLabel('completed', state([queued]))).toBe('Upload complete')
+    expect(dockLabel('completed', state([notRun]))).toBe('Upload complete')
+  })
+
+  it('says the AI waits for the GPU run while a followed AI job waits', () => {
+    expect(dockLabel('processing', state([ran, ai('queued', WAIT)]))).toBe('Waiting for the next GPU run')
+  })
+})
+
+describe('deriveAiStep', () => {
+  it('says species were identified when the AI ran', () => {
+    expect(deriveAiStep(state([ran]), 'completed')).toEqual({ status: 'done', detail: 'Species identified' })
+    expect(deriveAiStep(state([queued, ai('completed')]), 'completed')).toEqual({ status: 'done', detail: 'Species identified' })
+  })
+
+  it('says the AI waits for the next GPU run when the upload queued it (#573)', () => {
+    expect(deriveAiStep(state([queued]), 'completed')).toEqual({ status: 'pending', detail: 'Waiting for the next GPU run' })
+  })
+
+  it('states the usual wait while a followed AI job waits', () => {
+    expect(deriveAiStep(state([ran, ai('queued', WAIT)]), 'processing'))
+      .toEqual({ status: 'pending', detail: 'Waiting for the next GPU run, usually within 5 hours' })
+  })
+
+  it('says why when the AI was not run (#432)', () => {
+    expect(deriveAiStep(state([notRun]), 'completed')).toEqual({ status: 'pending', detail: 'Not run: turned off for this upload' })
   })
 })
 
