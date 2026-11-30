@@ -94,9 +94,9 @@ Where each runs, as of 2026-11-29:
   `GEMINI_API_KEY`. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
   overstate production's.
 * `ARCHIVE_BACKEND=s3` writes new originals to S3, but `gdrive://` rows still resolve through Drive
-  with `GOOGLE_SERVICE_ACCOUNT_JSON` everywhere until the copy
-  ([#465](https://github.com/wildlifeai/ww-website/issues/465)). Removing Azure removes the Drive
-  upload code, never the read path.
+  with `GOOGLE_SERVICE_ACCOUNT_JSON` everywhere until the copy, `migrate_archive_job`, run by hand
+  per project ([running step 7](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md#running-step-7)).
+  Removing Azure removes the Drive upload code, never the read path.
 
 Rules:
 

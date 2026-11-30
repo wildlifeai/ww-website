@@ -41,7 +41,7 @@ Every setting, its default and its value on AWS: [deployment-guide.md, AWS and t
 
 **Results part** (`backend/app/services/inference_cache.py`, contract 1): gzipped JSON lines. Header: `contract`, `lease_id`, `job_id`, `part`, `kind`, `image`, `slurm_job_id`, `bioclip_labels`, `bioclip_rank`, `embedding_model`. Record per photo: `media_id`, `deployment_id`, then `speciesnet` (the `ImagePrediction` fields), `bioclip` (`bbox` or null for a whole frame, name, score, rank), `dinov3` (the vector), or `error`.
 
-**Keys**: `originals/{project}/{deployment}/{file_hash}.jpg`, `incoming/{user}/{upload}/{n}-{name}`, `buffer/...`, `exports/{job}.zip`, `results/{lease}/{job}/part-NNNN.jsonl.gz` with `.attempt`, `.ingested`, `_done.json` and `_finalized` markers. Lifecycle in `infra/aws/template.yaml`.
+**Keys**: `originals/{project}/{deployment}/{file_hash}.jpg`, `incoming/{user}/{upload}/{n}-{name}`, `buffer/...`, `exports/{job}.zip`, `results/{lease}/{job}/part-NNNN.jsonl.gz` with `.attempt`, `.ingested`, `_done.json` and `_finalized` markers, `migration/drive-archive/{media}.json` (step 7's record of a photo's Drive path) and `migration/drive-archive/STOP`. Lifecycle in `infra/aws/template.yaml`.
 
 **`api_jobs.job_data`** (jsonb, no schema change): `dispatch` (`backend: batch`, `name`, `kind`, `args`, `kwargs`, `queued_at`, `not_before`, `attempts`) and, once leased, `lease` (`id`, `leased_at`, `slurm_job_id`). The lease itself is a `services/locks.py` lease row named `batch-lease:<id>`.
 
@@ -80,7 +80,7 @@ On the hero-crop BioCLIP path (`FF_PER_CROP_CLASSIFY_ENABLED` off) a Gemini box 
 | `GET /api/reports/gbf` on AWS dev for a multi-year, multi-project selection, now that the database counts the photos: the route calls [ww-backend#362](https://github.com/wildlifeai/ww-backend/issues/362)'s `gbf_report_counts` as the caller instead of reading every photo of the period | Not yet timed on AWS: cloud dev has no photos to time it against, and the local measure is 3.6 s for 294,000 photos ([ww-backend pull request #382](https://github.com/wildlifeai/ww-backend/pull/382)). The function reaches the production database only when ww-backend promotes `dev`, so the website's release of the route waits for it | `backend/app/domain/gbf_report.py`; [#456](https://github.com/wildlifeai/ww-website/issues/456) |
 | `train_species_brain_job` as a batch job on the REANNZ cluster, where training is planned (camera models, per-project species models, larger fine-tunes on an A100; 2026-11-20) | Can exceed the 15-minute limit on the `cpu` function; keep `FF_MODEL_TRAINING_ENABLED` off on AWS | `backend/app/jobs/definitions.py`, `backend/app/jobs/dispatch.py`; [#463](https://github.com/wildlifeai/ww-website/issues/463) |
 | `reprocess_project_job` and `reprocess_all_job` fanned out to per-deployment embed batches | On AWS they reach the `cpu` function, which cannot embed, and fail with a clear message | `backend/app/jobs/dispatch.py`; [#464](https://github.com/wildlifeai/ww-website/issues/464) |
-| Drive archive copy and path rewrite (`migrate_archive_job`, step 7) | `gdrive://` rows keep resolving through the media route | [#465](https://github.com/wildlifeai/ww-website/issues/465) |
+| Drive archive copy and path rewrite (`migrate_archive_job`, step 7): built, not yet run on dev or production ([running step 7](#running-step-7)) | `gdrive://` rows keep resolving through the media route | [#465](https://github.com/wildlifeai/ww-website/issues/465) |
 | Grid grouping asks for every photo of the deployments shown, capped at `MULTI_CLUSTER_MAX_PHOTOS` (50,000) | A larger request is refused rather than answered past 6 MB | [#474](https://github.com/wildlifeai/ww-website/issues/474) |
 | `scripts/parity_audit.py`, `scripts/fetch-env.sh` for SSM and Lambda | Azure-only until then | [#466](https://github.com/wildlifeai/ww-website/issues/466) |
 | A test of the flush middleware on a Lambda-mounted app | Covered by reading only | `backend/app/main.py`; [#467](https://github.com/wildlifeai/ww-website/issues/467) |
@@ -114,7 +114,7 @@ From [approach-b.md](approach-b.md), section 4, in approach A's order as the rev
 | 4 | Dev cluster: SIF, weights, token, scrontab; two weeks measuring seconds per photo, cold start, queue wait, RSU, ingest time, precomputed misses | Two trials on 2026-11-21 under `wildlife03546`, run by Victor through OnDemand: SpeciesNet over 57 photos in 50 s on one L4 (peak 1.4 GB), 58 observations ingested within 90 s; DINOv3 in 34 s (peak 0.9 GB); at 2 CPUs and 8G the billing weight fell from 84 to 62. The cluster checked every 4 hours, not 30 minutes (Victor, 2026-11-23), and from 2026-11-29 twice a day, at 12:00 and 17:00 ([scrontab](#setting-up-step-1-and-step-4-by-hand)), with `BATCH_MAX_WAIT_MINUTES` 0, so each run takes whatever waits: set in `/ww/dev/` on 2026-11-29, with the GPU image `dev-c5f003c`, which writes the 40-photo parts below. Dev's scrontab entry set 2026-11-29, first run that day at 17:00; without a run, a dev AI run waits for a batch Victor submits by hand, and fails once queued longer than `BATCH_MAX_QUEUE_HOURS` (48). 27 Nov: a 174-photo part timed out in its 15-minute ingest, in the Gemini step at 6.4 to 8.7 s a photo, so parts are 40 photos; retry, parallel Gemini and part edges between bursts followed in [#531](https://github.com/wildlifeai/ww-website/issues/531) | comment out the scrontab entry |
 | 5 | `ww-prod`; the Azure prod API gets the `s3://` read path (in `dev`, live with the release), `S3_BUCKET` and a read-only key | Done 2026-11-29: the account, `ww-shared` and stack `ww-prod` ([checklist](#production-checklist-steps-5-and-6)). Azure's S3 read access is not set up; it matters only for a rollback that must serve photos uploaded on AWS | delete the stack |
 | 6 | Production window, with ww-backend's promotion and the website's release (Victor, 2026-11-28) | Done 2026-11-29, 20:45 to 22:42, brought forward that day from mid-December without step 4's two measuring weeks ([record](#production-checklist-steps-5-and-6)) | Azure's revisions active again, the Pages variable back to Azure |
-| 7 | Drive archive copy | not built, [#465](https://github.com/wildlifeai/ww-website/issues/465); need not come before step 8, since photos in Google Drive keep working from AWS | reverse run |
+| 7 | Drive archive copy | built, not yet run ([#465](https://github.com/wildlifeai/ww-website/issues/465), [running step 7](#running-step-7)); need not come before step 8, since photos in Google Drive keep working from AWS | a reverse run (`"reverse": true`) |
 | 8 | Teardown of `WW-AE` and the Azure, Redis, ARQ, KEDA and Drive code | about 2026-12-13, once the Azure upload buffer is empty and the shared `.env` has left Key Vault ([#564](https://github.com/wildlifeai/ww-website/issues/564), after [#466](https://github.com/wildlifeai/ww-website/issues/466)) | none |
 
 ## Production checklist (steps 5 and 6)
@@ -157,6 +157,45 @@ After the window:
 - Project leads hear that AI results now come "usually within 19 hours": the cluster runs at 12:00 and 17:00.
 - Step 8 about two weeks after the window ([#564](https://github.com/wildlifeai/ww-website/issues/564)), after the shared `.env` leaves Key Vault ([#466](https://github.com/wildlifeai/ww-website/issues/466)).
 - REANNZ approved Wildlife Watcher's project, `wildlife04955`, on 2026-11-30: the scripts and docs name it, and the cluster's files and scrontab entries move to it ([#469](https://github.com/wildlifeai/ww-website/issues/469)).
+
+## Running step 7
+
+`migrate_archive_job` (`backend/app/jobs/drive_archive.py`, the work in `backend/app/domain/drive_archive.py`) copies one project's `gdrive://` originals to `originals/<project>/<deployment>/<file_hash>.jpg` in the environment's bucket, the key an upload uses, and rewrites each row to that `s3://` path, one photo at a time. Before the write it checks Drive's size and MD5 and the row's `file_hash`; after it, the object's size and ETag; then it writes `migration/drive-archive/<media id>.json` with the Drive path, and only then changes the row, on the condition that the row still holds the path it was read with. It runs on the `cpu` function in calls of at most 10 minutes, each queuing the next. A dry run, the default, reads Drive's metadata and S3 and writes nothing. Nothing in Drive is changed or deleted, and nothing in S3 is deleted.
+
+Start it with an event on the `cpu` function, dev first, from PowerShell after `aws sso login --sso-session wildlife`. The payload goes through a file, written without a BOM, to keep the JSON away from PowerShell's quoting:
+
+```powershell
+[IO.File]::WriteAllText("$env:TEMP\ww-465.json", '{"ww-job": "migrate_archive_job", "kwargs": {"project_id": "<project id>", "dry_run": true}}')
+aws lambda invoke --function-name ww-dev-cpu --invocation-type Event --payload "fileb://$env:TEMP\ww-465.json" "$env:TEMP\ww-465-out.json" --profile ww-dev
+aws logs tail /aws/lambda/ww-dev-cpu --follow --since 5m --filter-pattern drive_archive --profile ww-dev
+```
+
+`"dry_run": false` makes the real run; only the JSON `false` does, a string is refused. `"reverse": true` puts the `gdrive://` paths back from the records, for the photos whose Drive file is still there (a dry run too, unless `"dry_run": false`). Production: `ww-prod-cpu`, `/aws/lambda/ww-prod-cpu`, `--profile ww-prod`, bucket `wildlifewatcher-prod-media`.
+
+| Log line | Says |
+|---|---|
+| `drive_archive_started` | the job's id (its `api_jobs` row, kind `drive_archive`) |
+| `drive_archive_row` | one per photo: `media_id`, `outcome`, `source`, `target`, `detail` |
+| `drive_archive_batch` | after each call: the counts so far, the `cursor` the next call starts from, `halted` |
+| `drive_archive_done` | the job's last `message`, such as `Dry run, 1,234 photos: 1,200 to copy (3,400.0 MB), 30 already in S3, 4 missing in Drive` |
+
+Outcomes: `copy`; `rewrite`, the object already in S3 (a run that stopped before the rewrite, or the same photo uploaded on AWS); `restore`; `not_from_drive`, a photo uploaded on AWS (reverse only). The problems leave the row as it was and end the job `completed_with_errors`, the first 200 named in its `result.problems`: `missing` (no such Drive file for the service account), `mismatch` (the bytes do not give the row's `file_hash`), `changed` (the row changed meanwhile), `failed`. Twenty failures in a row end the job `failed`.
+
+To stop a run before its next photo, put the object `migration/drive-archive/STOP` (`aws s3api put-object --bucket wildlifewatcher-dev-media --key migration/drive-archive/STOP --profile ww-dev`); delete it before the next run. A run that stopped for any reason (that object, an error, the stale-job reaper) is started again the same way and carries on: photos already on `s3://` are not read again, and an object already in S3 is not written again.
+
+Checks, read only, in the project's SQL editor:
+
+```sql
+select count(*) filter (where m.file_path like 'gdrive://%') as on_drive,
+       count(*) filter (where m.file_path like 's3://%') as on_s3
+from media m join deployments d on d.id = m.deployment_id
+where d.project_id = '<project id>';
+
+select status, job_data->>'message' as message, job_data->'result'->'problems' as problems
+from api_jobs where job_data->>'kind' = 'drive_archive' order by created_at desc limit 5;
+```
+
+`on_drive` is 0 after a run with no problems (grouped by `d.project_id` instead, the first query lists the projects still to run); a copied photo opens full size on the site, its image route answering with a redirect to S3.
 
 ## Setting up step 1 and step 4 by hand
 

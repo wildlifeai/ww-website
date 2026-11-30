@@ -15,6 +15,7 @@ from typing import Any
 
 import structlog
 
+from app.jobs.drive_archive import migrate_archive_job
 from app.jobs.inat_sync import sync_inat_job
 from app.jobs.store import (
     complete_phase,
@@ -2132,4 +2133,5 @@ JOBS = [
     sync_inat_job,
     label_checks_job,
     nightly_label_checks_job,
+    migrate_archive_job,
 ]

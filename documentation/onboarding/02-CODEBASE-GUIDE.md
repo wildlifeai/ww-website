@@ -144,7 +144,8 @@ checks in numbers and a recompute, answering `FEATURE_DISABLED` without `FF_LABE
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
 `intelligence`, `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
 `public_api`, `gbf_report` + `gbif_dataset` (the GBF report and a project's GBIF dataset),
-`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits).
+`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits), `drive_archive` (the copy of the
+Drive originals to S3).
 
 **The AWS path** (behind settings whose defaults keep Azure,
 [settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)): `app/aws_params.py` (SSM
@@ -152,7 +153,8 @@ parameters into the environment) and `app/lambda_events.py`; `services/object_st
 S3 or a local directory, and the archive), `services/incoming.py` (presigned uploads),
 `services/lambda_invoke.py` (jobs to the `cpu` function); `jobs/batch_infer.py` (the cluster's
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
-`jobs/pipeline_run.py` (*Run AI again*), `jobs/camtrapdp_import.py`, `jobs/inat_sync.py`.
+`jobs/pipeline_run.py` (*Run AI again*), `jobs/camtrapdp_import.py`, `jobs/inat_sync.py`,
+`jobs/drive_archive.py` (`migrate_archive_job`, migration step 7).
 
 ### Adding a feature (backend)
 
