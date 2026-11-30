@@ -199,5 +199,8 @@ itself with `app/authz.py` (levels and status codes:
 
 The rule, and where an AI flag must be set, is in [AGENTS.md](../../../AGENTS.md#non-negotiables).
 A flag is an `FF_*` setting in `backend/app/config.py`, off by default for unfinished work, and a
-route whose flag is off answers `FEATURE_DISABLED` instead of running (the website side is in
-[frontend.md](frontend.md)).
+route whose flag is off answers `feature_disabled(req_id, message)` (`schemas/common.py`, HTTP 200
+with `FEATURE_DISABLED`) instead of running (the website side is in [frontend.md](frontend.md)).
+Mount the router whatever the flag says and check the flag in each route, never by leaving the
+router out of `main.py`: an unmounted route answers 404, which the website does not read as off,
+and drops out of `openapi.json`, which is exported with the flags at their defaults (#559).

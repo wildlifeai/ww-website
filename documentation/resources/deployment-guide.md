@@ -680,7 +680,7 @@ embed step runs on the worker, after the pipeline, and needs:
 
 | Setting | Why |
 |---|---|
-| `FF_WILDLIFE_BRAIN_ENABLED=true` on the API and the worker | The API mounts `/api/brain`; the worker runs the embed after each annotation job |
+| `FF_WILDLIFE_BRAIN_ENABLED=true` on the API and the worker | The API's `/api/brain` routes answer (off, `FEATURE_DISABLED`); the worker runs the embed after each annotation job |
 | `HF_TOKEN` (`secretref:hf-token`) | `dinov3-vith` weights are gated on HuggingFace. The token's account must have accepted access to `facebook/dinov3-vith16plus-pretrain-lvd1689m`. `deploy-backend.yml` syncs the secret from the `HF_TOKEN` GitHub secret and warns when it is missing |
 | `EMBEDDING_DEVICE=cuda` | The code default is `cpu`; the `gpu-t4` worker sets `cuda` |
 | `EMBEDDING_DEFAULT_MODEL` unset or `dinov3-vith` | 1280-d vectors; `dinov3-vits` is a different vector space |

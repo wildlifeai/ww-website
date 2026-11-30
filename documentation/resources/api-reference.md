@@ -53,6 +53,8 @@ Errors come in three shapes, so check both the status and the body:
 - **An `ApiError` in the envelope, with HTTP 200:** `data` null and `error` set, as
   `{ "code", "message", "retryable", "details" }`. `FEATURE_DISABLED`, `PIPELINE_BUSY`,
   `TOO_MANY_PHOTOS`, `DEMO_DISABLED`, `NOT_FOUND` and the other codes in the route rows arrive this way.
+  Every route behind a feature flag answers `FEATURE_DISABLED` while its flag is off; only the
+  public API's data endpoints answer `404` instead (#559).
 - **An HTTP error** (`401`, `403`, `404`, `409`, `413`, `422`, `503`, raised as `HTTPException` or by
   validation): FastAPI's own body, `{ "detail": ... }`, as the
   [public API guide](public-api-guide.md) says. No handler wraps it in the envelope.
@@ -237,7 +239,7 @@ without S3). Objects under `incoming/` expire after a day.
 ## iNaturalist Integration
 
 Connect (a pasted personal token, or the optional OAuth app) + observation publish/poll. Gated by
-`FF_INAT_ENABLED` (404 when off). JWT unless noted.
+`FF_INAT_ENABLED` (`FEATURE_DISABLED` when off). JWT unless noted.
 The routes that store or use a person's token (`/auth`, `/callback`, `/token`, `/status`,
 `/observations`, `/publish`) answer `503` with the reason when `INAT_TOKEN_KEY`, which keys the
 token encryption ([deployment guide](deployment-guide.md#inaturalist)), is missing or shorter than
@@ -265,7 +267,7 @@ see [05-ANNOTATION-WORKFLOW](../onboarding/05-ANNOTATION-WORKFLOW.md).
 ## AI Pipeline
 
 Run inference + ecological event/effort computation on a deployment. Gated by `FF_PIPELINE_ENABLED`
-(404 when off). JWT required. Prefix `/api/pipeline`. Architecture:
+(`FEATURE_DISABLED` when off). JWT required. Prefix `/api/pipeline`. Architecture:
 [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md).
 
 | Method · Path | Description |
@@ -315,7 +317,7 @@ Deployment helpers used by the upload flow and Insights. JWT required. Prefix `/
 
 ## CamtrapDP Import
 
-Prefix `/api/camtrapdp`. Gated by `FF_CAMTRAPDP_IMPORT_ENABLED`.
+Prefix `/api/camtrapdp`. Gated by `FF_CAMTRAPDP_IMPORT_ENABLED` (`FEATURE_DISABLED` when off).
 
 | Method · Path | Description |
 |---|---|
@@ -351,8 +353,8 @@ Prefix `/api/reports`. JWT required, the demo account included: it only reads. G
 ## Wildlife Brain — Embeddings & Clustering
 
 DINOv3 embeddings → UMAP → HDBSCAN clustering → vector-store similarity, and the active-learning review
-queue. JWT required; gated by **`FF_WILDLIFE_BRAIN_ENABLED`**, on by default (#344). When it is off the
-router is not mounted, so every `/api/brain` path is a 404.
+queue. JWT required; gated by **`FF_WILDLIFE_BRAIN_ENABLED`**, on by default (#344): off, every
+`/api/brain` route answers `FEATURE_DISABLED`.
 Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md).
 
 > **Vector store:** these endpoints are backed by **`pgvector` in Supabase** (live since 2026-07-09) —
@@ -407,7 +409,8 @@ Flags on labels that look wrong next to the DINOv3 fingerprints around them
 
 ## Conservation Intelligence
 
-Dataset health, alerts, and ecological summaries. JWT required; gated by **`FF_INTELLIGENCE_ENABLED`**.
+Dataset health, alerts, and ecological summaries. JWT required; gated by **`FF_INTELLIGENCE_ENABLED`**
+(`FEATURE_DISABLED` when off).
 Prefix `/api/intelligence`.
 
 | Method · Path | Description |
@@ -423,7 +426,7 @@ Prefix `/api/intelligence`.
 
 ## QA
 
-Prefix `/api/qa`. JWT required; gated by **`FF_ACTIVE_LEARNING_ENABLED`** (the router is not mounted when off).
+Prefix `/api/qa`. JWT required; gated by **`FF_ACTIVE_LEARNING_ENABLED`** (`FEATURE_DISABLED` when off).
 
 | Method · Path | Description |
 |---|---|

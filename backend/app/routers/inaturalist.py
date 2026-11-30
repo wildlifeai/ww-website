@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """iNaturalist integration router — OAuth flow + observation management.
 
-Gated behind FF_INAT_ENABLED feature flag.
+Gated behind FF_INAT_ENABLED: off, every route answers FEATURE_DISABLED.
 
 OAuth Flow:
   GET  /api/inat/auth        → redirect URL for iNat login
@@ -31,7 +31,7 @@ from app.domain.inaturalist import INatDomainError, get_inat_user_profile
 from app.domain.inaturalist_publish import publish_media_to_inat
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job
-from app.schemas.common import ApiMeta, ApiResponse
+from app.schemas.common import ApiMeta, ApiResponse, feature_disabled
 from app.schemas.inaturalist import INatAddTaxonBody, INatConnectionStatus, INatPublishRequest
 from app.schemas.job import JobCreateResponse
 from app.services.inat_oauth import (
@@ -53,26 +53,18 @@ logger = structlog.get_logger()
 router = APIRouter(prefix="/api/inat", tags=["inaturalist"])
 
 
-def _check_feature():
-    """Guard: reject requests if the iNat feature flag is off.
-
-    Used by the Pathway-2 (pasted personal token) endpoints, which need no OAuth
-    app — only the feature flag.
-    """
-    if not settings.FF_INAT_ENABLED:
-        raise HTTPException(404, detail="iNaturalist integration is not enabled")
+INAT_OFF = "iNaturalist is disabled (FF_INAT_ENABLED)."
 
 
 def _check_tokens():
-    """Guard for the routes that store or read a user's token: the flag and a sound key."""
-    _check_feature()
+    """Guard for the routes that store or read a user's token: a sound key."""
     problem = token_key_problem()
     if problem:
         raise HTTPException(503, detail=problem)
 
 
 def _check_enabled():
-    """Guard for the OAuth (Pathway-1) endpoints: feature flag, a sound key, a registered app."""
+    """Guard for the OAuth (Pathway-1) endpoints: a sound key and a registered app."""
     _check_tokens()
     if not settings.INAT_CLIENT_ID:
         raise HTTPException(500, detail="INAT_CLIENT_ID not configured")
@@ -92,6 +84,8 @@ async def inat_auth(
     user=Depends(get_current_user),
 ):
     """Start the iNat OAuth flow. Returns a URL to redirect the user to."""
+    if not settings.FF_INAT_ENABLED:
+        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
     _check_enabled()
 
     state = secrets.token_urlsafe(32)
@@ -113,6 +107,7 @@ async def inat_auth(
 
 @router.get("/callback")
 async def inat_callback(
+    request: Request,
     code: str = Query(...),
     state: str = Query(...),
 ):
@@ -121,6 +116,8 @@ async def inat_callback(
     Exchanges the authorization code for tokens, stores them encrypted,
     and redirects the user back to the web app.
     """
+    if not settings.FF_INAT_ENABLED:
+        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
     _check_enabled()
 
     pending = _pending_oauth.pop(state, None)
@@ -159,6 +156,8 @@ async def inat_set_token(
     bundle so publish/sync work unchanged. The JWT is ~24h-lived, so reconnecting is
     just re-pasting a fresh one.
     """
+    if not settings.FF_INAT_ENABLED:
+        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
     _check_tokens()
 
     jwt = (api_token or "").strip()
@@ -190,6 +189,8 @@ async def inat_status(
     user=Depends(get_current_user),
 ):
     """Check if the current user is connected to iNaturalist."""
+    if not settings.FF_INAT_ENABLED:
+        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
     _check_tokens()
 
     token = await get_user_token(user.id)
@@ -224,7 +225,8 @@ async def inat_disconnect(
     user=Depends(get_current_user),
 ):
     """Disconnect from iNaturalist (revoke stored token)."""
-    _check_feature()
+    if not settings.FF_INAT_ENABLED:
+        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
 
     await revoke_user_token(user.id)
 
@@ -259,6 +261,8 @@ async def publish_to_inat(
     Only photos in projects the caller can change (project_member or above) are published: the
     others are left out, and ``403`` when that is all of them.
     """
+    if not settings.FF_INAT_ENABLED:
+        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
     _check_tokens()
 
     media_ids = await writable_media_ids(user.id, body.media_ids)
@@ -295,7 +299,8 @@ async def sync_inat(
     community taxon back into WW observations as source_type='consensus'. A scheduled job can
     call the same domain function with no user filter to sync everyone.
     """
-    _check_feature()
+    if not settings.FF_INAT_ENABLED:
+        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
 
     job_id = await create_job(user_id=user.id, kind="inat_sync", label="iNaturalist sync")
     await enqueue_job("sync_inat_job", job_id, user.id)
@@ -313,7 +318,7 @@ async def search_inat_taxa(
 ):
     """Search for taxa on the public iNaturalist API."""
     if not settings.FF_INAT_ENABLED:
-        raise HTTPException(404, detail="iNaturalist integration is not enabled")
+        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
 
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.get(
@@ -338,7 +343,7 @@ async def add_inat_taxon(
 ):
     """Fetch complete taxonomic lineage from iNat and register in local taxa table."""
     if not settings.FF_INAT_ENABLED:
-        raise HTTPException(404, detail="iNaturalist integration is not enabled")
+        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
 
     taxon_id = body.taxon_id
 

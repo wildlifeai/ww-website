@@ -4,13 +4,14 @@ CamtrapDP router, HTTP endpoints for importing CamtrapDP packages.
 POST /api/camtrapdp/import
   Takes a CamtrapDP v1.0 ZIP, in the body or as the key of an S3 upload, and starts the
   import job (jobs/camtrapdp_import.py), which inserts the package into the Wildlife Watcher
-  database. Answers {job_id}; follow it with GET /api/jobs/{id}.
+  database. Answers {job_id}; follow it with GET /api/jobs/{id}. FEATURE_DISABLED while
+  ``FF_CAMTRAPDP_IMPORT_ENABLED`` is off.
 """
 
 from typing import Optional
 
 import structlog
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
 from app.authz import project_creator_org_id
 from app.config import settings
@@ -18,7 +19,7 @@ from app.dependencies import get_current_user, require_not_demo
 from app.domain.camtrapdp import MAX_UPLOAD_BYTES
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job, update_job
-from app.schemas.common import ApiResponse
+from app.schemas.common import ApiResponse, feature_disabled
 from app.schemas.job import JobCreateResponse, JobStatus
 from app.services.incoming import IncomingError, filename_of, incoming_key, keep_for_job
 
@@ -31,6 +32,7 @@ TOO_BIG = f"File exceeds the {MAX_UPLOAD_BYTES // 1_048_576} MB limit."
 
 @router.post("/import", response_model=ApiResponse, dependencies=[Depends(require_not_demo)])
 async def import_camtrapdp(
+    request: Request,
     file: Optional[UploadFile] = File(None),
     file_key: Optional[str] = Form(None),
     annotation_mode: str = Form("final"),
@@ -49,6 +51,9 @@ async def import_camtrapdp(
     Placeholder devices are named '[imported] <cameraID>'; a re-import by
     the same organisation reuses them.
     """
+    req_id = getattr(request.state, "request_id", None)
+    if not settings.FF_CAMTRAPDP_IMPORT_ENABLED:
+        return feature_disabled(req_id, "CamtrapDP import is disabled (FF_CAMTRAPDP_IMPORT_ENABLED).")
     # The package in the body, or as a key in S3 (services/incoming.py).
     if file is not None and not file_key:
         filename = file.filename or ""
