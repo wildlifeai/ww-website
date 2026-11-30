@@ -4,12 +4,13 @@ The shared design-system primitives in `frontend/src/components/ui/` (plus `Thre
 `components/common/`). **All use CSS variables** (`--primary`, `--surface`, `--border`, `--radius`)
 and inline styles — no Tailwind, no component-library dependency.
 
-Import from the barrel:
+Import each from its own file (the table below names it); `components/ui/` has no barrel:
 
 ```tsx
-import { Modal, Ribbon, DataTable, FilterSelect, SearchInput, ColumnToggle,
-         StatusBadge, deriveAnnotationStatus, VegaChart } from '../components/ui'
-import { ThreeStepGuide, DEFAULT_SIGNED_IN_STEPS } from '../components/common'
+import { Modal } from '../components/ui/Modal'
+import { DataTable } from '../components/ui/DataTable'
+import { ThreeStepGuide } from '../components/common'
+import { DEFAULT_SIGNED_IN_STEPS } from '../components/common/guideSteps'
 ```
 
 ## Quick reference
@@ -146,7 +147,7 @@ chart sizes to its container. Used by `ReportsDashboard` (Insights > Reports, sp
 
 Three-card "how it works" component shared by the marketing page and the signed-in landing.
 Props: `steps: GuideStep[]` (`{ icon, title, description, linkTo, linkLabel }`), optional `heading`.
-Presets: `DEFAULT_SIGNED_IN_STEPS`, `DEFAULT_MARKETING_STEPS` from `../components/common`.
+Presets: `DEFAULT_SIGNED_IN_STEPS`, `DEFAULT_MARKETING_STEPS` from `../components/common/guideSteps`.
 
 ---
 
