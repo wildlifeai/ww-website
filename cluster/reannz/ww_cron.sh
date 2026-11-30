@@ -7,8 +7,8 @@
 # 17:00 New Zealand daylight time; the Slurm controller keeps UTC. One entry per environment in
 # the file given to `scrontab <file>`:
 #
-#   #SCRON --job-name=ww-prod-cron --account=wildlife03546 --time=0:05:00 --mem=512M --cpus-per-task=1 --output=/dev/null
-#   0 4,23 * * * /nesi/project/wildlife03546/ww/bin/ww_cron.sh prod >> /nesi/project/wildlife03546/ww/logs/cron-prod.log 2>&1
+#   #SCRON --job-name=ww-prod-cron --account=wildlife04955 --time=0:05:00 --mem=512M --cpus-per-task=1 --output=/dev/null
+#   0 4,23 * * * /nesi/project/wildlife04955/ww/bin/ww_cron.sh prod >> /nesi/project/wildlife04955/ww/logs/cron-prod.log 2>&1
 #
 # The longest gap between runs must match the API's BATCH_CRON_INTERVAL_MINUTES (1140 for 17:00
 # to 12:00): the website adds it to BATCH_MAX_WAIT_MINUTES when it tells people how long AI and
@@ -22,7 +22,7 @@
 set -euo pipefail
 
 ENV="${1:?usage: ww_cron.sh dev|prod}"
-ROOT="${WW_ROOT:-/nesi/project/wildlife03546/ww}"
+ROOT="${WW_ROOT:-/nesi/project/wildlife04955/ww}"
 CONF="${WW_CONF:-$HOME/.config/ww}"
 TOKEN_FILE="$CONF/$ENV.token"
 API="$(head -n 1 "$CONF/$ENV.api")"

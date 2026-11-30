@@ -24,7 +24,7 @@ or orphaned, and both are bugs.
 | **Cloudflare** | Frontend (Pages, builds of `main` and `dev` only), DNS for `wildlifewatcher.ai`, CDN |
 | **Google Drive** | Originals uploaded before the move to AWS (`gdrive://`), read by every environment; new originals go to S3 ([Google Drive](#google-drive)) |
 | **AWS** | Dev and production: the `ww-dev` stacks, which the dev site calls since 2026-11-26, and the `ww-prod` stacks, which the production site calls since 2026-11-29 ([AWS](#aws)) |
-| **REANNZ** | GPU batches under Spyfish's project `wildlife03546`, dev's since 2026-11-26 and production's since 2026-11-29 (REANNZ approved production use that day), until Wildlife Watcher's own is approved ([REANNZ](#reannz)) |
+| **REANNZ** | GPU batches, dev's since 2026-11-26 and production's since 2026-11-29, under Wildlife Watcher's own project `wildlife04955`, approved 2026-11-30; before it, under Spyfish's `wildlife03546` ([REANNZ](#reannz)) |
 
 ---
 
@@ -321,9 +321,9 @@ organization's trusted access for AWS Account Management is on (since 2026-11-19
 
 | Piece | Setting | Why |
 |---|---|---|
-| Project | `wildlife03546`, Spyfish's: dev's batches, and production's since 2026-11-29, which REANNZ approved that day | Wildlife Watcher's own project was applied for on 2026-11-21; the scripts switch to its code once approved |
+| Project | `wildlife04955`, Wildlife Watcher's own, approved 2026-11-30: a preliminary allocation of 1,000 RSUs on Mahuika from the Commercial pool, 2026-11-30 to 2027-02-28, with 200 GB of project storage and 2,048 GB of scratch | A preliminary allocation tests whether the workflow suits the cluster; a sizing allocation of two to five months can follow, then a full one of up to 12 months. More time or disk is a request to support. Until the move ([#469](https://github.com/wildlifeai/ww-website/issues/469)), dev's batches ran under Spyfish's `wildlife03546`, and production's from 2026-11-29, which REANNZ approved that day |
 | Access | Victor's login, `victorav`, through OnDemand at https://ondemand.nesi.org.nz (Apps, then Mahuika Shell Access; Files to upload). SSH would be `login.hpc.nesi.org.nz` through the jump host `lander.hpc.nesi.org.nz` | REANNZ's rules for AI agents (from 2026-11-01): an agent never logs in on its own, so Victor runs every command |
-| Layout | `/nesi/project/wildlife03546/ww/`: `bin` (the scripts in `cluster/reannz/`), `sif`, `models`, `slurm_logs`, `logs`. Job scratch and the Apptainer cache under `/nesi/nobackup/wildlife03546/ww/` | nobackup deletes files untouched for 90 days |
+| Layout | `/nesi/project/wildlife04955/ww/`: `bin` (the scripts in `cluster/reannz/`), `sif`, `models`, `slurm_logs`, `logs`. Job scratch and the Apptainer cache under `/nesi/nobackup/wildlife04955/ww/` | nobackup deletes files untouched for 90 days |
 | Image | `ghcr.io/wildlifeai/ww-backend-gpu:<tag>`, public. The organization allows public packages since 2026-11-21, and `ww-website` has Write on the package | The cluster pulls with no credential; `deploy-aws.yml` pushes new tags |
 | Credentials | Only the lease token, `~/.config/ww/<env>.token`, mode 600; the API keeps its SHA-256 | No database or AWS key reaches the cluster |
 
