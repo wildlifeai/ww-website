@@ -85,8 +85,9 @@ async def upload_rendition(path: str, content: bytes, content_type: str = "image
 
     Writes to the public media bucket and returns the stable public URL served by
     Supabase's CDN, or None on failure. Upserts so re-runs (backfill / reprocess)
-    overwrite the existing object. Originals stay in Google Drive — only these
-    small derivatives live here.
+    overwrite the existing object. Originals stay in the archive (S3, or Google Drive for
+    photos uploaded before the move to AWS and for a local backend); only these small
+    derivatives live here.
     """
     import asyncio
 
