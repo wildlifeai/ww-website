@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../../lib/apiClient'
+import { isFeatureDisabled } from '../../lib/featureFlags'
 import { useAuth } from '../../hooks/useAuth'
 import { Bird, Check } from 'lucide-react'
 import { ToolCard } from './ToolCard'
@@ -18,8 +19,7 @@ const INAT_TOKEN_URL = 'https://www.inaturalist.org/users/api_token'
 function statusError(e: { code?: string; message?: string }): string {
   // User not logged in to WW, and the iNat panel requires auth
   if (e.code === 'UNAUTHORIZED' || e.message?.includes('401')) return 'login_required'
-  // iNat feature not enabled
-  if (e.message?.includes('404')) return 'not_enabled'
+  if (isFeatureDisabled(e)) return 'not_enabled'
   return e.message || 'Failed to check iNaturalist status'
 }
 
@@ -34,7 +34,7 @@ export function INaturalistPanel() {
       const res = await apiClient.get('/api/inat/status')
       return res.data ?? res
     },
-    // A 401 or 404 is an answer, not a blip: hide the panel without a retry first.
+    // A 401 or FEATURE_DISABLED is an answer, not a blip: hide the panel without a retry first.
     retry: false,
   })
   const status = statusQuery.data ?? null

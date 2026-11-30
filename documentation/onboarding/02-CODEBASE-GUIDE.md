@@ -129,16 +129,17 @@ middleware/→ request id, structured logging, rate limiting, CORS
 registries/→ static config (camera configs, model + embedding registries)
 ```
 
-**Routers** (`/api/*`, registered in `app/main.py`): `auth` (demo session), `admin` (system-admin
-device list), `jobs`, `deployments`, `projects`, `exif`, `manifest`, `exports`, `reports` (the GBF
-report, answering `FEATURE_DISABLED` without `FF_GBF_REPORT_ENABLED`), `models`, `media`,
-`public_api`, `inaturalist`, `uploads` (presigned S3 uploads), `label_checks` (a project's label
-checks in numbers and a recompute, answering `FEATURE_DISABLED` without `FF_LABEL_CHECKS_ENABLED`),
-`worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), `lambda_events` (`/events`, only under
-`WW_LAMBDA_ROLE`), and, each behind its feature flag, `camtrapdp`,
-`pipeline`, `brain`
-(embeddings/clusters/UMAP/similarity), `qa` (AI-vs-human agreement), `intelligence`
-(dataset health/alerts).
+**Routers** (`/api/*`, registered in `app/main.py`, every one mounted whatever the flags say; a
+route whose flag is off answers `FEATURE_DISABLED`, #559): `auth` (demo session), `admin`
+(system-admin device list), `jobs`, `deployments`, `projects`, `exif`, `manifest`, `exports`,
+`reports` (the GBF report, `FF_GBF_REPORT_ENABLED`), `models`, `media`, `public_api`,
+`inaturalist` (`FF_INAT_ENABLED`), `uploads` (presigned S3 uploads), `label_checks` (a project's
+label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp` (the import,
+`FF_CAMTRAPDP_IMPORT_ENABLED`), `pipeline` (`FF_PIPELINE_ENABLED`), `brain`
+(embeddings/clusters/UMAP/similarity, `FF_WILDLIFE_BRAIN_ENABLED`), `qa` (AI-vs-human agreement,
+`FF_ACTIVE_LEARNING_ENABLED`), `intelligence` (dataset health/alerts, `FF_INTELLIGENCE_ENABLED`),
+`worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), and
+`lambda_events` (`/events`, mounted only under `WW_LAMBDA_ROLE`).
 
 **Key domain modules**: `exif`, `photo_preprocessing`, `pipeline` (SpeciesNet steps), `events`,
 `wildlife_brain` + `embedding_lifecycle` + `active_learning` (the DINOv3 "Brain"),

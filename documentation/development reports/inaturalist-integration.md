@@ -170,9 +170,9 @@ The round trip stops at the badge: no identification from iNaturalist reaches `o
 - **What it reads.** Up to 200 of the caller's rows in `uploaded`, `needs_id`, `research` or
   `disagreement`, in no order, so past 200 which ones are polled is arbitrary. A row marked `failed`
   (any of its photos failed to upload) is never polled again.
-- **The community taxon is never read.** `batch_poll_observations` (and `get_observation_status`)
-  read `community_taxon.name`, but `GET /v1/observations` has no `community_taxon` object, only
-  `community_taxon_id` and `taxon` (checked against two public observations on the live API). So
+- **The community taxon is never read.** `batch_poll_observations` reads `community_taxon.name`,
+  but `GET /v1/observations` has no `community_taxon` object, only `community_taxon_id` and `taxon`
+  (checked against two public observations on the live API). So
   `community_taxon` is always null: `sync_status` follows `quality_grade` alone (`research`,
   `needs_id`, or `uploaded` for casual), which recolours the dove badge; `disagreement` never
   happens; `_write_consensus` never runs, and *Sync now* always reports 0 community IDs written.

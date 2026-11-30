@@ -178,52 +178,6 @@ async def upload_observation_photo(
 # ── Observation polling ──────────────────────────────────────────────
 
 
-async def get_observation_status(
-    observation_id: int,
-) -> Dict[str, Any]:
-    """Fetch current status/identifications for an observation.
-
-    This is a public endpoint — no auth required for public observations.
-
-    Returns:
-        Dict with quality_grade, community_taxon, identifications, etc.
-    """
-    async with httpx.AsyncClient(timeout=15) as client:
-        response = await client.get(
-            f"{INAT_API_BASE}/observations/{observation_id}",
-        )
-
-    if response.status_code != 200:
-        raise INatDomainError(f"Failed to fetch observation {observation_id}")
-
-    data = response.json()
-    results = data.get("results", [])
-    if not results:
-        raise INatDomainError(f"Observation {observation_id} not found")
-
-    obs = results[0]
-
-    return {
-        "id": obs.get("id"),
-        "quality_grade": obs.get("quality_grade"),
-        "community_taxon": obs.get("community_taxon", {}).get("name") if obs.get("community_taxon") else None,
-        "species_guess": obs.get("species_guess"),
-        "identifications_count": obs.get("identifications_count", 0),
-        "identifications": [
-            {
-                "taxon_name": ident.get("taxon", {}).get("name"),
-                "taxon_rank": ident.get("taxon", {}).get("rank"),
-                "user": ident.get("user", {}).get("login"),
-                "category": ident.get("category"),
-                "created_at": ident.get("created_at"),
-            }
-            for ident in obs.get("identifications", [])
-        ],
-        "observed_on": obs.get("observed_on"),
-        "uri": obs.get("uri"),
-    }
-
-
 async def batch_poll_observations(
     observation_ids: List[int],
 ) -> List[Dict[str, Any]]:

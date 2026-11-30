@@ -143,8 +143,8 @@ async def parse_exif(
 ):
     """Parse EXIF metadata from one or more uploaded JPEG files.
 
-    Optionally uploads images to Supabase Storage and enqueues an
-    async Google Drive upload job.
+    Optionally uploads images to Supabase Storage and enqueues the
+    async job that archives the originals (S3 on AWS, Google Drive locally).
 
     Form fields
     -----------
@@ -158,7 +158,7 @@ async def parse_exif(
     deployment_id : str, optional
         User-selected deployment ID for Drive subfolder organisation.
     upload_to_drive : bool, optional
-        Whether to enqueue a Drive upload job (default ``False``).
+        Whether to enqueue the archive job (default ``False``).
     run_ai : bool, optional
         Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).
         ``False`` uploads/archives only — no SpeciesNet/embedding.
@@ -396,7 +396,7 @@ async def _enqueue_drive_upload(
     run_ai: bool = True,
     test_photos_skipped: int = 0,
 ) -> dict:
-    """Upload images to Supabase Storage and enqueue the Drive upload job.
+    """Upload images to Supabase Storage and enqueue the archive job.
 
     Returns a dict describing the enqueued job for the API response.
     """
