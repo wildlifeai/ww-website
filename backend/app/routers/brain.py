@@ -43,7 +43,7 @@ from app.schemas.brain import (
     ReviewBatchRequest,
     ReviewDecisionRequest,
 )
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiError, ApiMeta, ApiResponse, feature_disabled
 from app.services.db_utils import read_all, row_of, rows_of
 from app.services.supabase_client import create_service_client
 
@@ -58,18 +58,8 @@ router = APIRouter(prefix="/api/brain", tags=["brain"])
 MULTI_CLUSTER_MAX_PHOTOS = 50_000
 
 
-def _disabled(req_id):
-    return ApiResponse(
-        error=ApiError(code="FEATURE_DISABLED", message="Wildlife Brain is disabled (FF_WILDLIFE_BRAIN_ENABLED)."),
-        meta=ApiMeta(request_id=req_id),
-    )
-
-
-def _al_disabled(req_id):
-    return ApiResponse(
-        error=ApiError(code="FEATURE_DISABLED", message="Active learning is disabled (FF_ACTIVE_LEARNING_ENABLED)."),
-        meta=ApiMeta(request_id=req_id),
-    )
+BRAIN_OFF = "Wildlife Brain is disabled (FF_WILDLIFE_BRAIN_ENABLED)."
+ACTIVE_LEARNING_OFF = "Active learning is disabled (FF_ACTIVE_LEARNING_ENABLED)."
 
 
 @router.post("/embed/{deployment_id}", dependencies=[Depends(require_deployment_write)])
@@ -78,15 +68,12 @@ async def embed_deployment(request: Request, deployment_id: str, body: EmbedRequ
     """Embed + cluster a deployment. Server mode enqueues a GPU job."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
     body = body or EmbedRequest()
 
     if body.mode == "client_vectors":
         if not settings.FF_LOCAL_EMBEDDING_ENABLED:
-            return ApiResponse(
-                error=ApiError(code="FEATURE_DISABLED", message="Local embedding disabled (FF_LOCAL_EMBEDDING_ENABLED)."),
-                meta=ApiMeta(request_id=req_id),
-            )
+            return feature_disabled(req_id, "Local embedding disabled (FF_LOCAL_EMBEDDING_ENABLED).")
         return ApiResponse(
             error=ApiError(code="NOT_IMPLEMENTED", message="client_vectors ingestion lands in the WebGPU slice."),
             meta=ApiMeta(request_id=req_id),
@@ -108,7 +95,7 @@ async def list_clusters(request: Request, deployment_id: str, user=Depends(get_c
     """List HDBSCAN clusters for the deployment's latest embedding run."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     svc = create_service_client()
 
@@ -149,7 +136,7 @@ async def list_cluster_labels(
     """The species each listed cluster's members carry, and whether they mix (#450)."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
     result = await asyncio.to_thread(cluster_labels.cluster_labels, create_service_client(), deployment_id, ids)
     return ApiResponse(data={"clusters": [asdict(c) for c in result]}, meta=ApiMeta(request_id=req_id))
 
@@ -165,7 +152,7 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
     """
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     if not body.deployment_ids:
         return ApiResponse(data={"clusters": [], "media_clusters": {}, "outlier_media_ids": [], "model_groups": []}, meta=ApiMeta(request_id=req_id))
@@ -249,7 +236,7 @@ async def umap_coords(request: Request, deployment_id: str, user=Depends(get_cur
     """UMAP scatter data for the deployment (stable persisted coords)."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     svc = create_service_client()
 
@@ -272,7 +259,7 @@ async def list_outliers(request: Request, deployment_id: str, user=Depends(get_c
     """HDBSCAN-rejected images (candidate expert-review queue)."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     svc = create_service_client()
 
@@ -297,7 +284,7 @@ async def similar(request: Request, media_id: str, n: int = Query(20, ge=1, le=1
     """pgvector nearest-neighbour search within the media's organisation, over deployments the caller can read."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     from app.services.vector_store import get_vector_service
 
@@ -338,7 +325,7 @@ async def confirm_cluster(request: Request, cluster_assignment_id: str, body: Co
     """Confirm a cluster as a taxon: a human row for each member nobody has labelled yet."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     label = human_verdicts.Label(taxon_id=body.taxon_id, scientific_name=body.scientific_name, vernacular_name=body.vernacular_name)
     try:
@@ -363,7 +350,7 @@ async def unconfirm_cluster(request: Request, cluster_assignment_id: str, user=D
     """Undo a cluster confirm: delete the human rows it wrote and reopen the cluster."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     try:
         result = await asyncio.to_thread(human_verdicts.unconfirm_cluster, create_service_client(), cluster_assignment_id)
@@ -385,7 +372,7 @@ async def embedding_runs(request: Request, deployment_id: str, user=Depends(get_
     """List embedding runs for a deployment (model version, status, image count)."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     from app.domain.embedding_lifecycle import list_embedding_runs
 
@@ -398,7 +385,7 @@ async def reprocess_deployment_endpoint(request: Request, deployment_id: str, bo
     """Supersede current runs and re-embed a deployment (new embedding_run)."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
     body = body or ReprocessRequest()
 
     from app.jobs.dispatch import enqueue_job
@@ -414,7 +401,7 @@ async def reprocess_project_endpoint(request: Request, project_id: str, body: Re
     """Reprocess all deployments in a project."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
     body = body or ReprocessRequest()
 
     from app.jobs.dispatch import enqueue_job
@@ -430,7 +417,7 @@ async def reprocess_all_endpoint(request: Request, body: ReprocessAllRequest | N
     """Platform-wide re-embed. Default dry-run returns a cost estimate; executing requires confirm=true."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
     body = body or ReprocessAllRequest()
 
     if body.dry_run or not body.confirm:
@@ -454,7 +441,7 @@ async def compare_runs_endpoint(request: Request, run_a: str = Query(...), run_b
     """Compare cluster assignments between two embedding runs."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     # Object-level authz: both runs (query params) resolve to a deployment the
     # caller must be able to access.
@@ -482,7 +469,7 @@ async def recalculate_al_scores(request: Request, deployment_id: str, user=Depen
     """Enqueue an active-learning score recompute for a deployment."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_ACTIVE_LEARNING_ENABLED:
-        return _al_disabled(req_id)
+        return feature_disabled(req_id, ACTIVE_LEARNING_OFF)
 
     from app.jobs.dispatch import enqueue_job
     from app.jobs.store import create_job
@@ -499,7 +486,7 @@ async def review_queue(request: Request, deployment_id: str, limit: int = Query(
     """Media ranked by active_learning_score DESC, with AI label + score reasons."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_ACTIVE_LEARNING_ENABLED:
-        return _al_disabled(req_id)
+        return feature_disabled(req_id, ACTIVE_LEARNING_OFF)
 
     from app.domain.active_learning import get_review_queue
 
@@ -514,7 +501,7 @@ async def review_media_batch(request: Request, body: ReviewBatchRequest, user=De
     change are skipped; none at all is a 403."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     writable = await writable_media_ids(user.id, body.media_ids)
     if not writable:
@@ -534,7 +521,7 @@ async def review_media(request: Request, media_id: str, body: ReviewDecisionRequ
     """Record a reviewer decision on one photo: its human row, added or updated."""
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     label = human_verdicts.Label(taxon_id=body.taxon_id, scientific_name=body.scientific_name, vernacular_name=body.vernacular_name)
     result = await asyncio.to_thread(
@@ -553,7 +540,7 @@ async def backup_embeddings_endpoint(request: Request, user=Depends(get_current_
     """
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return _disabled(req_id)
+        return feature_disabled(req_id, BRAIN_OFF)
 
     from app.jobs.dispatch import enqueue_job
     from app.jobs.store import create_job

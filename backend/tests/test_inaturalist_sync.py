@@ -51,7 +51,8 @@ def test_sync_route_answers_with_a_job_and_does_no_sync_itself(api, monkeypatch)
 
 def test_sync_route_is_off_with_the_flag(api, monkeypatch):
     monkeypatch.setattr(settings, "FF_INAT_ENABLED", False)
-    assert api.post("/api/inat/sync").status_code == 404
+    resp = api.post("/api/inat/sync")
+    assert resp.status_code == 200 and resp.json()["error"]["code"] == "FEATURE_DISABLED"
 
 
 async def test_on_lambda_the_sync_job_goes_to_the_cpu_function_with_no_token(monkeypatch):
