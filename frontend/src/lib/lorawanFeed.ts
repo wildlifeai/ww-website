@@ -32,6 +32,8 @@ export interface FeedRow {
   /** Percent of the battery byte's scale, today's Cameras table value; used when there is no `batteryMv`. */
   batteryPct: number | null
   sdFreePct: number | null
+  /** The health report's self-test, 0 when it found nothing wrong; null when the message carries none. */
+  selfTestBits: number | null
   /** A settings reply's op number, the value read or set, and its error (1 rejected, 2 no answer). */
   opIndex: number | null
   opValue: number | null
@@ -44,6 +46,7 @@ interface ParsedValues {
   battery_mv: number | null
   battery_level: number | null
   sd_free_pct: number | null
+  self_test_bits: number | null
   op_index: number | null
   op_value: number | null
   op_error: number | null
@@ -58,7 +61,7 @@ export interface MessageRow {
 
 export const FEED_SELECT =
   'id, deployment_id, received_at, lorawan_parsed_messages!inner(kind, nn_detections, battery_mv, battery_level, sd_free_pct, '
-  + 'op_index, op_value, op_error)'
+  + 'self_test_bits, op_index, op_value, op_error)'
 
 export function isFeedKind(kind: string): boolean {
   return FEED_KINDS.includes(kind)
@@ -70,7 +73,7 @@ export function toFeedRow(m: MessageRow): FeedRow | null {
   if (!p || !m.deployment_id || !m.received_at) return null
   return {
     id: m.id, deploymentId: m.deployment_id, receivedAt: m.received_at, kind: p.kind, detections: p.nn_detections,
-    batteryMv: p.battery_mv, batteryPct: p.battery_level, sdFreePct: p.sd_free_pct,
+    batteryMv: p.battery_mv, batteryPct: p.battery_level, sdFreePct: p.sd_free_pct, selfTestBits: p.self_test_bits,
     opIndex: p.op_index, opValue: p.op_value, opError: p.op_error,
   }
 }
@@ -89,7 +92,7 @@ const OP_ERRORS: Record<number, string> = {
  * "Check-in", "Detection +2", or a settings reply: "Setting 16 read: 18", "Setting 16 set to 18",
  * "Setting 16 not changed: rejected by the AI processor".
  */
-export function messageText(r: FeedRow): string {
+export function messageText(r: Pick<FeedRow, 'kind' | 'detections' | 'opIndex' | 'opValue' | 'opError'>): string {
   if (isSettingsReply(r)) {
     const setting = `Setting ${r.opIndex ?? '?'}`
     const read = r.kind === 'op_get'

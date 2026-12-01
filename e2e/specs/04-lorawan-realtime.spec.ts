@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { test, expect } from '../helpers/test'
 import { createClient } from '@supabase/supabase-js'
 import { login, HAS_CREDS } from '../helpers/session'
@@ -8,6 +9,7 @@ import { login, HAS_CREDS } from '../helpers/session'
  * The message carries a fault bit (self-test bit 9, the HM0360 camera), so the camera's row must
  * also show the health state ww-backend works out from it (deployment_latest_lorawan,
  * health_state, #427): Fault with the fault named, and its battery and temperature still showing.
+ * On the Messages tab the message names the fault too, and "Download log" saves a CSV with it.
  * A second message, the camera's answer to a settings downlink (kind op_set), must then appear on
  * top of the Messages tab in words (#516).
  * Picking the camera opens its check-in period panel for the run's user (tui@ww.org, a ww_admin,
@@ -142,6 +144,15 @@ test.describe('LoRaWAN realtime telemetry', () => {
       const row = page.getByRole('row').filter({ hasText: '3.1 V' }).filter({ hasText: `${SD_FREE}%` }).first()
       await expect(row, 'the message did not appear live on the Messages tab').toBeVisible({ timeout: 30_000 })
       await expect(row).toContainText('Check-in')
+      await expect(row).toContainText('HM0360 camera failed')
+
+      // "Download log" saves every message as CSV, this one with its fault in words.
+      const saved = page.waitForEvent('download')
+      await page.getByRole('button', { name: 'Download log' }).click()
+      const log = await saved
+      expect(log.suggestedFilename()).toMatch(/^lorawan-log-\d{4}-\d{2}-\d{2}\.csv$/)
+      const csv = await readFile(await log.path(), 'utf8')
+      expect(csv, 'the log has no line with the fault').toMatch(/Check-in,HM0360 camera failed,/)
 
       // The camera's answer to a settings downlink, also live, in words.
       const { data: reply, error: e3 } = await sb
