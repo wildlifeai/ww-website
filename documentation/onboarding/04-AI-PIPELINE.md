@@ -170,7 +170,7 @@ A consensus animal no model named is notified as "Unidentified animal".
 
 A second, deeper track (`domain/wildlife_brain.py`, which also runs HDBSCAN, `embedding_lifecycle.py`,
 `active_learning.py`), surfaced through the `/api/brain/*`, `/api/intelligence/*`, and `/api/qa/*`
-routers. Gated by `FF_WILDLIFE_BRAIN_ENABLED` (on by default, #344) / `FF_ACTIVE_LEARNING_ENABLED` (off).
+routers. The Brain has no flag (#563); active learning is behind `FF_ACTIVE_LEARNING_ENABLED` (off).
 After each run, and nightly, the label checks compare each label with the fingerprints around it
 (`domain/label_checks.py`, behind `FF_LABEL_CHECKS_ENABLED`; design and contract:
 [label checks](../development%20reports/2026-11_label-checks.md)). With that flag on, a box a person
@@ -192,7 +192,7 @@ animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ cluste
   `match_media_embeddings` RPC; the former Qdrant container has been **removed** (see
   [deployment guide → Vector Store](../resources/deployment-guide.md#vector-store--pgvector-supabase)).
   **Auto-run:** after the annotation pipeline finishes, `auto_annotate_deployments` chains
-  `auto_embed_deployment` (gated on `FF_WILDLIFE_BRAIN_ENABLED`), so embeddings/clusters exist
+  `auto_embed_deployment`, so embeddings/clusters exist
   without a manual `POST /api/brain/embed/{id}` trigger. A process that can't embed (no ML stack,
   no `HF_TOKEN` for the gated weights, or `EMBEDDING_DEVICE=cuda` without a GPU) skips the step
   before writing a run (`services/dinov3.py` `unavailable_reason`). What a deployed worker needs:

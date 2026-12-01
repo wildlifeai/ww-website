@@ -105,7 +105,7 @@ def upload(monkeypatch):
     monkeypatch.setattr(definitions, "start_thumbnail_backfill", noop)
     monkeypatch.setattr(definitions, "emit_detection_notifications", noop)
     monkeypatch.setattr(definitions, "build_pipeline_steps", lambda: STEPS)
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", False)
+    monkeypatch.setattr(definitions, "auto_embed_deployment", noop)
     monkeypatch.setattr(settings, "REDIS_URL", "")
     monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 60)

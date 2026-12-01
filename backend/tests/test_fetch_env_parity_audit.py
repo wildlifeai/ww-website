@@ -164,7 +164,7 @@ def test_fetch_writes_dev_settings_only_and_prints_no_value(aws, tmp_path, capsy
     dest = tmp_path / ".env"
     assert ssm_env.fetch_env(dest, "ww-dev", "ap-southeast-6") == 0
     out, err = capsys.readouterr()
-    assert f"{dest} written: 7 variables from /ww/dev/ (profile ww-dev) and 13 local overrides" in out
+    assert f"{dest} written: 7 variables from /ww/dev/ (profile ww-dev) and 12 local overrides" in out
     assert "  FF_ML_ENABLED: /ww/dev/'s value replaced by the local override FF_ML_ENABLED=false\n" in out
     _no_secret_in(out + err)
     assert "warning" not in err
@@ -250,7 +250,7 @@ def test_a_backend_reading_the_written_env_can_store_an_upload(aws, tmp_path, mo
     assert local.object_store_configured and local.archive_enabled and not local.gpu_offload_configured
     assert (local.OBJECT_STORE_BACKEND, local.ARCHIVE_BACKEND, local.WORKER_BACKEND) == ("local", "s3", "local")
     assert (local.S3_BUCKET, local.S3_REGION) == ("wildlifewatcher-dev-media", "ap-southeast-6")
-    assert not any(getattr(local, flag) for flag in ssm_env.LOCAL_AI_OFF)  # FF_WILDLIFE_BRAIN_ENABLED defaults on
+    assert not any(getattr(local, flag) for flag in ssm_env.LOCAL_AI_OFF)
 
 
 def test_fetch_warns_when_dev_lacks_a_supabase_setting(monkeypatch, tmp_path, capsys):

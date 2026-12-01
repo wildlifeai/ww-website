@@ -11,7 +11,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import authz
-from app.config import settings
 from app.dependencies import get_current_user
 from app.domain import cluster_labels as cl
 from app.domain.taxon_lineage import Named, contains, mixes_species, related
@@ -246,9 +245,3 @@ def test_the_route_takes_1_to_50_clusters(api):
     assert client.get("/api/brain/clusters/d1/labels").status_code == 422
     assert client.get("/api/brain/clusters/d1/labels", params={"ids": [f"c{i}" for i in range(51)]}).status_code == 422
     assert client.get("/api/brain/clusters/d1/labels", params={"ids": [f"c{i}" for i in range(50)]}).status_code == 200
-
-
-def test_the_route_answers_feature_disabled_with_the_flag_off(api, monkeypatch):
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", False)
-    r = api(_db([], [], roles=[VIEWER])).get("/api/brain/clusters/d1/labels", params={"ids": ["c1"]})
-    assert r.json()["error"]["code"] == "FEATURE_DISABLED"
