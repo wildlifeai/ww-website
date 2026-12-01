@@ -318,6 +318,13 @@ class Settings(BaseSettings):
     BATCH_CRON_INTERVAL_MINUTES: int = Field(
         240, ge=0, description="How often the REANNZ cron asks for work, added to the wait the UI states; must match ww_cron.sh's crontab"
     )
+    BATCH_CRON_UTC_TIMES: str = Field(
+        "04:00,23:00",
+        description=(
+            "When the REANNZ cron asks for work, UTC HH:MM, comma-separated; must match ww_cron.sh's scrontab "
+            "(12:00 and 17:00 NZ daylight time). The UI counts down to the next run; empty = it states the usual wait"
+        ),
+    )
     BATCH_MAX_QUEUE_HOURS: int = Field(24, ge=1, description="The reaper spares a queued batch job this long, instead of 60 minutes")
     BATCH_LEASE_MINUTES: int = Field(30, ge=5, description="A lease with no heartbeat for this long is requeued, then failed")
     BATCH_MAX_ATTEMPTS: int = Field(

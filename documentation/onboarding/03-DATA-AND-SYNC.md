@@ -318,7 +318,7 @@ upload_drive_images_job:
   → DONE             the final message ends with what the AI did, also the job's `result`
                       (upload_ai_outcome, #432): "AI analysis complete" (ran in this job),
                       "AI analysis queued (job <id>)", on the batch "AI analysis queued for the next
-                      GPU run, usually within <wait> (job <id>)" with the dock's wait (batchWait.ts),
+                      GPU run, in about <hours> (job <id>)" with the dock's wait (batchWait.ts),
                       or "AI not run (<reason>)": turned off for this upload, no photo matched a
                       deployment, or no AI step enabled. A Drive or AI error ends "Done with issues"
 ```

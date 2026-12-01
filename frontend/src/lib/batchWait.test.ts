@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JobSummary } from '../types/job'
-import { batchWaitText, canStartGrouping, groupingStatusText, pendingGrouping, waitingWork, waitInWords } from './batchWait'
+import { batchWaitText, canStartGrouping, groupingStatusText, pendingGrouping, untilInWords, waitingWork, waitInWords } from './batchWait'
 
 const DEP = 'd0000000-0000-4000-8000-000000000001'
 const OTHER = 'd0000000-0000-4000-8000-000000000002'
@@ -21,6 +21,35 @@ const job = (over: Partial<JobSummary>): JobSummary => ({
   event_count: 0,
   batch_wait: null,
   ...over,
+})
+
+describe('batchWaitText with a schedule', () => {
+  const NOW = Date.parse('2026-12-01T05:24:00Z')
+  const at = (iso: string) => ({ ...WAIT, next_run_at: iso })
+
+  it('counts down to the next run', () => {
+    expect(batchWaitText(at('2026-12-01T23:00:00+00:00'), NOW)).toBe('Waiting for the next GPU run, in about 18 hours')
+    expect(batchWaitText(at('2026-12-01T06:20:00+00:00'), NOW)).toBe('Waiting for the next GPU run, in about an hour')
+    expect(batchWaitText(at('2026-12-01T06:02:00+00:00'), NOW)).toBe('Waiting for the next GPU run, in about 40 minutes')
+  })
+
+  it('says the run is starting once its time has passed', () => {
+    expect(batchWaitText(at('2026-12-01T05:00:00+00:00'), NOW)).toBe('Waiting for the next GPU run, starting now')
+  })
+
+  it('falls back to the usual wait without a run time', () => {
+    expect(batchWaitText({ ...WAIT, next_run_at: null }, NOW)).toBe('Waiting for the next GPU run, usually within 5 hours')
+  })
+})
+
+describe('untilInWords', () => {
+  it('rounds as the backend does', () => {
+    const cases: [number, string][] = [
+      [1, 'about 5 minutes'], [38, 'about 40 minutes'], [44, 'about 45 minutes'], [45, 'about an hour'],
+      [89, 'about an hour'], [90, 'about 2 hours'], [150, 'about 3 hours'], [1056, 'about 18 hours'],
+    ]
+    for (const [minutes, words] of cases) expect(untilInWords(minutes)).toBe(words)
+  })
 })
 
 describe('batchWaitText', () => {

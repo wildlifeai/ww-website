@@ -128,8 +128,9 @@ What exists on the cluster and how Victor reaches it:
   controller keeps UTC, so 12:00 and 17:00 New Zealand daylight time are `0 4,23`; `squeue --me`
   lists each entry pending with reason `BeginTime`. The entry:
   [migration report](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
-* Moving the runs means changing `BATCH_CRON_INTERVAL_MINUTES` (the longest gap) in `/ww/dev/` and
-  `/ww/prod/`, and the stack's `QueueAlarmMinutes`, with them. A test that cannot wait submits
+* Moving the runs means changing `BATCH_CRON_UTC_TIMES` (the run times, which the website counts
+  down to) and `BATCH_CRON_INTERVAL_MINUTES` (the longest gap) in `/ww/dev/` and `/ww/prod/`, and
+  the stack's `QueueAlarmMinutes`, with them. A test that cannot wait submits
   `ww_infer.sl` directly.
 
 ## Docker trap: a bind-mount source that does not exist

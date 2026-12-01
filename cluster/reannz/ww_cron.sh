@@ -10,9 +10,9 @@
 #   #SCRON --job-name=ww-prod-cron --account=wildlife04955 --time=0:05:00 --mem=512M --cpus-per-task=1 --output=/dev/null
 #   0 4,23 * * * /nesi/project/wildlife04955/ww/bin/ww_cron.sh prod >> /nesi/project/wildlife04955/ww/logs/cron-prod.log 2>&1
 #
-# The longest gap between runs must match the API's BATCH_CRON_INTERVAL_MINUTES (1140 for 17:00
-# to 12:00): the website adds it to BATCH_MAX_WAIT_MINUTES when it tells people how long AI and
-# grouping wait.
+# The run times must match the API's BATCH_CRON_UTC_TIMES (04:00,23:00, the default), which the
+# website counts down to when it tells people how long AI and grouping wait, and the longest gap
+# between runs its BATCH_CRON_INTERVAL_MINUTES (1140 for 17:00 to 12:00).
 #
 # Reads, per environment, from ~/.config/ww/ (mode 700, files 600, the home directory rather
 # than the project directory, which other project members can read):
