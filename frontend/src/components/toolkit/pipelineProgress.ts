@@ -139,3 +139,14 @@ export function uploadsStored(state: PipelineState): boolean {
     && uploads.length > 0
     && uploads.every((j) => serverDone(j) && (j.serverStatus ?? j.status) !== 'failed' && (j.summary?.failed ?? 0) === 0)
 }
+
+/**
+ * The dock's line once `uploadsStored`: every photo is on the server, so the SD card can come out.
+ * Until then it may hold the only copy: a photo uploaded but not yet saved is not retried if its
+ * save fails (the uploading-photos guide says so). Photos already in the library count as stored.
+ */
+export function cardSafeText(total: number, skipped: number): string {
+  const all = `All ${total} photo${total !== 1 ? 's are' : ' is'} on the server`
+  const already = skipped > 0 ? ` (${skipped} ${skipped !== 1 ? 'were' : 'was'} already in your library)` : ''
+  return `${all}${already}. You can remove the SD card.`
+}
