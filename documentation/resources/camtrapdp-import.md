@@ -1,6 +1,6 @@
 # CamtrapDP Import & Seeding
 
-**Status**: Active (gated by `FF_CAMTRAPDP_IMPORT_ENABLED`, default on)
+**Status**: Active
 **Last Updated**: November 2026, the import as a job (#454)
 
 ---

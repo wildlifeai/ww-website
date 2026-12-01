@@ -38,7 +38,6 @@ def api():
         ("FF_PIPELINE_ENABLED", "post", "/api/pipeline/events/cluster", {"json": {"deployment_id": DEP}}),
         ("FF_PIPELINE_ENABLED", "post", f"/api/pipeline/effort/{DEP}", {}),
         ("FF_PIPELINE_ENABLED", "get", f"/api/pipeline/effort/{DEP}", {}),
-        ("FF_CAMTRAPDP_IMPORT_ENABLED", "post", "/api/camtrapdp/import", {"data": {"annotation_mode": "final"}}),
         ("FF_ACTIVE_LEARNING_ENABLED", "get", "/api/qa/report/project/p1", {}),
         ("FF_INTELLIGENCE_ENABLED", "get", "/api/intelligence/alerts/p1", {}),
         ("FF_WILDLIFE_BRAIN_ENABLED", "get", f"/api/brain/embedding-runs/{DEP}", {}),

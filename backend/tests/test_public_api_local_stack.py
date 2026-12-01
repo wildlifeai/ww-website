@@ -83,7 +83,6 @@ def stack(monkeypatch):
     svc = create_client(URL.rstrip("/") + "/", SERVICE_KEY)
     monkeypatch.setattr(supabase_client, "_service_client", svc)
     monkeypatch.setattr(settings, "FF_PUBLIC_API_ENABLED", True)
-    monkeypatch.setattr(settings, "FF_CAMTRAPDP_EXPORT_ENABLED", True)
     monkeypatch.setattr(settings, "AZURE_STORAGE_CONNECTION_STRING", "UseDevelopmentStorage=true")
     enqueued = []
 

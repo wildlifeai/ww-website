@@ -53,11 +53,6 @@ class Settings(BaseSettings):
     FF_ML_ENABLED: bool = Field(False)
     FF_PUBLIC_API_ENABLED: bool = Field(False, description="Enable the public API (/api/v1/*) and its key management")
     PUBLIC_API_RATE_LIMIT_PER_MINUTE: int = Field(60, ge=1, description="Calls a minute one API key may make to the /api/v1 data endpoints")
-    FF_CAMTRAPDP_IMPORT_ENABLED: bool = Field(True, description="Enable CamtrapDP package import endpoint")
-    FF_CAMTRAPDP_EXPORT_ENABLED: bool = Field(
-        True,
-        description="POST /api/exports/camtrapdp starts the export job with the original photos (#328). Off: FEATURE_DISABLED",
-    )
     CAMTRAPDP_EXPORT_CONTAINER: str = Field(
         "camtrapdp-exports",
         description="Private Azure Blob container, in AZURE_STORAGE_CONNECTION_STRING's account, the export ZIPs go to",
@@ -82,13 +77,6 @@ class Settings(BaseSettings):
     )
     FF_BIOCLIP_ENABLED: bool = Field(False, description="Enable the BioCLIP secondary/zero-shot classifier pipeline step")
     FF_PER_CROP_CLASSIFY_ENABLED: bool = Field(False, description="One AI observation per detection (not collapsed per image)")
-    FF_EDGE_REFLECT_ENABLED: bool = Field(
-        False,
-        description=(
-            "Reflect on-device (edge) model EXIF scores as ai_origin='edge' observations beside the "
-            "cloud pipeline's — requires the ww-backend observations.ai_origin column (dual_ai_v0)"
-        ),
-    )
     FF_WILDLIFE_BRAIN_ENABLED: bool = Field(
         True,
         description=(
@@ -408,11 +396,6 @@ class Settings(BaseSettings):
         if self.ARCHIVE_BACKEND == "s3":
             return bool(self.S3_BUCKET)
         return self.GOOGLE_DRIVE_ENABLED
-
-    @property
-    def camtrapdp_export_enabled(self) -> bool:
-        """The export with the original photos is on, and the object store can hold its ZIPs."""
-        return self.FF_CAMTRAPDP_EXPORT_ENABLED and self.object_store_configured
 
     @property
     def export_link_signed(self) -> bool:

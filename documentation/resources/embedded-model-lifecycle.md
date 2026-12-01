@@ -161,9 +161,8 @@ in `lib/observations.ts`, from `observations.ai_origin`), so *Camera AI* sits be
 model, and the camera's raw per-class scores (`lib/cameraScores.ts`) show once, under its
 Camera AI row or as their own entry, so a frame the camera judged *no person 62%* still shows
 the device's decision even though nothing is reflected for it.
-Gated on `FF_EDGE_REFLECT_ENABLED`. The ww-backend `dual_ai_v0` migration
-(`observations.ai_origin` + `device_alert_rules`) is **merged** and the flag is **on for dev**;
-the firmware writes the scores it reads (stage 6).
+The ww-backend `dual_ai_v0` migration (`observations.ai_origin` + `device_alert_rules`) is
+**merged**; the firmware writes the scores it reads (stage 6).
 
 ## Open items
 - **End to end, person detection first.** Nothing has yet travelled the whole path on a
@@ -185,10 +184,10 @@ the firmware writes the scores it reads (stage 6).
   images, is the next step ([species-brain-training-spec](../development%20reports/species-brain-training-spec.md)).
 - **Detection models** (YOLOv8/YOLOv11 OD, YOLOv8 Pose) stay `blocked` in the registry until
   the firmware can run a detection head; see *What the device can run* above.
-- **Rollout:** the schema is on ww-backend `main`; enable the flag in production per
+- **Rollout:** the schema is on ww-backend `main`; the remaining steps are in
   [dual-ai-production-rollout](./dual-ai-production-rollout.md); coordinate `ai_origin`
   with mobile.
-- ✅ **Backend:** `dual_ai_v0` schema merged; `FF_EDGE_REFLECT_ENABLED` on (dev).
+- ✅ **Backend:** `dual_ai_v0` schema merged; reflection has no flag ([#563](https://github.com/wildlifeai/ww-website/issues/563)).
 - ✅ **Frontend:** `ai_origin='edge'` rows surfaced with the 📟 Camera-AI badge.
 - ✅ **Backend:** `ai_models.model_path`/`labels_path` nullable (the `_pending`
   placeholder is retired).
