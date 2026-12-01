@@ -575,7 +575,7 @@ async def finish(lease_id: str, reports: list[dict]) -> None:
         body = {
             "parts_total": int(report.get("parts_total") or 0),
             "failed_media": list(report.get("failed_media") or []),
-            # From here a part with no ingest try waits for a free cpu instance (jobs/ingest.py).
+            # Every part's ingest event was sent before this: the tick ages a part with no try from here (jobs/ingest.py).
             "finished_at": _now().isoformat(),
         }
         await object_store.put_object(done_key(lease_id, job_id), json.dumps(body).encode("utf-8"), "application/json")

@@ -254,8 +254,9 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
 
     A batch job whose lease the cluster released is asked about first by
     ``jobs/ingest.released_lease_decision``, which queues again each results part whose ingest
-    stopped (#531): the job is kept while a part's ingest runs or has tries left, and failed
-    with its own message once a part is out of them.
+    stopped (#531): the job is kept while a part's ingest runs, waits or has tries left, and
+    failed with its own message once a part is out of them. With every part in, it finalises an
+    annotate job no finalise closed.
     """
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)).isoformat()
     stalled_message = "❌ Failed: the job stalled and was cleaned up automatically."

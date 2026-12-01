@@ -15,12 +15,23 @@ part's marker exist: notifications and the follow-up clustering batch for an ann
 or, for an embed job, the job's own definition run on all its vectors at once (clustering
 needs the whole deployment). A ``_finalized`` marker makes that once only.
 
-An ingest that stops (the ``cpu`` function's 15-minute timeout, or an error) is started
-again by the scheduled tick (#531). Each try writes the part's ``.attempt`` marker, and
-:func:`released_lease_decision`, which the reaper asks about every job whose lease the cluster
-released, queues each stopped part again until it has had ``BATCH_MAX_ATTEMPTS`` tries, then
-fails the job saying its results could not be written. A per-part lock keeps a second ingest
-of the same part from running beside the first.
+An ingest that stops (the ``cpu`` function's timeout, or an error) is started again by the
+scheduled tick (#531), on a signal, never on a guess at how long a part waits. The part's
+``.attempt`` marker holds its latest try: queued by the tick, started by the ingest, stopped
+by an error. :func:`released_lease_decision`, which the reaper asks about every job whose
+lease the cluster released, queues a part again only once its try is over for certain
+(:func:`_try_of`), and fails the job after ``BATCH_MAX_ATTEMPTS`` tries; a part whose event
+waits for a free ``cpu`` instance is left alone. A per-part lock keeps a second ingest of the
+same part from running beside the first.
+
+Each ingest runs under the invocation's deadline (``services/deadline.py``), and the Gemini
+presence step stops sending calls ``GEMINI_PRESENCE_RESERVE_SECONDS`` before it, so a part
+whose Gemini calls are slow is still ingested, with the photos left unasked logged.
+
+Once every part is in, the tick finalises an annotate job the ingests and ``finalize_batch_job``
+left unfinalised (one stopped, or never ran): idempotent under the finalise lock and the
+``_finalized`` marker, and seconds long. An embed job's finalise runs its clustering, which
+the tick does not, so it keeps the reaper's 60-minute rule.
 
 A stopped try can leave rows behind (Gemini verdicts are written as they answer), which the
 pipeline's skip of annotated photos would read as done. So every try after the first runs the
@@ -46,10 +57,6 @@ from app.services.supabase_client import create_service_client
 
 logger = structlog.get_logger()
 
-# A try that started this long ago without its ``.ingested`` marker has stopped: the ``cpu``
-# function's 900 s Timeout (infra/aws/template.yaml) plus a margin. A part with no try yet,
-# or one the tick queued, may wait as long for a free ``cpu`` instance (reserved concurrency).
-INGEST_STOPPED_AFTER = timedelta(minutes=17)
 # The per-part lock is renewed every third of this and freed this long after its holder dies.
 _PART_LOCK_SECONDS = 300
 INGEST_FAILED_MESSAGE = "❌ Failed: the GPU results could not be written."
@@ -57,6 +64,22 @@ INGEST_FAILED_MESSAGE = "❌ Failed: the GPU results could not be written."
 
 class IngestError(Exception):
     """A part is missing or does not belong to its lease and job."""
+
+
+def ingest_over_after() -> timedelta:
+    """An ingest that started this long ago has ended and its part lock is free: the ``cpu``
+    function's Timeout stops the invocation, and the lock outlives a dead holder by its TTL."""
+    from app.config import settings
+
+    return timedelta(seconds=settings.CPU_FUNCTION_TIMEOUT_SECONDS + _PART_LOCK_SECONDS)
+
+
+def event_over_after() -> timedelta:
+    """An event sent to the ``cpu`` function this long ago has run or been dropped: the async
+    queue keeps it ``CPU_EVENT_MAX_AGE_SECONDS``, and one it delivered by then has ended."""
+    from app.config import settings
+
+    return timedelta(seconds=settings.CPU_EVENT_MAX_AGE_SECONDS) + ingest_over_after()
 
 
 async def _dispatch_of(job_id: str) -> dict:
@@ -149,10 +172,19 @@ async def ingest_results_part(lease_id: str, job_id: str, part: int) -> str:
             attempt = await _start_try(lease_id, job_id, part)
             await _write_part(lease_id, job_id, part, attempt)
     except LockBusy:
+        await _delivered_while_busy(lease_id, job_id, part)
         logger.info("batch_part_ingest_busy", lease_id=lease_id, job_id=job_id, part=part)
         return "busy"
     await finalize_if_complete(lease_id, job_id)
     return "ingested"
+
+
+async def _delivered_while_busy(lease_id: str, job_id: str, part: int) -> None:
+    """A try the tick queued reached the part while another ingest held it: mark the try started
+    now, so the tick waits for the holder's end instead of for the queued event to be dropped."""
+    marker = await _read_json(attempt_key(lease_id, job_id, part))
+    if marker and marker.get("queued"):
+        await _write_json(attempt_key(lease_id, job_id, part), {"attempt": int(marker.get("attempt") or 1), "started_at": _now().isoformat()})
 
 
 async def _write_part(lease_id: str, job_id: str, part: int, attempt: int) -> None:
@@ -191,19 +223,40 @@ async def _ingest_annotate(job_id: str, dispatch: dict, results: inference_cache
                 await update_job(job_id, message=f"Writing results, deployment {n + 1} of {len(groups)}")
 
 
-def _try_of(marker: Optional[dict], waiting_since: Optional[datetime]) -> tuple[int, Optional[datetime]]:
-    """``(tries so far, alive since)`` of a part not yet ingested; ``alive since`` None means it stopped.
+def _try_of(marker: Optional[dict], sent_by: Optional[datetime]) -> tuple[int, str, Optional[datetime]]:
+    """``(tries so far, state, over at)`` of a part not yet ingested.
 
-    No marker: no try has started, and the part's event may wait for a free ``cpu`` instance
-    from ``waiting_since``. A queued try waits from when the tick queued it, a started one runs
-    from its start, and a try that recorded an error has stopped.
+    ``state``: ``started`` (an ingest runs or ran), ``waiting`` (an event waits for a free
+    ``cpu`` instance) or ``stopped`` (the try recorded an error). ``over at`` is when the try is
+    over for certain, None when it is over now: a started one :func:`ingest_over_after` its
+    start, a waiting one :func:`event_over_after` its event was sent. With no marker no try has
+    started, and the cluster's event was sent by ``sent_by``.
     """
     if not marker:
-        return 0, waiting_since
+        return 0, "waiting", None if sent_by is None else sent_by + event_over_after()
     attempt = int(marker.get("attempt") or 0)
     if marker.get("stopped_at"):
-        return attempt, None
-    return attempt, _when(marker.get("queued_at") if marker.get("queued") else marker.get("started_at"))
+        return attempt, "stopped", None
+    if marker.get("queued"):
+        queued_at = _when(marker.get("queued_at"))
+        return attempt, "waiting", None if queued_at is None else queued_at + event_over_after()
+    started_at = _when(marker.get("started_at"))
+    return attempt, "started", None if started_at is None else started_at + ingest_over_after()
+
+
+async def _queue_again(lease_id: str, job_id: str, part: int, attempt: int, marker: Optional[dict], now: datetime) -> None:
+    """Send the part's next try, counted in its marker first; the marker is put back if the send fails."""
+    from app.jobs.dispatch import enqueue_job
+
+    key = attempt_key(lease_id, job_id, part)
+    await _write_json(key, {"attempt": attempt + 1, "queued": True, "queued_at": now.isoformat()})
+    try:
+        await enqueue_job("ingest_results_part_job", lease_id, job_id, part)
+    except Exception as exc:  # noqa: BLE001 - the next tick tries again; a queued marker with no event would wait for its age
+        await (_write_json(key, marker) if marker else object_store.delete_object(key))
+        logger.warning("batch_part_ingest_requeue_failed", lease_id=lease_id, job_id=job_id, part=part, error=str(exc))
+        return
+    logger.warning("batch_part_ingest_requeued", lease_id=lease_id, job_id=job_id, part=part, attempt=attempt + 1)
 
 
 async def released_lease_decision(
@@ -212,17 +265,17 @@ async def released_lease_decision(
     """What the reaper does with a batch job whose lease the cluster released, once its stopped parts are queued again.
 
     The cluster's ``finish`` releases the lease before its last parts are ingested, so the
-    job's state is in the markers. Each part without ``.ingested`` whose try has stopped
-    (started over :data:`INGEST_STOPPED_AFTER` ago, or recorded an error) is queued again while
-    it has had fewer than ``BATCH_MAX_ATTEMPTS`` tries, the new try counted in its ``.attempt``
-    marker. Returns ``keep`` while any part runs, waits or was queued again; ``fail`` once a
-    part is out of tries and no other runs (a running ingest writes the job's row and would
-    undo the failure); None, the 60-minute rule, when the cluster wrote no ``_done.json``, the
-    job is finalised or every part is in. ``last_update``, the job's ``updated_at``, stands in
+    job's state is in the markers (:func:`_try_of`). Each part without ``.ingested`` whose try
+    is over is queued again while it has had fewer than ``BATCH_MAX_ATTEMPTS`` tries, the new
+    try counted in its ``.attempt`` marker; a part whose ingest runs or whose event waits is
+    left alone. Returns ``keep`` while any part runs or waits; ``fail`` once a part is out of
+    tries and none runs or waits (an ingest writes the job's row and would undo the failure).
+    With every part in, an annotate job left unfinalised is finalised here
+    (:func:`_finalize_stopped`). None, the 60-minute rule, when the cluster wrote no
+    ``_done.json`` or the job is finalised. ``last_update``, the job's ``updated_at``, stands in
     for the cluster's finish time in a ``_done.json`` written before that was recorded.
     """
     from app.config import settings
-    from app.jobs.dispatch import enqueue_job
 
     now = now or _now()
     if await object_store.object_exists(finalized_key(lease_id, job_id)):
@@ -230,33 +283,64 @@ async def released_lease_decision(
     done = await _read_json(done_key(lease_id, job_id))
     if done is None:
         return None, ""
-    waiting_since = _when(done.get("finished_at")) or _when(last_update)
-    alive: list[int] = []
+    # The cluster sends each part's event before its done, so no event is younger than done.
+    sent_by = _when(done.get("finished_at")) or _when(last_update)
+    running: list[int] = []
+    waiting: list[int] = []
     out_of_tries: list[int] = []
     for part in range(1, int(done.get("parts_total") or 0) + 1):
         if await object_store.object_exists(ingested_key(lease_id, job_id, part)):
             continue
-        attempt, since = _try_of(await _read_json(attempt_key(lease_id, job_id, part)), waiting_since)
-        if since is not None and now - since < INGEST_STOPPED_AFTER:
-            alive.append(part)
+        marker = await _read_json(attempt_key(lease_id, job_id, part))
+        attempt, state, over_at = _try_of(marker, sent_by)
+        if over_at is not None and now < over_at:
+            (running if state == "started" else waiting).append(part)
         elif attempt >= settings.BATCH_MAX_ATTEMPTS:
             out_of_tries.append(part)
         else:
-            await _write_json(attempt_key(lease_id, job_id, part), {"attempt": attempt + 1, "queued": True, "queued_at": now.isoformat()})
-            await enqueue_job("ingest_results_part_job", lease_id, job_id, part)
-            logger.warning("batch_part_ingest_requeued", lease_id=lease_id, job_id=job_id, part=part, attempt=attempt + 1)
-            alive.append(part)
-    if out_of_tries and not alive:
+            await _queue_again(lease_id, job_id, part, attempt, marker, now)
+            waiting.append(part)
+    if running or waiting:
+        logger.info("batch_ingest_pending", lease_id=lease_id, job_id=job_id, running=len(running), waiting=len(waiting))
+        return "keep", ""
+    if out_of_tries:
         listed = ", ".join(str(p) for p in out_of_tries)
         return "fail", f"Results part {listed} of the GPU batch could not be written in {settings.BATCH_MAX_ATTEMPTS} tries."
-    return ("keep", "") if alive or out_of_tries else (None, "")
+    return await _finalize_stopped(lease_id, job_id)
 
 
-async def finalize_if_complete(lease_id: str, job_id: str) -> bool:
-    """Close the job if the cluster reported its parts and all are ingested. True when this call closed it."""
+async def _finalize_stopped(lease_id: str, job_id: str) -> tuple[Optional[str], str]:
+    """Every part is in and the job is not finalised: finalise an annotate job here.
+
+    Safe whether or not another finalise is still to come: :func:`finalize_if_complete` takes
+    the finalise lock and checks ``_finalized`` under it, so a later one does nothing, and one
+    running now holds the lock (``keep``). ``keep`` too once finalised, so the reaper leaves the
+    completed row alone. An embed job's finalise runs its clustering, too long for the tick,
+    and an error here leaves the job to the 60-minute rule: None for both.
+    """
+    from app.services.locks import LockBusy
+
+    if (await _dispatch_of(job_id)).get("kind") == "embed":
+        return None, ""
+    try:
+        if await finalize_if_complete(lease_id, job_id, wait=False):
+            logger.warning("batch_job_finalized_by_tick", lease_id=lease_id, job_id=job_id)
+    except LockBusy:
+        pass
+    except Exception as exc:  # noqa: BLE001 - one job's finalise must not stop the reaper
+        logger.warning("batch_finalize_retry_failed", lease_id=lease_id, job_id=job_id, error=str(exc))
+        return None, ""
+    return "keep", ""
+
+
+async def finalize_if_complete(lease_id: str, job_id: str, wait: bool = True) -> bool:
+    """Close the job if the cluster reported its parts and all are ingested. True when this call closed it.
+
+    ``wait=False`` raises ``LockBusy`` while another call holds the job's finalise lock.
+    """
     from app.services.locks import exclusive
 
-    async with exclusive(f"batch-finalize:{job_id}", ttl_seconds=900):
+    async with exclusive(f"batch-finalize:{job_id}", wait=wait, ttl_seconds=900):
         if await object_store.object_exists(finalized_key(lease_id, job_id)):
             return False
         found = await object_store.get_object(done_key(lease_id, job_id))
