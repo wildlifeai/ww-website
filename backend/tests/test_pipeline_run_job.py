@@ -24,7 +24,7 @@ from app.jobs import definitions, ingest, pipeline_run, store
 from app.jobs.pipeline_run import AI_RUN_KIND, AnnotateRun, start_pipeline_run
 from app.schemas.job import JobStatus
 from app.schemas.pipeline import PipelineRunRequest, PipelineRunResult, PipelineStepType
-from app.services import inference_cache, locks, object_store
+from app.services import inference_cache, locks, object_store, speciesnet_service
 
 DEP = "d0000000-0000-4000-8000-000000000452"
 JOB = "a0000000-0000-4000-8000-000000000452"
@@ -36,6 +36,7 @@ SPEC = {
     "only_unannotated": False,
 }
 REAL_RUN_PIPELINE = pipeline.run_pipeline
+REAL_SPECIESNET_UNAVAILABLE = speciesnet_service.unavailable_reason
 
 
 @pytest.fixture(autouse=True)
@@ -46,8 +47,10 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(locks, "_lease_client", lambda: None)
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
     monkeypatch.setattr(settings, "LOCAL_OBJECT_STORE_DIR", str(tmp_path / "objects"))
-    # No flag-built steps unless a test switches them on (flags_on).
-    monkeypatch.setattr(settings, "FF_ML_ENABLED", False)
+    # A request for SpeciesNet is not refused, as where the pipeline runs; a test that needs a
+    # refusal says so. No other flag-built steps unless a test switches them on (flags_on).
+    monkeypatch.setattr(settings, "FF_SPECIESNET_ENABLED", True)
+    monkeypatch.setattr(speciesnet_service, "unavailable_reason", lambda: None)
 
 
 @pytest.fixture
@@ -79,7 +82,6 @@ async def _post(monkeypatch, body: PipelineRunRequest):
     from app.routers import pipeline as route
 
     monkeypatch.setattr(route, "assert_write", AsyncMock())
-    monkeypatch.setattr(settings, "FF_PIPELINE_ENABLED", True)
     # The undecorated handler: the limiter needs a real request.
     handler = route.run_inference_pipeline.__wrapped__
     return await handler(SimpleNamespace(state=SimpleNamespace(request_id="r")), body, SimpleNamespace(id="u1"))
@@ -170,7 +172,6 @@ def run_selected(monkeypatch, api_jobs):
 
     db = FakeDB({"media": [{"id": "m1", "deployment_id": DEP}, {"id": "m2", "deployment_id": DEP_B}, {"id": "m3", "deployment_id": DEP}]})
     monkeypatch.setattr(pipeline_run, "create_service_client", db.client)
-    monkeypatch.setattr(settings, "FF_PIPELINE_ENABLED", True)
 
     async def writable(user_id, media_ids):
         return [m for m in media_ids if m != "not-mine"]
@@ -229,10 +230,30 @@ async def test_run_ai_again_refuses_photos_the_caller_cannot_change(run_selected
     assert refused.value.status_code == 403
 
 
-async def test_run_ai_again_is_off_without_the_pipeline_flag(monkeypatch, api_jobs, run_selected):
-    monkeypatch.setattr(settings, "FF_PIPELINE_ENABLED", False)
+@pytest.mark.parametrize("deployment_run", [False, True])
+async def test_speciesnet_is_refused_while_its_flag_is_off(monkeypatch, api_jobs, run_selected, deployment_run):
+    """A local Docker stack has the package but its .env turns SpeciesNet off: no requested run either."""
+    monkeypatch.setattr(settings, "FF_SPECIESNET_ENABLED", False)
+    if deployment_run:
+        response = await _post(monkeypatch, PipelineRunRequest(deployment_id=DEP, steps=[PipelineStepType.SPECIESNET]))
+    else:
+        response = await run_selected(["m1"])
+    assert response.error.code == "INVALID_REQUEST" and "FF_SPECIESNET_ENABLED" in response.error.message
+    assert api_jobs == {}
+    # A model that is not SpeciesNet is still queued.
+    monkeypatch.setattr(pipeline_run, "enqueue_job", AsyncMock())
+    assert (await run_selected(["m1"], steps=("bioclip",))).error is None
+
+
+async def test_run_ai_again_refuses_speciesnet_where_a_run_cannot_have_it(monkeypatch, api_jobs, run_selected):
+    """A local backend or CI without the ML stack, which would run the model itself."""
+    monkeypatch.setattr(speciesnet_service, "unavailable_reason", lambda: "the ML stack is not installed in this image (speciesnet)")
     response = await run_selected(["m1"])
-    assert response.error.code == "FEATURE_DISABLED" and api_jobs == {}
+    assert response.error.code == "INVALID_REQUEST" and "ML stack is not installed" in response.error.message
+    assert api_jobs == {}
+    # A model that is not SpeciesNet is still queued.
+    monkeypatch.setattr(pipeline_run, "enqueue_job", AsyncMock())
+    assert (await run_selected(["m1"], steps=("bioclip",))).error is None
 
 
 def test_run_ai_again_takes_pipeline_steps_only():
@@ -253,8 +274,6 @@ def test_run_ai_again_takes_pipeline_steps_only():
 def flags_on(monkeypatch):
     """Every pipeline flag on, as on a server that runs the full upload pipeline."""
     for flag in (
-        "FF_ML_ENABLED",
-        "FF_PIPELINE_ENABLED",
         "FF_GEMINI_PRESENCE_ENABLED",
         "FF_SPECIESNET_ENABLED",
         "FF_BIOCLIP_ENABLED",
@@ -319,6 +338,33 @@ def test_flag_steps_keep_fusion_last_and_add_nothing_to_an_empty_request(flags_o
     assert pipeline_run.with_flag_steps(["evidence_fusion", "speciesnet"]) == ["speciesnet", "gemini_presence", "evidence_fusion"]
     assert pipeline_run.with_flag_steps(["media_prep"]) == ["media_prep", "gemini_presence", "evidence_fusion"]
     assert pipeline_run.with_flag_steps([]) == []
+
+
+def test_no_model_step_is_no_ai_run(monkeypatch, flags_on):
+    """Media prep alone is thumbnails: an upload makes them in their own job and says no AI step is on."""
+    for flag in ("FF_GEMINI_PRESENCE_ENABLED", "FF_SPECIESNET_ENABLED", "FF_BIOCLIP_ENABLED", "FF_EVIDENCE_FUSION_ENABLED"):
+        monkeypatch.setattr(settings, flag, False)
+    assert definitions.build_pipeline_steps() == []
+    monkeypatch.setattr(settings, "FF_BIOCLIP_ENABLED", True)
+    assert definitions.build_pipeline_steps() == [PipelineStepType.MEDIA_PREP, PipelineStepType.BIOCLIP]
+
+
+@pytest.mark.parametrize(
+    ("redis_url", "worker_backend", "installed", "available"),
+    [
+        ("", "local", False, False),  # a local backend or CI: it would run the model itself
+        ("", "local", True, True),  # the dev image
+        ("", "lambda", False, True),  # the AWS functions: the REANNZ batch runs it
+        ("redis://worker", "local", False, True),  # the Azure API: the ARQ worker runs it
+    ],
+)
+def test_speciesnet_is_available_where_it_runs_or_is_handed_on(monkeypatch, redis_url, worker_backend, installed, available):
+    import importlib.util
+
+    monkeypatch.setattr(settings, "REDIS_URL", redis_url)
+    monkeypatch.setattr(settings, "WORKER_BACKEND", worker_backend)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *_a: object() if installed else None)
+    assert (REAL_SPECIESNET_UNAVAILABLE() is None) is available
 
 
 # ── the job ──────────────────────────────────────────────────────────

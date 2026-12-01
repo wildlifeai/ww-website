@@ -50,7 +50,6 @@ class Settings(BaseSettings):
 
     # ── Feature Flags ────────────────────────────────────────────────
     FF_INAT_ENABLED: bool = Field(False)
-    FF_ML_ENABLED: bool = Field(False)
     FF_PUBLIC_API_ENABLED: bool = Field(False, description="Enable the public API (/api/v1/*) and its key management")
     PUBLIC_API_RATE_LIMIT_PER_MINUTE: int = Field(60, ge=1, description="Calls a minute one API key may make to the /api/v1 data endpoints")
     CAMTRAPDP_EXPORT_CONTAINER: str = Field(
@@ -62,7 +61,6 @@ class Settings(BaseSettings):
         ge=1,
         description="Largest export ZIP, spooled on the job's local disk, then uploaded to Azure Blob in blocks",
     )
-    FF_PIPELINE_ENABLED: bool = Field(False, description="Enable AI pipeline inference endpoints")
     FF_GBF_REPORT_ENABLED: bool = Field(False, description="GET /api/reports/gbf, the GBF contribution report (#371). Off: FEATURE_DISABLED")
 
     # ── v4 Wildlife Brain feature flags ──────────────────────────────

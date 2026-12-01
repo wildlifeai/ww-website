@@ -107,12 +107,23 @@ async def start_ai_run(deployment_ids: list[str], user_id: str, pipeline: dict, 
     """Queue ``pipeline`` on the deployments (only ``media_ids`` of them when given) as an ``ai_run`` job.
 
     The flag-built steps are added to ``pipeline``'s (:func:`with_flag_steps`). Raises
-    ``ValueError`` for a step with no implementation, and ``PipelineBusyError`` for the first
-    deployment that already has an AI job queued or running.
+    ``ValueError`` for a step with no implementation, for SpeciesNet while
+    ``FF_SPECIESNET_ENABLED`` is off (the local switch: a local ``.env`` has it off) or where a
+    run cannot have its results (``speciesnet_service.unavailable_reason``), and
+    ``PipelineBusyError`` for the first deployment that already has an AI job queued or running.
     """
+    from app.config import settings
+    from app.services.speciesnet_service import unavailable_reason
+
     pipeline = {**pipeline, "steps": with_flag_steps(list(pipeline.get("steps") or []))}
     for step in pipeline["steps"]:
         get_step(PipelineStepType(step))
+    if PipelineStepType.SPECIESNET.value in pipeline["steps"]:
+        if not settings.FF_SPECIESNET_ENABLED:
+            raise ValueError("SpeciesNet is turned off on this server (FF_SPECIESNET_ENABLED).")
+        reason = unavailable_reason()
+        if reason:
+            raise ValueError(f"SpeciesNet can't run on this server: {reason}.")
     async with exclusive("ai-coalesce", ttl_seconds=60):
         active = [*await find_active_ai_jobs(), *await find_active_ai_jobs(AI_RUN_KIND)]
         held = {d for job in active for d in job.get("deployment_ids") or []}

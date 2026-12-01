@@ -35,12 +35,12 @@ class FakeSsm:
 
 def test_ssm_parameters_fill_the_environment_once_without_overriding(monkeypatch):
     monkeypatch.setenv("WW_SSM_PREFIX", "/ww/dev")
-    monkeypatch.setenv("FF_ML_ENABLED", "pinned-by-template")
+    monkeypatch.setenv("WORKER_BACKEND", "pinned-by-template")
     monkeypatch.delenv("WW_TEST_SECRET", raising=False)
     monkeypatch.delenv("WW_TEST_OTHER", raising=False)
     ssm = FakeSsm(
         [
-            {"Parameters": [{"Name": "/ww/dev/WW_TEST_SECRET", "Value": "s1"}, {"Name": "/ww/dev/FF_ML_ENABLED", "Value": "x"}], "NextToken": "t"},
+            {"Parameters": [{"Name": "/ww/dev/WW_TEST_SECRET", "Value": "s1"}, {"Name": "/ww/dev/WORKER_BACKEND", "Value": "x"}], "NextToken": "t"},
             {"Parameters": [{"Name": "/ww/dev/WW_TEST_OTHER", "Value": "s2"}]},
         ]
     )
@@ -52,7 +52,7 @@ def test_ssm_parameters_fill_the_environment_once_without_overriding(monkeypatch
     finally:
         os.environ.pop("WW_TEST_SECRET", None)
         os.environ.pop("WW_TEST_OTHER", None)
-    assert os.environ["FF_ML_ENABLED"] == "pinned-by-template"
+    assert os.environ["WORKER_BACKEND"] == "pinned-by-template"
     assert ssm.calls[0] == {"Path": "/ww/dev/", "Recursive": True, "WithDecryption": True}
     assert ssm.calls[1]["NextToken"] == "t"
 

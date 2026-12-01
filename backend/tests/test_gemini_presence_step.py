@@ -366,8 +366,6 @@ async def test_rows_are_written_as_calls_answer_and_a_stopped_run_keeps_them(mon
 
 
 def test_build_pipeline_steps_places_gemini_before_speciesnet(monkeypatch):
-    monkeypatch.setattr(settings, "FF_ML_ENABLED", True)
-    monkeypatch.setattr(settings, "FF_PIPELINE_ENABLED", True)
     monkeypatch.setattr(settings, "FF_SPECIESNET_ENABLED", True)
     monkeypatch.setattr(settings, "FF_BIOCLIP_ENABLED", False)
     monkeypatch.setattr(settings, "FF_GEMINI_PRESENCE_ENABLED", True)

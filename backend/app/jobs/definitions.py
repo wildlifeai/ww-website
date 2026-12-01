@@ -837,15 +837,13 @@ async def reserve_ai_job(dep_ids: list[str], user_id: str | None) -> tuple[str |
 def build_pipeline_steps() -> list:
     """Build the ordered pipeline step list from the enabled feature flags.
 
-    Returns an empty list when ML/pipeline are disabled, in which case callers skip the AI
-    pipeline entirely; otherwise the thumbnails (media_prep) come first. Single source of truth shared by
+    Returns an empty list when no model step is on (media prep alone is thumbnails, not AI), in
+    which case callers skip the AI pipeline entirely and an upload makes its thumbnails in their
+    own job; otherwise the thumbnails (media_prep) come first. Single source of truth shared by
     the upload job's inline AI phase and the standalone ``auto_annotate_deployments``.
     """
     from app.config import settings
     from app.schemas.pipeline import PipelineStepType
-
-    if not (settings.FF_ML_ENABLED and settings.FF_PIPELINE_ENABLED):
-        return []
 
     steps: list = [PipelineStepType.MEDIA_PREP]
     # Gemini presence runs before SpeciesNet and writes its own rows without
@@ -860,6 +858,9 @@ def build_pipeline_steps() -> list:
     # Evidence fusion reads what every step above wrote, so it always goes last.
     if settings.FF_EVIDENCE_FUSION_ENABLED:
         steps.append(PipelineStepType.EVIDENCE_FUSION)
+    # No model, no AI: the upload says "no AI step enabled" and the import queues no AI job.
+    if all(s == PipelineStepType.MEDIA_PREP for s in steps):
+        return []
     return steps
 
 

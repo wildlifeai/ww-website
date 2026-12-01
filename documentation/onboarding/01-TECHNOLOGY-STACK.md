@@ -76,9 +76,7 @@ Toggle behaviour without code changes (defined in `backend/app/config.py`):
 | Flag | Default | Controls |
 |------|---------|----------|
 | `FF_INAT_ENABLED` | `false` | iNaturalist endpoints |
-| `FF_ML_ENABLED` | `false` | ML-assisted classification — **must** be true or `build_pipeline_steps()` returns `[]` |
 | `FF_PUBLIC_API_ENABLED` | `false` | Public data API (`/api/v1/*`) |
-| `FF_PIPELINE_ENABLED` | `false` | AI pipeline inference endpoints |
 | `FF_GBF_REPORT_ENABLED` | `false` | The GBF contribution report (`GET /api/reports/gbf`) |
 | `FF_SPECIESNET_ENABLED` | `false` | SpeciesNet detector+classifier step |
 | `FF_BIOCLIP_ENABLED` | `false` | BioCLIP secondary/zero-shot classifier step |
