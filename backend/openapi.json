@@ -988,6 +988,26 @@
         "title": "JobStatus",
         "type": "string"
       },
+      "JobStatusRequest": {
+        "properties": {
+          "job_ids": {
+            "description": "The jobs to read",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Job Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "job_ids"
+        ],
+        "title": "JobStatusRequest",
+        "type": "object"
+      },
       "LabelMapRequest": {
         "description": "A model's whole ``label_map``, keyed by device label; LM-10 runs on it before the write.",
         "properties": {
@@ -4725,6 +4745,57 @@
           }
         },
         "summary": "List User Jobs",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/jobs/status": {
+      "post": {
+        "description": "Several of the caller's jobs at once, each as ``GET /api/jobs/{id}`` answers it.\n\nThe upload dock polls with it: one request however many jobs an upload made, where a\nrequest per job ran the API out of concurrent executions on a large upload. A job that is\nnot the caller's, or does not exist, is left out, as ``GET /api/jobs/{id}`` hides it.",
+        "operationId": "get_jobs_status_api_jobs_status_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobStatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Jobs Status",
         "tags": [
           "jobs"
         ]

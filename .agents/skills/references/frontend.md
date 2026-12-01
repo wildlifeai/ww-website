@@ -73,7 +73,10 @@ Rules:
   `store.batch_wait_phrase`, so change the two together (#432). A batch job (`gpu_batch`) reports every few minutes, so the dock's 15 s stall
   rule skips it. The upload dock keeps a polled job only when `jobChanged`
   (`components/toolkit/pipelineProgress.ts`) counts a change, so a new job field the dock shows
-  must count there, or a job whose status stays `queued` never shows it.
+  must count there, or a job whose status stays `queued` never shows it. Read several jobs with
+  one `POST /api/jobs/status` (`lib/jobStatusPoll.ts`), never a request per job, and start the next
+  poll after the last one answered: the API runs at most 10 at once on Lambda, and a throttled
+  answer reaches the browser as "Could not reach the server".
 * A job's final `message` shows on the site only for a job with no events, or beside a
   `result_url`'s download link: the dock and Processing history show an upload's events. So a
   line the uploader must read is an event, and a fact the dock acts on is a field of the job's

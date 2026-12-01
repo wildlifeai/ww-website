@@ -22,7 +22,8 @@ import { registerLocalPreviews } from '../lib/localPreviewStore'
 import { derivePhase, type UploadPhase } from '../lib/uploadPhase'
 import { orderFilesBySession, planBatches } from '../lib/uploadPlanning'
 import type { PipelineState, PipelineJob, LogEntry } from '../components/toolkit/PipelineStatusBox'
-import { aiNotRunReason, jobChanged, serverDone, uploadsStored } from '../components/toolkit/pipelineProgress'
+import { jobChanged, serverDone, uploadsStored } from '../components/toolkit/pipelineProgress'
+import { fetchJobStatuses, mergeJobStatus, POLL_MS } from '../lib/jobStatusPoll'
 
 // Re-exported for existing consumers; implementations live in lib/ so they
 // can be unit-tested without React or the API client.
@@ -192,49 +193,19 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     // writes its summary (the "saved" count) as it finishes.
     if (jobs.every(serverDone)) return
 
-    const timer = setInterval(async () => {
+    // One request per poll for every unfinished job, and the next poll only after this one's
+    // answer (lib/jobStatusPoll.ts): a request per job, every 2 s, throttled the API on a large
+    // upload and failed the upload's own batches.
+    let cancelled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const poll = async () => {
       try {
-        const updates = await Promise.all(
-          jobs.map(async (job): Promise<PipelineJob> => {
-            if (serverDone(job)) return job
-
-            try {
-              const res = await apiClient.get(`/api/jobs/${job.id}`)
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              const j: any = res.data?.data ?? res.data ?? {}
-
-              const serverStatus: string = j.status ?? job.serverStatus ?? job.status
-              let status: string = serverStatus
-              let progress: number = j.progress ?? job.progress
-
-              if (progress >= 0.999 && ['in_progress', 'processing'].includes(status)) {
-                status = 'completed'
-                progress = 1.0
-              }
-
-              return {
-                ...job,
-                status,
-                serverStatus,
-                progress,
-                error: j.error ? String(j.error) : job.error,
-                message: j.message ?? job.message,
-                updatedAt: j.updated_at ?? job.updatedAt,
-                currentPhase: j.current_phase ?? job.currentPhase,
-                summary: j.summary ?? job.summary,
-                eventCount: j.event_count ?? job.eventCount ?? 0,
-                batchWait: j.batch_wait ?? null,
-                gpuBatch: !!j.gpu_batch,
-                aiNotRun: aiNotRunReason(j.result),
-                aiQueued: j.result?.ai === 'queued',
-                // Transient — consumed below, stripped before storing in state
-                _events: j.events ?? [],
-              } as PipelineJob & { _events: unknown[] }
-            } catch {
-              return job
-            }
-          }),
-        )
+        const answers = await fetchJobStatuses(apiClient.post, jobs.flatMap((job) => (serverDone(job) ? [] : [job.id])))
+        if (cancelled) return
+        const updates = jobs.map((job): PipelineJob => {
+          const j = serverDone(job) ? undefined : answers.get(job.id)
+          return j ? mergeJobStatus(job, j) : job
+        })
 
         let changed = false
         const logsToAdd: LogEntry[] = []
@@ -324,10 +295,16 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         }
       } catch (e) {
         console.error('[UploadContext] polling failed', e)
+      } finally {
+        if (!cancelled) timer = setTimeout(() => void poll(), POLL_MS)
       }
-    }, 2000)
+    }
+    timer = setTimeout(() => void poll(), POLL_MS)
 
-    return () => clearInterval(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pipelineState.jobs])
 
