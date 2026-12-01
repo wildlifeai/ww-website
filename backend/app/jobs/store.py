@@ -17,6 +17,7 @@ in-memory dicts so endpoints don't crash.
 import asyncio
 import contextlib
 import json
+import math
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, TypeVar
@@ -428,21 +429,104 @@ def wait_in_words(minutes: int) -> str:
     return "a minute" if minutes == 1 else f"{minutes} minutes"
 
 
+# A scheduled run counts as starting for this long after its time: its Slurm job may still be
+# waiting for a GPU, or pulling a new image (about 20 minutes). After that, a job still queued
+# waits for the next run.
+BATCH_RUN_STARTING_MINUTES = 60
+
+
+def batch_run_times() -> list[tuple[int, int]]:
+    """``BATCH_CRON_UTC_TIMES`` as sorted (hour, minute) pairs; entries that are not HH:MM are left out."""
+    from app.config import settings  # noqa: PLC0415
+
+    times = []
+    for part in settings.BATCH_CRON_UTC_TIMES.split(","):
+        hour, _, minute = part.strip().partition(":")
+        if hour.isdigit() and minute.isdigit() and int(hour) < 24 and int(minute) < 60:
+            times.append((int(hour), int(minute)))
+    return sorted(times)
+
+
+def next_batch_run_at(queued_at: Optional[datetime] = None, now: Optional[datetime] = None) -> Optional[datetime]:
+    """The scheduled cron run that takes a job queued at ``queued_at``, or None with no schedule.
+
+    The cron submits a job once the oldest queued one has waited ``BATCH_MAX_WAIT_MINUTES``, so
+    it is the first run at or after that. A run up to ``BATCH_RUN_STARTING_MINUTES`` ago is
+    still starting; after that the next one counts.
+    """
+    from app.config import settings  # noqa: PLC0415
+
+    times = batch_run_times()
+    if not times:
+        return None
+    now = now or datetime.now(timezone.utc)
+    queued_at = queued_at or now
+    earliest = max(
+        queued_at + timedelta(minutes=settings.BATCH_MAX_WAIT_MINUTES),
+        now - timedelta(minutes=BATCH_RUN_STARTING_MINUTES),
+    )
+    midnight = earliest.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    for day in range(2):
+        for hour, minute in times:
+            run = midnight + timedelta(days=day, hours=hour, minutes=minute)
+            if run >= earliest:
+                return run
+    return None
+
+
+def until_in_words(minutes: float) -> str:
+    """Time left until a run in words, as the website's ``untilInWords`` says it: "about 4 hours",
+    "about an hour", "about 40 minutes"."""
+    if minutes >= 90:
+        return f"about {int(minutes / 60 + 0.5)} hours"
+    if minutes >= 45:
+        return "about an hour"
+    return f"about {max(5, math.ceil(minutes / 5) * 5)} minutes"
+
+
+def batch_wait_phrase(queued_at: Optional[datetime] = None, now: Optional[datetime] = None) -> str:
+    """How long until the next GPU run, as the website's ``batchWaitText`` ends: "in about 4 hours",
+    "starting now", "usually within 19 hours" without a schedule, or "" with no wait to state."""
+    now = now or datetime.now(timezone.utc)
+    run = next_batch_run_at(queued_at, now)
+    if run is not None:
+        minutes = (run - now).total_seconds() / 60
+        return f"in {until_in_words(minutes)}" if minutes > 0 else "starting now"
+    usual = usual_batch_wait_minutes()
+    return f"usually within {wait_in_words(usual)}" if usual > 0 else ""
+
+
+def _parse_time(value: object) -> Optional[datetime]:
+    """An ISO timestamp from ``job_data`` as an aware datetime (UTC when it has no offset), else None."""
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
 def on_gpu_batch(jd: dict) -> bool:
     """The job runs through the REANNZ batch: it reports every few minutes, not seconds."""
     return (jd.get("dispatch") or {}).get("backend") == "batch"
 
 
 def batch_wait_of(status: Optional[str], jd: dict) -> Optional[dict]:
-    """``{queued_at, usual_wait_minutes}`` while a job waits in the queue for the REANNZ batch, else None.
+    """``{queued_at, usual_wait_minutes, next_run_at}`` while a job waits in the queue for the REANNZ
+    batch, else None.
 
-    The UI says the job waits for the next GPU run (#460). A leased job is ``processing`` and a
-    job on another backend has no batch dispatch record, so both keep their usual wording.
+    The UI says the job waits for the next GPU run (#460), and how long until it (``next_run_at``).
+    A leased job is ``processing`` and a job on another backend has no batch dispatch record, so
+    both keep their usual wording.
     """
     if status != JobStatus.QUEUED.value or not on_gpu_batch(jd):
         return None
     queued_at = jd["dispatch"].get("queued_at") or jd.get("created_at")
-    return {"queued_at": queued_at, "usual_wait_minutes": usual_batch_wait_minutes()}
+    run = next_batch_run_at(_parse_time(queued_at) if queued_at else None)
+    return {
+        "queued_at": queued_at,
+        "usual_wait_minutes": usual_batch_wait_minutes(),
+        "next_run_at": run.isoformat() if run else None,
+    }
 
 
 def requeued_job_data(jd: dict, message: str) -> dict:

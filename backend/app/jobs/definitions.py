@@ -18,6 +18,7 @@ import structlog
 from app.jobs.drive_archive import migrate_archive_job
 from app.jobs.inat_sync import sync_inat_job
 from app.jobs.store import (
+    batch_wait_phrase,
     complete_phase,
     create_job,
     emit_event,
@@ -29,8 +30,6 @@ from app.jobs.store import (
     start_phase,
     update_job,
     update_summary,
-    usual_batch_wait_minutes,
-    wait_in_words,
 )
 from app.schemas.job import EventType, JobStatus, ProgressEvent, ProgressPhase
 from app.services.db_utils import rows_of
@@ -1788,7 +1787,7 @@ def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queu
     the AI ran in the upload job, unless one of the conditions for running it failed. The
     ``result`` is ``{"ai": "ran"}``, ``{"ai": "queued", "ai_job_id": ...}`` or ``{"ai": "not_run",
     "ai_reason": ...}``; the upload dock reads ``ai_reason``. A job on the GPU batch states the wait
-    as the dock does ("Waiting for the next GPU run, usually within 5 hours").
+    as the dock does ("Waiting for the next GPU run, in about 4 hours").
     """
     if not run_ai:
         reason = "turned off for this upload"
@@ -1800,8 +1799,8 @@ def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queu
         ai_job_id, route = queued
         wait = ""
         if route == "batch":
-            usual = usual_batch_wait_minutes()
-            wait = f" for the next GPU run, usually within {wait_in_words(usual)}" if usual > 0 else " for the next GPU run"
+            phrase = batch_wait_phrase()
+            wait = f" for the next GPU run, {phrase}" if phrase else " for the next GPU run"
         return {"ai": "queued", "ai_job_id": ai_job_id}, f"AI analysis queued{wait} (job {ai_job_id[:8]})"
     else:
         return {"ai": "ran"}, "AI analysis complete"
@@ -1916,8 +1915,8 @@ async def _queue_reprocess_batches(job_id: str, deployment_ids: list[str], model
         child = await create_job(user_id=user_id, kind="ai_reprocess", label=label, deployment_ids=[deployment_id])
         await enqueue_job("reprocess_deployment_job", child, deployment_id, model_name)
         job_ids.append(child)
-    usual = usual_batch_wait_minutes()
-    wait = f", usually within {wait_in_words(usual)}" if usual > 0 else ""
+    phrase = batch_wait_phrase()
+    wait = f", {phrase}" if phrase else ""
     message = f"Queued {len(job_ids)} deployment(s) for the next GPU run{wait}" if job_ids else "No deployments to reprocess"
     await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=message, result={"job_ids": job_ids})
 
