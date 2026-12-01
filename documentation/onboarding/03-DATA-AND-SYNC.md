@@ -180,8 +180,12 @@ create_job() → queued → processing → completed
   Processing history goes back that far. The retention is ww-backend's contract
   ([`DATABASE_REFERENCE.md`](https://github.com/wildlifeai/ww-backend/blob/dev/documentation/resources/DATABASE_REFERENCE.md),
   Other tables, `api_jobs`); open jobs and lock rows are never deleted.
-- **Frontend**: polls `GET /api/jobs/{id}` (~2s); responses carry ordered `events[]` for incremental
-  UI updates. The global `UploadContext` keeps progress alive across navigation via `ProgressDock`.
+- **Frontend**: the upload dock reads every unfinished job of the upload with one
+  `POST /api/jobs/status` (up to 200 ids), 2 s after the previous answer (`lib/jobStatusPoll.ts`):
+  an upload makes a job per batch of 10 photos, and a request per job ran the API out of its
+  concurrent executions on a large upload. Each job carries ordered `events[]` for incremental UI
+  updates; one job alone is `GET /api/jobs/{id}`. The global `UploadContext` keeps progress alive
+  across navigation via `ProgressDock`.
 
 ## Image upload pipeline
 

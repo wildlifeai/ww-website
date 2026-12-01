@@ -792,6 +792,11 @@ async def get_job(job_id: str) -> Optional[JobInfo]:
         if fresh:
             data = json.loads(fresh)
 
+    return _job_info(job_id, data)
+
+
+def _job_info(job_id: str, data: dict) -> JobInfo:
+    """The job as the API answers it: ``data`` with its newest events and the batch fields."""
     event_key = f"job:{job_id}:events"
     mem_events = _memory_events.get(event_key, [])
     events = [json.loads(e) for e in mem_events[-MAX_EVENTS_RETURNED:]]
@@ -803,6 +808,59 @@ async def get_job(job_id: str) -> Optional[JobInfo]:
     data.pop("_next_seq", None)
 
     return JobInfo(**data)
+
+
+# The most jobs one read answers: POST /api/jobs/status takes this many ids.
+MAX_JOBS_PER_READ = 200
+# Ids per Supabase request: each goes in the request's URL, so a read of 200 jobs is two requests.
+_IDS_PER_QUERY = 100
+
+
+def _read_jobs_data(job_ids: list[str]) -> dict[str, dict]:
+    """The jobs' ``job_data`` as Supabase holds it, by id; a job with no row is left out."""
+    out: dict[str, dict] = {}
+    for start in range(0, len(job_ids), _IDS_PER_QUERY):
+        part = job_ids[start : start + _IDS_PER_QUERY]
+
+        def _read(part: list[str] = part) -> list:
+            return rows_of(create_service_client().table("api_jobs").select("id, job_data").in_("id", part).execute())
+
+        out.update({row["id"]: (row.get("job_data") or {}) for row in _once_more_if_dropped(_read, part[0], "read_many")})
+    return out
+
+
+async def get_jobs(job_ids: list[str]) -> list[JobInfo]:
+    """Several jobs' state from one Supabase read, in the order asked, each as :func:`get_job` gives it.
+
+    The upload dock polls every job an upload made (one per batch of photos, so a large upload
+    makes a hundred), and a request per job ran the API out of concurrent executions on Lambda.
+    The read is one Supabase request per ``_IDS_PER_QUERY`` jobs.
+    The rule for which copy wins is :func:`get_job`'s: the database's when it is newer than this
+    process's memory, which only a job running in this process can be. A job with neither is
+    left out.
+    """
+    ids = list(dict.fromkeys(job_ids))[:MAX_JOBS_PER_READ]
+    if not ids:
+        return []
+    try:
+        db = await asyncio.to_thread(_read_jobs_data, ids)
+    except Exception as e:
+        # Memory still answers for the jobs this process runs.
+        logger.warning("job_read_many_failed", jobs=len(ids), error=str(e))
+        db = {}
+    jobs = []
+    for job_id in ids:
+        raw = _memory_store.get(f"job:{job_id}")
+        db_data = db.get(job_id)
+        local_updated = json.loads(raw).get("updated_at") if raw else None
+        if db_data is not None and (raw is None or (db_data.get("updated_at") or "") > (local_updated or "")):
+            events = db_data.pop("events", [])
+            _memory_events[f"job:{job_id}:events"] = [json.dumps(e) for e in events]
+            raw = json.dumps(db_data)
+            _memory_store[f"job:{job_id}"] = raw
+        if raw:
+            jobs.append(_job_info(job_id, json.loads(raw)))
+    return jobs
 
 
 async def update_job(
