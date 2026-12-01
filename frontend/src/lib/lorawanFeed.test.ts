@@ -34,7 +34,7 @@ function message(id: string, min: number, parsed: Partial<MessageRow['lorawan_pa
   return {
     id, deployment_id: 'd1', received_at: at(min),
     lorawan_parsed_messages: [{
-      kind: 'report', nn_detections: null, battery_mv: null, battery_level: null, sd_free_pct: null,
+      kind: 'report', nn_detections: null, battery_mv: null, battery_level: null, sd_free_pct: null, self_test_bits: null,
       op_index: null, op_value: null, op_error: null, ...parsed,
     }],
   }
@@ -67,9 +67,11 @@ describe('toFeedRow and its texts', () => {
   })
 
   it('maps the message and its decoded values', () => {
-    expect(toFeedRow(message('m1', 0, { nn_detections: 2, battery_mv: 5600, battery_level: 76, sd_free_pct: 41 }))).toEqual({
+    expect(toFeedRow(message('m1', 0, {
+      nn_detections: 2, battery_mv: 5600, battery_level: 76, sd_free_pct: 41, self_test_bits: 2,
+    }))).toEqual({
       id: 'm1', deploymentId: 'd1', receivedAt: at(0), kind: 'report', detections: 2, batteryMv: 5600, batteryPct: 76,
-      sdFreePct: 41, opIndex: null, opValue: null, opError: null,
+      sdFreePct: 41, selfTestBits: 2, opIndex: null, opValue: null, opError: null,
     })
   })
 
