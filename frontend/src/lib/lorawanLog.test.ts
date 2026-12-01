@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  fetchMessageLog, localStamp, logCsv, logFilename, logMessageText, logRow, selfTestText,
-  LOG_HEADERS, LOG_SELECT, type LogMessage, type LogParsed,
+  bestReception, dayBoundary, fetchMessageLog, localStamp, logCsv, logFilename, logMessageText, logRow, payloadHex,
+  selfTestText, LOG_HEADERS, LOG_SELECT, type LogMessage, type LogParsed,
 } from './lorawanLog'
 import { PAGE_SIZE } from './liveObservations'
 import { ID_CHUNK } from './realtimeReads'
@@ -19,7 +19,7 @@ function fakeDb(answer: (calls: Call[], n: number) => Answer) {
       const n = queries.length
       queries.push(calls)
       const chain: Record<string, unknown> = {}
-      for (const m of ['select', 'in', 'not', 'order', 'range', 'overrideTypes']) {
+      for (const m of ['select', 'in', 'not', 'gte', 'lt', 'order', 'range', 'overrideTypes']) {
         chain[m] = (...args: unknown[]) => { calls.push([m, ...args]); return chain }
       }
       chain.then = (resolve: (v: Answer) => void) => resolve(answer(calls, n))
@@ -38,8 +38,11 @@ const parsed = (values: Partial<LogParsed> = {}): LogParsed => ({
   op_error: null, ...values,
 })
 
-function message(id: string, min: number, p: LogParsed | null = parsed(), deployment = 'd1'): LogMessage {
-  return { id, deployment_id: deployment, received_at: at(min), lorawan_parsed_messages: p ? [p] : [] }
+function message(id: string, min: number, p: LogParsed | null = parsed(), deployment = 'd1', raw: Partial<LogMessage> = {}): LogMessage {
+  return {
+    id, deployment_id: deployment, received_at: at(min), device_eui: null, f_port: null, f_cnt: null,
+    frm_payload: null, rx_metadata: null, lorawan_parsed_messages: p ? [p] : [], ...raw,
+  }
 }
 
 const names = new Map([['d1', 'WILD-SIFK']])
@@ -76,6 +79,37 @@ describe('localStamp and logFilename', () => {
     expect(localStamp(d.toISOString())).toBe('2026-12-01 13:05:09')
     expect(logFilename(d)).toBe('lorawan-log-2026-12-01.csv')
   })
+
+  it('names one camera in the file, safely', () => {
+    expect(logFilename(new Date(2026, 11, 1), 'WILD-J3PL')).toBe('lorawan-log-WILD-J3PL-2026-12-01.csv')
+    expect(logFilename(new Date(2026, 11, 1), 'Kiwi cam / 2')).toBe('lorawan-log-Kiwi-cam-2-2026-12-01.csv')
+  })
+})
+
+describe('dayBoundary', () => {
+  it("is the local midnight of the day, or of the day after, as an instant", () => {
+    expect(dayBoundary('2026-12-01')).toBe(new Date(2026, 11, 1).toISOString())
+    expect(dayBoundary('2026-12-31', true)).toBe(new Date(2027, 0, 1).toISOString())
+  })
+
+  it('is null for no date', () => {
+    expect(dayBoundary('')).toBeNull()
+    expect(dayBoundary('1 Dec')).toBeNull()
+  })
+})
+
+describe('payloadHex and bestReception', () => {
+  it('turns the base64 payload into hex', () => {
+    expect(payloadHex('AQID/w==')).toBe('010203ff')
+    expect(payloadHex(null)).toBe('')
+    expect(payloadHex('not base64!')).toBe('')
+  })
+
+  it('picks the gateway with the best SNR, and counts the gateways', () => {
+    expect(bestReception([{ rssi: -80, snr: 2 }, { rssi: -110, snr: 9 }])).toEqual({ rssi: -110, snr: 9, gateways: 2 })
+    expect(bestReception([{ channel_rssi: -101, snr: 1 }])).toEqual({ rssi: -101, snr: 1, gateways: 1 })
+    expect(bestReception(null)).toEqual({ rssi: null, snr: null, gateways: 0 })
+  })
 })
 
 describe('logRow and logCsv', () => {
@@ -86,15 +120,28 @@ describe('logRow and logCsv', () => {
       nn_total_count: 40, nn_positive_count: 7,
     })), names)
     expect(row).toHaveLength(LOG_HEADERS.length)
-    expect(row.slice(1)).toEqual([
+    expect(row.slice(1, -7)).toEqual([
       at(0), 'WILD-SIFK', 'Detection +1', 'AI processor not responding', 2, 4, 6, 12, 3, 3120, 35, 41, 18, 1, 40, 7,
       null, null, null,
     ])
   })
 
+  it('ends with the raw frame: DevEUI, port, counter, payload in hex and the best gateway', () => {
+    const row = logRow(message('m1', 0, parsed(), 'd1', {
+      device_eui: '3b4afafeffda68d8', f_port: '2', f_cnt: '21', frm_payload: 'UwADE7g=',
+      rx_metadata: [{ rssi: -112, snr: -4 }, { rssi: -97, snr: 7.5 }],
+    }), names)
+    expect(row.slice(-7)).toEqual(['3B4AFAFEFFDA68D8', 2, 21, '53000313b8', -97, 7.5, 2])
+  })
+
+  it('leaves the raw columns empty for a message with no frame (an empty message or a test row)', () => {
+    const row = logRow(message('m1', 0, null), names)
+    expect(row.slice(-7)).toEqual([undefined, null, null, '', null, null, 0])
+  })
+
   it('fills the setting columns for a settings reply only', () => {
     const reply = logRow(message('m1', 0, parsed({ kind: 'op_get', op_index: 32, op_value: 0, op_error: 2 })), names)
-    expect(reply.slice(-3)).toEqual([32, 0, 2])
+    expect(reply.slice(-10, -7)).toEqual([32, 0, 2])
     expect(reply[3]).toBe('Setting 32 not read: no answer from the AI processor')
   })
 
@@ -102,7 +149,8 @@ describe('logRow and logCsv', () => {
     const row = logRow(message('m1', 0, null, 'd9'), names)
     expect(row[2]).toBe('d9')
     expect(row[3]).toBe('Empty message')
-    expect(row.slice(4).every(v => v === '' || v == null)).toBe(true)
+    expect(row.slice(4, -1).every(v => v === '' || v == null)).toBe(true)
+    expect(row.at(-1)).toBe(0) // no gateway heard it
   })
 
   it('writes CSV with a header line, quoting what needs it', () => {
@@ -135,8 +183,22 @@ describe('fetchMessageLog', () => {
     expect(queries[1]).toContainEqual(['range', PAGE_SIZE, 2 * PAGE_SIZE - 1])
   })
 
-  it('keeps messages with no decoded row', () => {
+  it('keeps messages with no decoded row, and reads only the raw fields it writes', () => {
     expect(LOG_SELECT).not.toContain('!inner')
+    expect(LOG_SELECT).toContain('frm_payload:raw_payload->uplink_message->>frm_payload')
+    expect(LOG_SELECT).not.toMatch(/(^|, )raw_payload(,|$)/)
+  })
+
+  it('reads only the days asked for', async () => {
+    const { db, queries } = fakeDb(() => ({ data: [], error: null }))
+    await fetchMessageLog(db, ['d1'], { from: '2026-11-30T11:00:00.000Z', to: '2026-12-01T11:00:00.000Z' })
+    expect(queries[0]).toEqual(expect.arrayContaining([
+      ['gte', 'received_at', '2026-11-30T11:00:00.000Z'],
+      ['lt', 'received_at', '2026-12-01T11:00:00.000Z'],
+    ]))
+    const open = fakeDb(() => ({ data: [], error: null }))
+    await fetchMessageLog(open.db, ['d1'])
+    expect(open.queries[0].some(([m]) => m === 'gte' || m === 'lt')).toBe(false)
   })
 
   it('merges the chunks of deployments in time order', async () => {
