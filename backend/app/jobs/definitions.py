@@ -985,15 +985,10 @@ async def auto_annotate_deployments(
 async def auto_embed_deployment(deployment_id: str, user_id: str | None = None) -> None:
     """Embed + cluster a deployment's animal crops after annotation (best-effort).
 
-    Gated on ``FF_WILDLIFE_BRAIN_ENABLED``; no-op when the Brain is disabled or
-    the deployment has no animal crops yet. A process that can't embed (no ML stack,
-    HF_TOKEN or GPU) skips it with one info log and writes no run. Failures are
+    No-op when the deployment has no animal crops yet. A process that can't embed (no ML
+    stack, HF_TOKEN or GPU) skips it with one info log and writes no run. Failures are
     logged, never raised, so a missing GPU / vector store never breaks the upload flow.
     """
-    from app.config import settings
-
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return
     from app.domain.wildlife_brain import EmbeddingUnavailableError, embed_and_cluster_deployment
 
     try:
@@ -1586,19 +1581,17 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                         ),
                     )
                     # Wildlife Brain: embed + cluster the new animal crops so the
-                    # Group → Cluster (embeddings) view populates. No-op unless
-                    # FF_WILDLIFE_BRAIN_ENABLED; best-effort (never raises) so a
-                    # missing GPU / vector store can't break the upload.
-                    if settings.FF_WILDLIFE_BRAIN_ENABLED:
-                        await emit_event(
-                            job_id,
-                            ProgressEvent(
-                                type=EventType.PROGRESS,
-                                phase=ProgressPhase.AI_PIPELINE,
-                                message=f"🧠 Clustering similar images — {_dep_id[:8]}…",
-                            ),
-                        )
-                        await auto_embed_deployment(_dep_id, user_id=_user_id)
+                    # Group → Cluster (embeddings) view populates. Best-effort (never
+                    # raises) so a missing GPU / vector store can't break the upload.
+                    await emit_event(
+                        job_id,
+                        ProgressEvent(
+                            type=EventType.PROGRESS,
+                            phase=ProgressPhase.AI_PIPELINE,
+                            message=f"🧠 Clustering similar images, {_dep_id[:8]}…",
+                        ),
+                    )
+                    await auto_embed_deployment(_dep_id, user_id=_user_id)
                 except Exception as _pipeline_err:
                     pipeline_errors += 1
                     logger.warning(

@@ -482,7 +482,6 @@ def ingest_env(monkeypatch):
     monkeypatch.setattr(ingest, "update_job", AsyncMock())
     dispatch = {"backend": "batch", "name": "annotate_deployments_job", "kind": "annotate", "args": [[DEP], "u1"], "kwargs": {}}
     monkeypatch.setattr(ingest, "_dispatch_of", AsyncMock(return_value=dispatch))
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", True)
     return seen
 
 

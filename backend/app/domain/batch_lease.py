@@ -177,7 +177,7 @@ def _estimate_photos(dispatch: dict) -> int:
 
 def queues_grouping(dispatch: dict) -> bool:
     """Finalising this batch job queues more GPU work: an annotate job's grouping (``jobs/ingest._finalize_annotate``)."""
-    return dispatch.get("kind") == "annotate" and settings.FF_WILDLIFE_BRAIN_ENABLED
+    return dispatch.get("kind") == "annotate"
 
 
 def _grouping_seconds(dispatches: list[dict]) -> float:
@@ -439,7 +439,7 @@ async def awaiting_grouping(slurm_job_id: str) -> list[str]:
     Finalising queues the grouping before it marks the job complete (``jobs/ingest._finalize_annotate``),
     so a job that has left this list has its grouping in the queue already.
     """
-    if not slurm_job_id or not settings.FF_WILDLIFE_BRAIN_ENABLED:
+    if not slurm_job_id:
         return []
     awaiting: list[str] = []
     for row in await asyncio.to_thread(_slurm_job_rows, slurm_job_id):

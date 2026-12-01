@@ -30,23 +30,19 @@ interface Args {
   deploymentNames: ReadonlyMap<string, string>
   /** Each deployment's project name, keyed by deployment id. */
   projectNames: ReadonlyMap<string, string>
-  brainOn: boolean
   clusterThreshold: number
 }
 
-export function useGridGroups({ cards, choice, deploymentIds, deploymentNames, projectNames, brainOn, clusterThreshold }: Args) {
+export function useGridGroups({ cards, choice, deploymentIds, deploymentNames, projectNames, clusterThreshold }: Args) {
   const names = useMemo<GroupNames>(() => ({ deployments: deploymentNames, projects: projectNames }), [deploymentNames, projectNames])
-  const options = useMemo(
-    () => availableGroupings(deploymentIds.length, cards, names).filter(g => g !== 'cluster' || brainOn),
-    [deploymentIds.length, cards, names, brainOn],
-  )
+  const options = useMemo(() => availableGroupings(deploymentIds.length, cards, names), [deploymentIds.length, cards, names])
   const groupBy: GroupBy = options.includes(choice) ? choice : 'none'
   const singleDeployment = deploymentIds.length === 1 ? deploymentIds[0] : null
 
   const clustersQ = useMultiClusters(groupBy === 'cluster' ? deploymentIds : [], clusterThreshold)
   // The Review tab offers Review clusters and UMAP once the deployment has an embedding run,
   // and Run Wildlife Brain before (one row per cluster, so the read is small).
-  const clusterRun = useClusters(brainOn && singleDeployment ? singleDeployment : undefined)
+  const clusterRun = useClusters(singleDeployment ?? undefined)
 
   // Map a cluster group's display label → its confirm-able row id, so the group
   // header can offer "label all" (only for unconfirmed clusters). Mirrors the

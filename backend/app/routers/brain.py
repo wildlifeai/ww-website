@@ -4,7 +4,8 @@
 
 Thin HTTP layer (envelope responses); the logic is in domain/wildlife_brain.py, the pgvector
 vector store, domain/human_verdicts.py for the label writes (cluster confirm and undo,
-review) and domain/cluster_labels.py for the species a cluster mixes. Gated behind ``FF_WILDLIFE_BRAIN_ENABLED``.
+review) and domain/cluster_labels.py for the species a cluster mixes. The active-learning
+routes are behind ``FF_ACTIVE_LEARNING_ENABLED``; the rest have no flag (#563).
 """
 
 from __future__ import annotations
@@ -58,7 +59,6 @@ router = APIRouter(prefix="/api/brain", tags=["brain"])
 MULTI_CLUSTER_MAX_PHOTOS = 50_000
 
 
-BRAIN_OFF = "Wildlife Brain is disabled (FF_WILDLIFE_BRAIN_ENABLED)."
 ACTIVE_LEARNING_OFF = "Active learning is disabled (FF_ACTIVE_LEARNING_ENABLED)."
 
 
@@ -67,8 +67,6 @@ ACTIVE_LEARNING_OFF = "Active learning is disabled (FF_ACTIVE_LEARNING_ENABLED).
 async def embed_deployment(request: Request, deployment_id: str, body: EmbedRequest | None = None, user=Depends(get_verified_user)):
     """Embed + cluster a deployment: enqueues a GPU job."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
     body = body or EmbedRequest()
 
     from app.jobs.dispatch import enqueue_job
@@ -86,8 +84,6 @@ async def embed_deployment(request: Request, deployment_id: str, body: EmbedRequ
 async def list_clusters(request: Request, deployment_id: str, user=Depends(get_current_user)):
     """List HDBSCAN clusters for the deployment's latest embedding run."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     svc = create_service_client()
 
@@ -127,8 +123,6 @@ async def list_cluster_labels(
 ):
     """The species each listed cluster's members carry, and whether they mix (#450)."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
     result = await asyncio.to_thread(cluster_labels.cluster_labels, create_service_client(), deployment_id, ids)
     return ApiResponse(data={"clusters": [asdict(c) for c in result]}, meta=ApiMeta(request_id=req_id))
 
@@ -143,8 +137,6 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
     On Lambda, a selection over ``MULTI_CLUSTER_MAX_PHOTOS`` photos answers ``TOO_MANY_PHOTOS``.
     """
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     if not body.deployment_ids:
         return ApiResponse(data={"clusters": [], "media_clusters": {}, "outlier_media_ids": [], "model_groups": []}, meta=ApiMeta(request_id=req_id))
@@ -227,8 +219,6 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
 async def umap_coords(request: Request, deployment_id: str, user=Depends(get_current_user)):
     """UMAP scatter data for the deployment (stable persisted coords)."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     svc = create_service_client()
 
@@ -250,8 +240,6 @@ async def umap_coords(request: Request, deployment_id: str, user=Depends(get_cur
 async def similar(request: Request, media_id: str, n: int = Query(20, ge=1, le=100), user=Depends(get_current_user)):
     """pgvector nearest-neighbour search within the media's organisation, over deployments the caller can read."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     from app.services.vector_store import get_vector_service
 
@@ -291,8 +279,6 @@ def _cluster_not_found(req_id):
 async def confirm_cluster(request: Request, cluster_assignment_id: str, body: ConfirmClusterRequest, user=Depends(get_current_user)):
     """Confirm a cluster as a taxon: a human row for each member nobody has labelled yet."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     label = human_verdicts.Label(taxon_id=body.taxon_id, scientific_name=body.scientific_name, vernacular_name=body.vernacular_name)
     try:
@@ -316,8 +302,6 @@ async def confirm_cluster(request: Request, cluster_assignment_id: str, body: Co
 async def unconfirm_cluster(request: Request, cluster_assignment_id: str, user=Depends(get_current_user)):
     """Undo a cluster confirm: delete the human rows it wrote and reopen the cluster."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     try:
         result = await asyncio.to_thread(human_verdicts.unconfirm_cluster, create_service_client(), cluster_assignment_id)
@@ -338,8 +322,6 @@ async def unconfirm_cluster(request: Request, cluster_assignment_id: str, user=D
 async def embedding_runs(request: Request, deployment_id: str, user=Depends(get_current_user)):
     """List embedding runs for a deployment (model version, status, image count)."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     from app.domain.embedding_lifecycle import list_embedding_runs
 
@@ -351,8 +333,6 @@ async def embedding_runs(request: Request, deployment_id: str, user=Depends(get_
 async def reprocess_deployment_endpoint(request: Request, deployment_id: str, body: ReprocessRequest | None = None, user=Depends(get_verified_user)):
     """Supersede current runs and re-embed a deployment (new embedding_run)."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
     body = body or ReprocessRequest()
 
     from app.jobs.dispatch import enqueue_job
@@ -367,8 +347,6 @@ async def reprocess_deployment_endpoint(request: Request, deployment_id: str, bo
 async def reprocess_project_endpoint(request: Request, project_id: str, body: ReprocessRequest | None = None, user=Depends(get_verified_user)):
     """Reprocess all deployments in a project."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
     body = body or ReprocessRequest()
 
     from app.jobs.dispatch import enqueue_job
@@ -383,8 +361,6 @@ async def reprocess_project_endpoint(request: Request, project_id: str, body: Re
 async def reprocess_all_endpoint(request: Request, body: ReprocessAllRequest | None = None, user=Depends(get_verified_user)):
     """Platform-wide re-embed. Default dry-run returns a cost estimate; executing requires confirm=true."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
     body = body or ReprocessAllRequest()
 
     if body.dry_run or not body.confirm:
@@ -407,8 +383,6 @@ async def reprocess_all_endpoint(request: Request, body: ReprocessAllRequest | N
 async def compare_runs_endpoint(request: Request, run_a: str = Query(...), run_b: str = Query(...), user=Depends(get_current_user)):
     """Compare cluster assignments between two embedding runs."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     # Object-level authz: both runs (query params) resolve to a deployment the
     # caller must be able to access.
@@ -467,8 +441,6 @@ async def review_media_batch(request: Request, body: ReviewBatchRequest, user=De
     """One reviewer decision on up to 500 photos, one human row each. Photos the caller may not
     change are skipped; none at all is a 403."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     writable = await writable_media_ids(user.id, body.media_ids)
     if not writable:
@@ -487,8 +459,6 @@ async def review_media_batch(request: Request, body: ReviewBatchRequest, user=De
 async def review_media(request: Request, media_id: str, body: ReviewDecisionRequest, user=Depends(get_current_user)):
     """Record a reviewer decision on one photo: its human row, added or updated."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return feature_disabled(req_id, BRAIN_OFF)
 
     label = human_verdicts.Label(taxon_id=body.taxon_id, scientific_name=body.scientific_name, vernacular_name=body.vernacular_name)
     result = await asyncio.to_thread(

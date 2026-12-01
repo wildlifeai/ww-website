@@ -77,13 +77,6 @@ class Settings(BaseSettings):
     )
     FF_BIOCLIP_ENABLED: bool = Field(False, description="Enable the BioCLIP secondary/zero-shot classifier pipeline step")
     FF_PER_CROP_CLASSIFY_ENABLED: bool = Field(False, description="One AI observation per detection (not collapsed per image)")
-    FF_WILDLIFE_BRAIN_ENABLED: bool = Field(
-        True,
-        description=(
-            "Enable DINOv3 embedding / clustering / similarity endpoints and the embed step after the pipeline. "
-            "On by default (#344); a process that can't embed (no ML stack, HF_TOKEN or GPU) skips the step"
-        ),
-    )
     FF_ACTIVE_LEARNING_ENABLED: bool = Field(False, description="Enable active-learning review queue scoring")
     FF_INTELLIGENCE_ENABLED: bool = Field(False, description="Enable conservation intelligence endpoints (health, alerts, shift)")
     FF_LABEL_CHECKS_ENABLED: bool = Field(
