@@ -111,13 +111,12 @@ def test_with_resolved_urls_private_keeps_renditions():
 
 
 def _route_client(monkeypatch, data):
-    """A TestClient with auth bypassed, the flag on and the anon client returning ``data``."""
+    """A TestClient with auth bypassed and the anon client returning ``data``."""
     from types import SimpleNamespace
 
     from fastapi.testclient import TestClient
 
     from app.authz import require_deployment_access, require_media_access
-    from app.config import settings
     from app.dependencies import get_current_user
     from app.main import app
     from app.routers import media as media_router
@@ -129,7 +128,6 @@ def _route_client(monkeypatch, data):
     anon = MagicMock()
     anon.table.return_value = table
     monkeypatch.setattr(media_router.supabase_client, "create_anon_client", lambda: anon)
-    monkeypatch.setattr(settings, "FF_MEDIA_REGISTRY_ENABLED", True)
 
     overrides = {
         get_current_user: lambda: SimpleNamespace(id="u1", email="t@ww.ai"),

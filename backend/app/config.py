@@ -84,7 +84,6 @@ class Settings(BaseSettings):
             "On by default (#344); a process that can't embed (no ML stack, HF_TOKEN or GPU) skips the step"
         ),
     )
-    FF_MEDIA_REGISTRY_ENABLED: bool = Field(False, description="Enable Media Registry thumbnails/crops + resolve endpoints")
     FF_ACTIVE_LEARNING_ENABLED: bool = Field(False, description="Enable active-learning review queue scoring")
     FF_INTELLIGENCE_ENABLED: bool = Field(False, description="Enable conservation intelligence endpoints (health, alerts, shift)")
     FF_LABEL_CHECKS_ENABLED: bool = Field(

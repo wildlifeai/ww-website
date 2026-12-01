@@ -255,7 +255,6 @@ def flags_on(monkeypatch):
     for flag in (
         "FF_ML_ENABLED",
         "FF_PIPELINE_ENABLED",
-        "FF_MEDIA_REGISTRY_ENABLED",
         "FF_GEMINI_PRESENCE_ENABLED",
         "FF_SPECIESNET_ENABLED",
         "FF_BIOCLIP_ENABLED",

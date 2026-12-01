@@ -837,8 +837,8 @@ async def reserve_ai_job(dep_ids: list[str], user_id: str | None) -> tuple[str |
 def build_pipeline_steps() -> list:
     """Build the ordered pipeline step list from the enabled feature flags.
 
-    Returns an empty list when ML/pipeline are disabled (or no per-step flags are on),
-    in which case callers skip the AI pipeline entirely. Single source of truth shared by
+    Returns an empty list when ML/pipeline are disabled, in which case callers skip the AI
+    pipeline entirely; otherwise the thumbnails (media_prep) come first. Single source of truth shared by
     the upload job's inline AI phase and the standalone ``auto_annotate_deployments``.
     """
     from app.config import settings
@@ -847,9 +847,7 @@ def build_pipeline_steps() -> list:
     if not (settings.FF_ML_ENABLED and settings.FF_PIPELINE_ENABLED):
         return []
 
-    steps: list = []
-    if settings.FF_MEDIA_REGISTRY_ENABLED:
-        steps.append(PipelineStepType.MEDIA_PREP)
+    steps: list = [PipelineStepType.MEDIA_PREP]
     # Gemini presence runs before SpeciesNet and writes its own rows without
     # altering SpeciesNet's, so the two can be compared on the same frames.
     if settings.FF_GEMINI_PRESENCE_ENABLED:
@@ -1785,10 +1783,8 @@ def thumbnails_need_their_own_job(deployment_ids: list[str], steps: list, run_ai
     GPU run (``ai_route == "batch"``, AWS) would have them hours later. Either way the review grid
     would say "Processing…" with nothing running. The run's media_prep then finds them made.
     """
-    from app.config import settings
-
     ai_runs_soon = bool(steps and run_ai) and ai_route != "batch"
-    return bool(deployment_ids) and settings.FF_MEDIA_REGISTRY_ENABLED and not ai_runs_soon
+    return bool(deployment_ids) and not ai_runs_soon
 
 
 def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queued: tuple[str, str] | None = None) -> tuple[dict[str, str], str]:
