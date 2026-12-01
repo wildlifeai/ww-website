@@ -12,7 +12,8 @@
 #
 # Secrets and every application setting live in SSM Parameter Store under /ww/<env>/ as
 # SecureString, one parameter per variable (app/aws_params.py loads them at cold start). This
-# template only sets what the stack itself decides (role, bucket, function names).
+# template only sets what the stack itself decides (role, bucket, function names, the cpu function's
+# limits).
 #
 # The budget is not here: CloudFormation in ap-southeast-6 has no AWS::Budgets::Budget, so one
 # organization-wide budget is set in the management account (cloud-infrastructure.md).
@@ -46,6 +47,17 @@ Parameters:
     Type: Number
     Default: 5
     Description: The ceiling on parallel CPU jobs, which also protects Supabase
+  CpuTimeoutSeconds:
+    Type: Number
+    Default: 900
+    MaxValue: 900
+    Description: The cpu function's Timeout, also its CPU_FUNCTION_TIMEOUT_SECONDS, from which the tick reads an ingest as stopped (#531)
+  CpuEventMaxAgeSeconds:
+    Type: Number
+    Default: 21600
+    MinValue: 60
+    MaxValue: 21600
+    Description: How long the cpu function's async queue keeps an event, also its CPU_EVENT_MAX_AGE_SECONDS, after which the tick reads a waiting ingest as dropped (#531)
   QueueAlarmMinutes:
     Type: Number
     Default: 1260
@@ -72,6 +84,8 @@ Globals:
         S3_REGION: !Ref AWS::Region
         WORKER_BACKEND: lambda
         CPU_FUNCTION_NAME: !Sub ww-${Env}-cpu
+        CPU_FUNCTION_TIMEOUT_SECONDS: !Ref CpuTimeoutSeconds
+        CPU_EVENT_MAX_AGE_SECONDS: !Ref CpuEventMaxAgeSeconds
 
 Resources:
   # ── Storage ──────────────────────────────────────────────────────
@@ -185,7 +199,7 @@ Resources:
       PackageType: Image
       ImageUri: !Ref ImageUri
       MemorySize: 3008
-      Timeout: 900
+      Timeout: !Ref CpuTimeoutSeconds
       EphemeralStorage:
         Size: 10240
       ReservedConcurrentExecutions: !Ref CpuReservedConcurrency
@@ -195,7 +209,7 @@ Resources:
       EventInvokeConfig:
         # As ARQ's max_tries = 1: a failed job is not rerun; the event waits in the DLQ.
         MaximumRetryAttempts: 0
-        MaximumEventAgeInSeconds: 21600
+        MaximumEventAgeInSeconds: !Ref CpuEventMaxAgeSeconds
         DestinationConfig:
           OnFailure:
             Type: SQS

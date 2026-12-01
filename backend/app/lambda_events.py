@@ -6,7 +6,9 @@ Mounted only on Lambda (``WW_LAMBDA_ROLE`` set). Two kinds:
 
 - a job, ``{"ww-job": "<definition>", "args": [...], "kwargs": {...}}`` or with
   ``payload_key`` for a payload spilled to the object store (``services/lambda_invoke.py``).
-  Run to completion here, on the ``cpu`` function only;
+  Run to completion here, on the ``cpu`` function only, under the invocation's deadline
+  (``services/deadline.py``), which the adapter passes in the ``x-amzn-lambda-context``
+  header as ``deadline``, milliseconds since the epoch;
 - the scheduled tick, ``{"ww-tick": true}`` from EventBridge Scheduler: the stale-job reaper,
   the nightly label checks (``jobs/label_checks.py``, once a day), a ``batch_queue`` log event
   and one Embedded Metric Format line (queued jobs, oldest age) that CloudWatch turns into the
@@ -22,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from typing import Optional
 
 import structlog
 from fastapi import APIRouter, HTTPException, Request
@@ -33,9 +36,21 @@ logger = structlog.get_logger()
 router = APIRouter(include_in_schema=False)
 
 
-async def run_job_event(event: dict) -> None:
-    """Run the job an event names, in this process."""
+def invocation_deadline(lambda_context: Optional[str]) -> Optional[float]:
+    """The invocation's deadline in seconds since the epoch, from the adapter's ``x-amzn-lambda-context``
+    header; None without one."""
+    try:
+        deadline_ms = json.loads(lambda_context or "{}").get("deadline")
+        return float(deadline_ms) / 1000 if deadline_ms else None
+    except (ValueError, TypeError, AttributeError):
+        logger.warning("lambda_context_unreadable")
+        return None
+
+
+async def run_job_event(event: dict, deadline_at: Optional[float] = None) -> None:
+    """Run the job an event names, in this process, under ``deadline_at`` (seconds since the epoch)."""
     from app.jobs import definitions
+    from app.services import deadline
     from app.services.lambda_invoke import EVENT_MARKER
 
     name = str(event[EVENT_MARKER])
@@ -51,8 +66,9 @@ async def run_job_event(event: dict) -> None:
             raise HTTPException(status_code=410, detail="Job payload is gone")
         body = json.loads(data)
         args, kwargs = body.get("args") or [], body.get("kwargs") or {}
-    logger.info("lambda_job_start", job=name)
-    await func(*args, **kwargs)
+    logger.info("lambda_job_start", job=name, seconds_left=None if deadline_at is None else round(deadline_at - deadline.now()))
+    with deadline.use(deadline_at):
+        await func(*args, **kwargs)
     if event.get("payload_key"):
         from app.services import object_store
 
@@ -105,6 +121,6 @@ async def events(request: Request):
     if isinstance(event, dict) and EVENT_MARKER in event:
         if settings.WW_LAMBDA_ROLE != "cpu":
             raise HTTPException(status_code=403, detail="Jobs run on the cpu function")
-        await run_job_event(event)
+        await run_job_event(event, invocation_deadline(request.headers.get("x-amzn-lambda-context")))
         return {"ran": event[EVENT_MARKER]}
     raise HTTPException(status_code=400, detail="Unrecognised event")

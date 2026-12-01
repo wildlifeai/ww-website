@@ -177,6 +177,14 @@ class Settings(BaseSettings):
         le=32,
         description="Gemini presence calls in flight at once in one step run ('single' and 'contact_sheet'); 1 is one at a time (#531)",
     )
+    GEMINI_PRESENCE_RESERVE_SECONDS: int = Field(
+        120,
+        ge=0,
+        description=(
+            "Under a deadline (a Lambda invocation's), the step sends no call or retry this close to it, and a call in flight "
+            "ends by then, so the steps after it and the writes finish in time; its photos left unasked are logged (#531)"
+        ),
+    )
 
     # ── SpeciesNet box filters (beside the run's confidence_threshold) ──
     # MegaDetector inside SpeciesNet answers an empty night scene with a box round the
@@ -335,6 +343,22 @@ class Settings(BaseSettings):
         40, ge=1, description="Photos per results part: one Lambda call ingests a part, at up to 12 s a photo with Gemini presence (#531)"
     )
     WW_LAMBDA_ROLE: Literal["", "api", "cpu"] = Field("", description="Set by the SAM template: which Lambda function this process is")
+    CPU_FUNCTION_TIMEOUT_SECONDS: int = Field(
+        900,
+        ge=1,
+        description=(
+            "The cpu function's Timeout, set by the SAM template from the parameter that sets it: no ingest outlives it, "
+            "so the tick reads a part's try started longer ago, plus its lock's TTL, as stopped (#531)"
+        ),
+    )
+    CPU_EVENT_MAX_AGE_SECONDS: int = Field(
+        21600,
+        ge=60,
+        description=(
+            "The cpu function's MaximumEventAgeInSeconds, set by the SAM template from the parameter that sets it: an event "
+            "not run by then is dropped, so the tick queues again a part whose event never started and is older (#531)"
+        ),
+    )
 
     # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3, older ones in Drive) ──
     SUPABASE_MEDIA_BUCKET: str = Field(

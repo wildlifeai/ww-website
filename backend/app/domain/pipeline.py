@@ -351,6 +351,12 @@ class GeminiPresenceStep(PipelineStep):
     :data:`GEMINI_WRITE_EVERY` verdicts as they answer, so a run that stops part way keeps
     what it has paid for (#531). ``batch`` is one Batch API job, written when it ends.
 
+    Under a deadline (``services/deadline.py``: a Lambda invocation's) the ``single`` and
+    ``contact_sheet`` calls stop ``GEMINI_PRESENCE_RESERVE_SECONDS`` before it: no call or
+    retry starts after that, a call in flight ends by it, and the photos left unasked are
+    logged (``gemini_presence_stopped_for_deadline``), so the steps after this one finish and
+    a results part's ingest completes instead of being cut off (#531).
+
     Config overrides: ``gemini_model``, ``gemini_variant`` (single |
     contact_sheet | batch), ``gemini_prompt_version`` (default
     ``gemini_presence.PROMPT_VERSION``, v1), ``gemini_thinking_level``,
@@ -369,6 +375,7 @@ class GeminiPresenceStep(PipelineStep):
         from app.config import settings
         from app.domain.burst_evidence import group_bursts
         from app.domain.media_resolver import MediaRef, resolve_media
+        from app.services import deadline
         from app.services import gemini_presence as gp
         from app.services.media_evidence import signal_rows, write_signals
 
@@ -435,9 +442,17 @@ class GeminiPresenceStep(PipelineStep):
         total_cost = 0.0
         # (group index, observation rows, evidence rows) answered but not yet written.
         pending: list[tuple[int, list[dict], list[dict]]] = []
+        # Under a deadline (a Lambda invocation's) no call or retry starts after this, and a call
+        # in flight ends by it, so the steps after this one and the writes finish in time (#531).
+        ends = deadline.at()
+        give_up_at = None if ends is None else ends - settings.GEMINI_PRESENCE_RESERVE_SECONDS
+        unasked = 0  # photos left without a call because the deadline was near
 
         def _take(index: int, result) -> None:
-            nonlocal errors, input_tokens, output_tokens, total_cost
+            nonlocal errors, input_tokens, output_tokens, total_cost, unasked
+            if result is None:  # not sent: the deadline was near
+                unasked += len(groups[index])
+                return
             input_tokens += result.usage.input_tokens
             output_tokens += result.usage.billed_output_tokens
             total_cost += result.cost_usd
@@ -486,9 +501,13 @@ class GeminiPresenceStep(PipelineStep):
             evidence_written += written
 
         def _ask(index: int):
+            if give_up_at is not None and deadline.now() >= give_up_at:
+                return index, None
             payload = [frames[m["id"]] for m in groups[index]]
             try:
-                return index, gp.presence(payload, variant, model, thinking_level=thinking_level, prompt_version=prompt_version)
+                return index, gp.presence(
+                    payload, variant, model, thinking_level=thinking_level, prompt_version=prompt_version, give_up_at=give_up_at
+                )
             except Exception as exc:  # one failed call must not sink the batch
                 logger.warning("gemini_presence_call_error", model=model, error=str(exc))
                 return index, gp.PresenceResult(
@@ -540,6 +559,13 @@ class GeminiPresenceStep(PipelineStep):
                     await _flush()
                 except Exception as exc:
                     logger.warning("gemini_presence_flush_failed", rows=unwritten, error=str(exc))
+        if unasked:
+            logger.warning(
+                "gemini_presence_stopped_for_deadline",
+                deployment_id=deployment_id,
+                photos_unasked=unasked,
+                reserve_seconds=settings.GEMINI_PRESENCE_RESERVE_SECONDS,
+            )
 
         duration = time.monotonic() - start
         logger.info(
@@ -551,6 +577,7 @@ class GeminiPresenceStep(PipelineStep):
             media_processed=len(media),
             skipped_existing=len(done),
             calls=len(groups),
+            photos_unasked=unasked,
             observations_created=observations_created,
             evidence_rows=evidence_written,
             input_tokens=input_tokens,

@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 from types import SimpleNamespace
+from typing import Optional
 
 import pytest
 from PIL import Image
@@ -453,6 +454,35 @@ def test_presence_gives_up_after_the_retry_budget_and_reraises_other_errors(monk
     monkeypatch.setattr(gp, "_generate_content", lambda m, c, cfg: (_ for _ in ()).throw(ValueError("not a quota problem")))
     with pytest.raises(ValueError):
         gp.presence([_jpeg()], "single", "gemini-3.1-flash-lite", sleep=lambda s: pytest.fail("must not wait"))
+
+
+def test_a_deadline_ends_each_call_by_it_and_drops_a_retry_that_would_reach_it(monkeypatch):
+    class ServerError(Exception):
+        code = 503
+
+    now = {"t": 1000.0}
+    timeouts: list[Optional[int]] = []
+    waits: list[float] = []
+
+    def fake_generate(model, contents, config):
+        timeouts.append(config.http_options.timeout if config.http_options else None)
+        raise ServerError("503 UNAVAILABLE")
+
+    def sleep(seconds):
+        waits.append(seconds)
+        now["t"] += seconds
+
+    monkeypatch.setattr(gp, "_generate_content", fake_generate)
+    config = gp._content_and_config(gp.prepare([_jpeg()], "single"), "single", "gemini-3.1-flash-lite", None, "low")[1]
+    with pytest.raises(ServerError):
+        gp._generate_with_backoff("gemini-3.1-flash-lite", [], config, sleep=sleep, give_up_at=1040.0, clock=lambda: now["t"])
+    assert timeouts == [40_000, 10_000]  # each call ends by the deadline
+    assert waits == [gp.QUOTA_DEFAULT_WAIT_S]  # a second 30 s wait would reach it, so no third call
+
+    timeouts.clear()
+    with pytest.raises(ServerError):
+        gp._generate_with_backoff("gemini-3.1-flash-lite", [], config, sleep=lambda s: None)
+    assert timeouts == [None] * gp.QUOTA_RETRY_ATTEMPTS  # no deadline: no timeout, every retry
 
 
 def test_presence_malformed_answer_sets_error_not_exception(monkeypatch):
