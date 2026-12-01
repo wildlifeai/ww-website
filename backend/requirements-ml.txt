@@ -2,12 +2,17 @@
 # the lean api or lambda images. Code that uses these imports them lazily
 # (services/dinov3.py, services/speciesnet_service.py, domain/wildlife_brain.py),
 # so the API boots without them.
+#
+# Every model package is pinned (#438), so two images built from one commit on different days
+# run the same model code. The pins are what the GPU image of 30 Nov 2026 installed. A bump
+# comes as its own Dependabot pull request (the ml-models group in .github/dependabot.yml) and
+# needs a run on the labelled set (scripts/eval_presence.py) as well as green CI.
 -r requirements-lambda.txt       # The CPU clustering stack (hdbscan, scikit-learn, umap-learn)
-torch>=2.2                       # DINOv3 inference
-transformers>=4.40               # DINOv3 model loading
-huggingface_hub>=0.23            # Gated DINOv3 model download
-speciesnet==5.0.6               # Detector + species classifier ensemble. Pinned: 5.0.6 changed the output
+torch==2.15.0                    # DINOv3 inference
+transformers==5.24.1             # DINOv3 model loading
+huggingface_hub==2.5.0           # Gated DINOv3 model download
+speciesnet==5.0.6                # Detector + species classifier ensemble. 5.0.6 changed the output
 #                                  format (classification moved into detections[].processed_classification)
 #                                  without a major bump, so check speciesnet_service's parser before raising it.
-pybioclip>=1.0                   # BioCLIP secondary/zero-shot classifier (Tree-of-Life)
+pybioclip==2.1.6                 # BioCLIP secondary/zero-shot classifier (Tree-of-Life)
 # arq lives in requirements.txt (base) so both the API (enqueue) and worker (execute) have it.

@@ -50,6 +50,8 @@ One requirements file per kind of image, each installed by a `backend/Dockerfile
 `requirements-ml.txt` takes the clustering stack from `requirements-lambda.txt` (`-r`), so the
 Dockerfile copies both wherever it installs the ML set. A dependency of code that runs on the
 `cpu` Lambda function goes in `requirements-lambda.txt`, or the function fails to import it.
+The model and clustering packages in those two files are `==` pins, raised only through their
+own Dependabot group; why, and what a bump needs, is in the header of `requirements-ml.txt`.
 
 ## External services
 
