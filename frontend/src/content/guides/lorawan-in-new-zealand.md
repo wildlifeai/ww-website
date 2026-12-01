@@ -297,8 +297,15 @@ they are collected. With no such camera in the selected projects, the tab is gre
   - **Battery** in volts, or as a percentage from older firmware.
   - **SD free** is how much of the SD card is still free; a dash means the camera could not
     tell.
+  - **Health** names what the message's health report found, such as **AI processor not
+    responding**, or says **OK**; it is blank when the message carries no health report.
   - It opens with the newest 50 messages. **Load older** adds 50 more, up to 500.
   - Messages that arrive while the page is open stay lightly highlighted.
+  - **Download log** saves every message the cameras shown have sent since they were deployed, as
+    a CSV file, oldest first: not limited to 500, and with the messages that carried no values,
+    so a gap shows when a camera went quiet. Each line has the message, its health in words and every value the camera sent.
+    Restarts and AI failures are the camera's running totals, so a rise between two lines is
+    when one happened.
 - **Check-in period.** A project admin who picks a camera that is out sees its check-in period
   under the map: what the camera last said, or what it was deployed with. **Read** asks the
   camera for it, and **Change** sets it to 4, 6, 8, 12 or 24 hours. The camera takes the request

@@ -349,7 +349,7 @@ export function FieldPage() {
             />
           </div>
           <div role="tabpanel" id="field-panel-messages" aria-labelledby="field-tab-messages" hidden={tab !== 'messages'}>
-            <LorawanMessages feed={feed} names={names} />
+            <LorawanMessages feed={feed} names={names} deploymentIds={depIds} />
           </div>
         </>
       )}
