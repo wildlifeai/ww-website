@@ -284,8 +284,8 @@ Run inference + ecological event/effort computation on a deployment. Gated by `F
 
 ## Media Registry
 
-Image rendition resolution, thumbnails/crops, and bulk media operations. JWT required; the rendition
-endpoints are gated by `FF_MEDIA_REGISTRY_ENABLED`. All return the standard `ApiResponse` envelope.
+Image rendition resolution, thumbnails/crops, and bulk media operations. JWT required. All return
+the standard `ApiResponse` envelope.
 
 | Method · Path | Description |
 |---|---|

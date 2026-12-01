@@ -233,7 +233,7 @@ def test_local_overrides_name_real_settings_and_every_pipeline_step_flag():
 
     assert set(ssm_env.LOCAL_OVERRIDES) <= set(Settings.model_fields)
     step_flags = set(re.findall(r"settings\.(FF_\w+)", inspect.getsource(build_pipeline_steps)))
-    assert step_flags - {"FF_MEDIA_REGISTRY_ENABLED"} <= set(ssm_env.LOCAL_AI_OFF)  # renditions, not a model
+    assert step_flags <= set(ssm_env.LOCAL_AI_OFF)
     assert set(ssm_env.LOCAL_AI_OFF.values()) == {"false"}
 
 

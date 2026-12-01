@@ -212,7 +212,6 @@ rollback's differences are [at the end](#on-the-azure-rollback).
 |-----|---------|
 | `FF_PIPELINE_ENABLED=true` | Inference endpoints. |
 | `FF_SPECIESNET_ENABLED=true` (+ `SPECIESNET_RUN_MODE`) | SpeciesNet detector+classifier. **Runs in the REANNZ batch, not the API image**; the batch also needs `WORKER_TOKEN_SHA256` and `GPU_IMAGE` ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). |
-| `FF_MEDIA_REGISTRY_ENABLED=true` | Thumbnails / animal crops (the **Labels** view is empty without crops). |
 | `FF_BIOCLIP_ENABLED`, `FF_WILDLIFE_BRAIN_ENABLED` (+ `HF_TOKEN` for the gated DINOv3 weights, `EMBEDDING_*`; the vector store is **pgvector** in Supabase — no `QDRANT_*` vars, Qdrant is removed) | BioCLIP + DINOv3 embeddings / clustering. See [Vector Store](#vector-store--pgvector-supabase) and [Wildlife Brain on a deployed worker](#wildlife-brain-on-a-deployed-worker). |
 | `FF_MODEL_TRAINING_ENABLED` (+ `EDGE_IMPULSE_API_KEY`, `EDGE_IMPULSE_PROJECT_ID`) | Species Brain training from the Media page. The job runs on the **worker** when `REDIS_URL` is set, so set all three there as well as on the API; without the credentials the action only exports a dataset ZIP. Keep it off on AWS until training runs on the REANNZ cluster ([#463](https://github.com/wildlifeai/ww-website/issues/463)). |
 | `FF_GEMINI_PRESENCE_ENABLED` + `GEMINI_API_KEY` (+ `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `GEMINI_PRESENCE_CONCURRENCY`) | The Gemini presence step, wherever the pipeline runs (the worker on Azure, the `cpu` function's ingest on AWS). `GEMINI_PRESENCE_CONCURRENCY`, default 4, is the calls in flight at once in one step run, each with its own 429 and 5xx backoff; on AWS up to five `cpu` instances run at once, so 4 puts up to 20 calls in flight. 1 is one call at a time ([#531](https://github.com/wildlifeai/ww-website/issues/531)). |
@@ -237,7 +236,7 @@ rollback's differences are [at the end](#on-the-azure-rollback).
 > ```bash
 > aws ssm get-parameters-by-path --path /ww/<env>/ --query "Parameters[].Name" --profile ww-<env>
 > ```
-> If `FF_PIPELINE_ENABLED`, `FF_SPECIESNET_ENABLED` or `FF_MEDIA_REGISTRY_ENABLED` is absent, that
+> If `FF_PIPELINE_ENABLED` or `FF_SPECIESNET_ENABLED` is absent, that
 > subsystem is off regardless of what the UI seems to show. A change reaches the functions at their
 > next cold start ([restart them](#aws-and-the-reannz-batch)).
 
@@ -684,7 +683,6 @@ embed step runs on the worker, after the pipeline, and needs:
 | `HF_TOKEN` (`secretref:hf-token`) | `dinov3-vith` weights are gated on HuggingFace. The token's account must have accepted access to `facebook/dinov3-vith16plus-pretrain-lvd1689m`. `deploy-backend.yml` syncs the secret from the `HF_TOKEN` GitHub secret and warns when it is missing |
 | `EMBEDDING_DEVICE=cuda` | The code default is `cpu`; the `gpu-t4` worker sets `cuda` |
 | `EMBEDDING_DEFAULT_MODEL` unset or `dinov3-vith` | 1280-d vectors; `dinov3-vits` is a different vector space |
-| `FF_MEDIA_REGISTRY_ENABLED=true` | The embed reads the animal crops the pipeline writes |
 | `--memory 16Gi` | ViT-H loads next to SpeciesNet and BioCLIP |
 
 A worker missing the ML stack, the token or the GPU logs `auto_embed_skipped` with the reason and

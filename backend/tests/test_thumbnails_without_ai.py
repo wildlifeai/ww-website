@@ -15,11 +15,6 @@ DEP = "aaaaaaaa-0000-4000-8000-000000000001"
 STEPS = [PipelineStepType.MEDIA_PREP, PipelineStepType.SPECIESNET]
 
 
-@pytest.fixture
-def registry_on(monkeypatch):
-    monkeypatch.setattr("app.config.settings.FF_MEDIA_REGISTRY_ENABLED", True)
-
-
 @pytest.mark.parametrize(
     "deps, steps, run_ai, route, expected",
     [
@@ -31,13 +26,8 @@ def registry_on(monkeypatch):
         ([], STEPS, False, None, False),  # no real deployment in the upload
     ],
 )
-def test_an_upload_needs_its_own_thumbnails_job_unless_the_ai_runs_soon(registry_on, deps, steps, run_ai, route, expected):
+def test_an_upload_needs_its_own_thumbnails_job_unless_the_ai_runs_soon(deps, steps, run_ai, route, expected):
     assert definitions.thumbnails_need_their_own_job(deps, steps, run_ai, route) is expected
-
-
-def test_no_thumbnails_job_without_the_media_registry(monkeypatch):
-    monkeypatch.setattr("app.config.settings.FF_MEDIA_REGISTRY_ENABLED", False)
-    assert definitions.thumbnails_need_their_own_job([DEP], [], False) is False
 
 
 @pytest.fixture
