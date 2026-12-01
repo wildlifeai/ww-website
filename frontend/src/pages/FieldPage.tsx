@@ -153,6 +153,7 @@ export function FieldPage() {
     }]
   }), [deps, telemetry, detections])
   const names = useMemo(() => new Map(deps.map(d => [d.id, cameraName(d)])), [deps])
+  const cameraOptions = useMemo(() => cameras.map(c => ({ id: c.id, name: cameraName(c) })), [cameras])
 
   const troubled = useMemo(() => cameras.filter(c => c.attention), [cameras])
   const kpi = useMemo(() => ({
@@ -349,7 +350,7 @@ export function FieldPage() {
             />
           </div>
           <div role="tabpanel" id="field-panel-messages" aria-labelledby="field-tab-messages" hidden={tab !== 'messages'}>
-            <LorawanMessages feed={feed} names={names} deploymentIds={depIds} />
+            <LorawanMessages feed={feed} names={names} deploymentIds={depIds} cameras={cameraOptions} />
           </div>
         </>
       )}
