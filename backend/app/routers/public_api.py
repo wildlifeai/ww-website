@@ -32,7 +32,7 @@ from app.domain.public_api import (
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job, get_job
 from app.middleware.rate_limit import hit_api_key_limit
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiMeta, ApiResponse, feature_disabled
 from app.schemas.exports import CamtrapExportRequest
 from app.schemas.job import JobCreateResponse
 from app.schemas.public_api import (
@@ -118,11 +118,7 @@ def _page(offset: int, limit: int) -> int:
 # ── API Key Management (JWT auth, not API key auth) ──────────────────
 
 
-def _disabled(request: Request) -> ApiResponse:
-    return ApiResponse(
-        error=ApiError(code="FEATURE_DISABLED", message="The public API is disabled (FF_PUBLIC_API_ENABLED)."),
-        meta=ApiMeta(request_id=getattr(request.state, "request_id", None)),
-    )
+PUBLIC_API_OFF = "The public API is disabled (FF_PUBLIC_API_ENABLED)."
 
 
 async def _require_org_manager(user_id: str, org_id: str) -> None:
@@ -146,7 +142,7 @@ async def create_key(
     The raw key is returned once. It cannot be retrieved again.
     """
     if not settings.FF_PUBLIC_API_ENABLED:
-        return _disabled(request)
+        return feature_disabled(_meta(request).request_id, PUBLIC_API_OFF)
 
     org_id = str(body.organisation_id)
     await _require_org_manager(user.id, org_id)
@@ -184,7 +180,7 @@ async def list_keys(
 ):
     """List an organisation's active (unrevoked) API keys. Managers only."""
     if not settings.FF_PUBLIC_API_ENABLED:
-        return _disabled(request)
+        return feature_disabled(_meta(request).request_id, PUBLIC_API_OFF)
 
     org_id = str(organisation_id)
     await _require_org_manager(user.id, org_id)
@@ -205,7 +201,7 @@ async def revoke_key(
 ):
     """Revoke one of an organisation's API keys. Managers only."""
     if not settings.FF_PUBLIC_API_ENABLED:
-        return _disabled(request)
+        return feature_disabled(_meta(request).request_id, PUBLIC_API_OFF)
 
     org_id = str(organisation_id)
     await _require_org_manager(user.id, org_id)

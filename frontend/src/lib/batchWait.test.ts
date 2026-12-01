@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JobSummary } from '../types/job'
-import { batchWaitText, canStartGrouping, groupingStatusText, pendingGrouping, waitInWords } from './batchWait'
+import { batchWaitText, canStartGrouping, groupingStatusText, pendingGrouping, waitingWork, waitInWords } from './batchWait'
 
 const DEP = 'd0000000-0000-4000-8000-000000000001'
 const OTHER = 'd0000000-0000-4000-8000-000000000002'
@@ -32,6 +32,32 @@ describe('batchWaitText', () => {
 
   it('promises no time when the batch is set to start at once', () => {
     expect(batchWaitText({ ...WAIT, usual_wait_minutes: 0 })).toBe('Waiting for the next GPU run')
+  })
+})
+
+describe('waitingWork', () => {
+  it('names AI analysis for annotate and Run AI again jobs', () => {
+    expect(waitingWork([job({ kind: 'ai_pipeline' }), job({ kind: 'ai_run' })])).toEqual({
+      work: 'AI analysis',
+      after: 'The photos are uploaded; their labels appear after the run.',
+      then: 'AI analysis then waits for the next GPU run.',
+    })
+  })
+
+  it('names grouping, not AI analysis, when only grouping jobs wait (#574)', () => {
+    expect(waitingWork([job({ kind: 'embedding' }), job({ kind: 'ai_embed' }), job({ kind: 'ai_reprocess' })])).toEqual({
+      work: 'grouping similar animals (Wildlife Brain)',
+      after: 'The groups appear after the run.',
+      then: 'Grouping similar animals (Wildlife Brain) then waits for the next GPU run.',
+    })
+  })
+
+  it('names both when both wait', () => {
+    expect(waitingWork([job({ kind: 'ai_pipeline' }), job({ kind: 'embedding' })])).toEqual({
+      work: 'AI analysis and grouping similar animals (Wildlife Brain)',
+      after: 'The photos are uploaded; their labels and groups appear after the run.',
+      then: 'AI analysis and grouping similar animals (Wildlife Brain) then wait for the next GPU run.',
+    })
   })
 })
 

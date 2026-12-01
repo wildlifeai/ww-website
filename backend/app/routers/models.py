@@ -29,7 +29,7 @@ from app.domain.training import media_deployments, training_mode, training_statu
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job
 from app.middleware.rate_limit import limiter
-from app.schemas.common import ApiError, ApiMeta, ApiResponse
+from app.schemas.common import ApiMeta, ApiResponse, feature_disabled
 from app.schemas.job import JobCreateResponse
 from app.schemas.model import LabelMapRequest, TrainModelRequest
 from app.services.blob_store import store_blob
@@ -269,7 +269,7 @@ async def put_label_map(
 async def sscma_catalog(request: Request):
     """Return cached SSCMA model zoo catalog.
 
-    Uses Redis cache with 1-hour TTL to avoid hitting GitHub on every request.
+    Cached in memory for an hour, per process, to avoid hitting GitHub on every request.
     """
 
     try:
@@ -353,17 +353,13 @@ async def download_pretrained(
 # ── Species Brain training (Annotations → Actions → "Create species ID model…") ──────
 
 
-def _training_disabled(req_id):
-    return ApiResponse(
-        error=ApiError(code="FEATURE_DISABLED", message="Model training is disabled (FF_MODEL_TRAINING_ENABLED)."),
-        meta=ApiMeta(request_id=req_id),
-    )
+TRAINING_OFF = "Model training is disabled (FF_MODEL_TRAINING_ENABLED)."
 
 
 @router.get("/train/status")
 async def train_status(request: Request, user=Depends(get_current_user)):
     """What the Annotations action needs before it opens: is training on, which trainer
-    runs it (``edge_impulse``, ``gcp`` or ``export_only``), and the dataset limits to validate against."""
+    runs it (``edge_impulse`` or ``export_only``), and the dataset limits to validate against."""
     return ApiResponse(data=training_status(), meta=ApiMeta(request_id=getattr(request.state, "request_id", None)))
 
 
@@ -380,7 +376,7 @@ async def train_model(request: Request, body: TrainModelRequest, user=Depends(ge
     """
     req_id = getattr(request.state, "request_id", None)
     if not settings.FF_MODEL_TRAINING_ENABLED:
-        return _training_disabled(req_id)
+        return feature_disabled(req_id, TRAINING_OFF)
 
     manager_roles = await get_manager_roles(user)
     org_id = resolve_managed_org(body.organisation_id, manager_roles)

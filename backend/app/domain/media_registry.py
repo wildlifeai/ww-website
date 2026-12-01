@@ -9,7 +9,8 @@ bucket, or a public original) and lets the registry hide the storage provider.
 Generation (thumbnails, previews, animal crops) writes the small derivatives to
 the public ``media-renditions`` Supabase Storage bucket and records the URLs in
 the ``media_assets`` side table (1:1 with ``media``), keeping the mobile-synced
-``media`` table lean. Originals stay in Google Drive (free, 100 TB).
+``media`` table lean. Originals stay in the archive: S3, or Google Drive for
+photos uploaded before the move to AWS and for a local backend.
 
 Layering: domain orchestration here; Pillow + Supabase Storage live in services.
 No FastAPI imports.

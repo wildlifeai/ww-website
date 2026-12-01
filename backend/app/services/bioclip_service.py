@@ -36,7 +36,6 @@ import structlog
 logger = structlog.get_logger()
 
 # Provenance string written to observations.source_model_version.
-BIOCLIP_MODEL = "imageomics/bioclip-2"
 BIOCLIP_VERSION = "bioclip-2"
 
 # Standard Linnaean ranks pybioclip emits, coarse → fine.

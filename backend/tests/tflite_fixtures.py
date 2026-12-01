@@ -9,7 +9,6 @@ and quantisation parameters (``domain/model.py::read_io_tensors``, LM-1).
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import List, Optional, Tuple
 
 import flatbuffers
@@ -95,27 +94,3 @@ def build_classifier_tflite(
     model_off = Model.ModelEnd(builder)
     builder.Finish(model_off, file_identifier=b"TFL3")
     return bytes(builder.Output())
-
-
-def write_artifact_dir(
-    directory: Path,
-    *,
-    labels: List[str],
-    image_size: int = 96,
-    channels: int = 1,
-    output_classes: Optional[int] = None,
-    dtype: str = "INT8",
-    input_quant: Optional[Tuple[float, int]] = (1.0, -128),
-    accuracy: float = 0.91,
-) -> Path:
-    """An output directory the way the training container writes it."""
-    import json
-
-    directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True)
-    n = output_classes if output_classes is not None else len(labels)
-    model = build_classifier_tflite(input_shape=[1, image_size, image_size, channels], output_classes=n, dtype=dtype, input_quant=input_quant)
-    (directory / "model_int8.tflite").write_bytes(model)
-    (directory / "labels.txt").write_text("\n".join(labels) + "\n", encoding="utf-8", newline="\n")
-    (directory / "metrics.json").write_text(json.dumps({"accuracy": accuracy}), encoding="utf-8", newline="\n")
-    return directory

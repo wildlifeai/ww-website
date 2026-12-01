@@ -6,24 +6,24 @@ missing media RLS predicate, missing GOOGLE_DRIVE_* config, missing
 FF_MEDIA_REGISTRY_ENABLED + media-renditions bucket. Each was invisible
 until a user hit it. This script diffs the surfaces those gaps lived on:
 
-  1. Supabase Storage buckets (name + public flag)
-  2. Supabase Auth external providers (public settings endpoint)
-  3. SQL surface (policies / grants / functions / realtime publication),
+  1. Settings: the parameters under /ww/dev/ and /ww/prod/ in SSM, by
+     name, and with --values whether their values match (never printed)
+  2. Supabase Storage buckets (name + public flag)
+  3. Supabase Auth external providers (public settings endpoint)
+  4. SQL surface (policies / grants / functions / realtime publication),
      printed as a query to run in both SQL editors; pass the saved JSON
      outputs back in with --sql-dev/--sql-prod to have them diffed.
 
-Dev runs on AWS since 2026-11-26, so the app settings and secret names are
-no longer compared: comparing the dev SSM parameters with the prod container
-app is #466.
-
-Requirements: Python 3.9+, `az` CLI logged in with access to the WW-AE
-resource group (the prod side), and the dev project's SUPABASE_URL and
-SUPABASE_SERVICE_ROLE_KEY in the environment or the repo-root .env (the
-shared dev .env, from scripts/fetch-env.sh). No third-party packages; keys
-are used only in Authorization headers, never printed.
+Requirements: Python 3.9+, AWS CLI 2 signed in with the ww-dev and ww-prod
+profiles (aws sso login --sso-session wildlife; cloud-infrastructure.md,
+"Signing in to AWS"), and the dev project's SUPABASE_URL and
+SUPABASE_SERVICE_ROLE_KEY in the environment or the repo-root .env (from
+scripts/fetch-env.sh). Production's come from /ww/prod/. No third-party
+packages; keys are used only in Authorization headers, never printed.
 
 Usage:
-  python scripts/parity_audit.py                 # sections 1-2 + SQL to run
+  python scripts/parity_audit.py                 # sections 1-3 + SQL to run
+  python scripts/parity_audit.py --values        # section 1 compares values too
   python scripts/parity_audit.py --sql-dev dev.json --sql-prod prod.json
 
 Exit code 1 when unexplained gaps exist (CI-friendly).
@@ -34,42 +34,32 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
-import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
-if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
-
-RG = "WW-AE"
-PROD_APP = "ww-backend"
-SERVICE_KEY_SECRET = "supabase-service-key"
+import ssm_env  # scripts/ssm_env.py, beside this file
 
 # Intentional differences, with the reason they are fine. Anything NOT in
-# this list is reported as an unexplained gap. Keep reasons honest: an
+# these lists is reported as an unexplained gap. Keep reasons honest: an
 # entry here is a documented decision, not a way to silence the report.
 EXPECTED_BUCKET_DIFFS: dict[str, str] = {
     "analysis-images": "legacy prod-only bucket predating the renditions design",
 }
-
-
-def az(args: list[str]):
-    """Run az and parse JSON output.
-
-    Resolved via shutil.which so the .cmd shim works on Windows without
-    shell=True - args stay a real argv list and are never re-parsed by a
-    shell, so nothing is injectable even once app/RG become CLI flags.
-    """
-    exe = shutil.which("az")
-    if not exe:
-        sys.exit("az CLI not found on PATH - install it and run: az login")
-    res = subprocess.run([exe, *args, "-o", "json"],
-                         capture_output=True, text=True, timeout=300)
-    if res.returncode != 0:
-        sys.exit(f"az failed: az {' '.join(args)}\n{res.stderr.strip()[:400]}")
-    return json.loads(res.stdout or "null")
+# Settings in one environment's /ww/<env>/ only.
+EXPECTED_PARAM_DIFFS: dict[str, str] = {
+    name: "on in dev, off in production (cloud-infrastructure.md, ww-prod)"
+    for name in ("FF_BIOCLIP_ENABLED", "FF_GEMINI_PRESENCE_ENABLED", "FF_INAT_ENABLED", "FF_LABEL_CHECKS_ENABLED", "FF_PUBLIC_API_ENABLED")
+}
+# Settings in both whose values differ by design (compared with --values).
+EXPECTED_VALUE_DIFFS: dict[str, str] = {
+    "SUPABASE_URL": "each environment's own Supabase project",
+    "SUPABASE_ANON_KEY": "each environment's own Supabase project",
+    "SUPABASE_SERVICE_ROLE_KEY": "each environment's own Supabase project",
+    "WORKER_TOKEN_SHA256": "each environment's own lease token",
+    "EXPORT_LINK_SECRET": "each environment's own signing key",
+    "GPU_IMAGE": "each deploy-aws.yml run writes its own environment's image, so dev runs ahead of production",
+}
 
 
 def http_json(url: str, key: str | None = None, method: str = "GET"):
@@ -81,19 +71,10 @@ def http_json(url: str, key: str | None = None, method: str = "GET"):
         return json.loads(r.read().decode())
 
 
-def app_env(app: str) -> dict[str, dict]:
-    env = az(["containerapp", "show", "-n", app, "-g", RG, "--query",
-              "properties.template.containers[0].env"]) or []
-    return {e["name"]: e for e in env}
-
-
-def supabase_of(app: str, envs: dict[str, dict]) -> tuple[str, str]:
-    url = (envs.get("SUPABASE_URL") or {}).get("value") or ""
-    key = az(["containerapp", "secret", "show", "-n", app, "-g", RG,
-              "--secret-name", SERVICE_KEY_SECRET, "--query", "value"])
-    if not url or not key:
-        sys.exit(f"could not resolve Supabase URL/key for {app}")
-    return url.rstrip("/"), key
+def prod_supabase(profile: str, region: str) -> tuple[str, str]:
+    """Production's URL and service key, from /ww/prod/."""
+    vals = ssm_env.read_some("prod", ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"], profile, region)
+    return vals["SUPABASE_URL"].rstrip("/"), vals["SUPABASE_SERVICE_ROLE_KEY"]
 
 
 def dev_supabase() -> tuple[str, str]:
@@ -156,45 +137,96 @@ def load_sql_rows(path: str) -> set[tuple[str, str, str]]:
     return {(r["kind"], r["name"], (r.get("detail") or "").strip()) for r in rows}
 
 
+def name_gaps(dev: set[str], prod: set[str]) -> tuple[list[str], list[str]]:
+    """Settings in one environment only: (gaps, expected)."""
+    gaps, expected = [], []
+    for name in sorted(dev ^ prod):
+        line = f"{name}: only in {'dev' if name in dev else 'prod'}"
+        if name in EXPECTED_PARAM_DIFFS:
+            expected.append(f"{line}, {EXPECTED_PARAM_DIFFS[name]}")
+        else:
+            gaps.append(line)
+    return gaps, expected
+
+
+def value_gaps(dev: dict[str, str], prod: dict[str, str]) -> tuple[list[str], list[str]]:
+    """Settings in both whose values differ, by name only: (gaps, expected)."""
+    gaps, expected = [], []
+    for name in sorted(set(dev) & set(prod)):
+        if dev[name] == prod[name]:
+            continue
+        line = f"{name}: values differ"
+        if name in EXPECTED_VALUE_DIFFS:
+            expected.append(f"{line}, {EXPECTED_VALUE_DIFFS[name]}")
+        else:
+            gaps.append(line)
+    return gaps, expected
+
+
 def report(title: str, gaps: list[str], expected: list[str]) -> int:
     print(f"\n== {title} ==")
     for line in expected:
         print(f"   (expected) {line}")
     if not gaps:
-        print("   OK — no unexplained differences")
+        print("   OK, no unexplained differences")
         return 0
     for line in gaps:
         print(f"   GAP {line}")
     return len(gaps)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":  # Windows consoles default to cp1252
+        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
     ap = argparse.ArgumentParser()
+    ap.add_argument("--dev-profile", default="ww-dev")
+    ap.add_argument("--prod-profile", default="ww-prod")
+    ap.add_argument("--region", default=ssm_env.REGION)
+    ap.add_argument("--values", action="store_true", help="also compare the settings' values (decrypted, never printed)")
     ap.add_argument("--sql-dev")
     ap.add_argument("--sql-prod")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     problems = 0
 
-    print("\n== App settings and secret names ==\n   not compared: dev runs on AWS, see #466")
+    # ── 1. Settings in SSM ──
+    try:
+        if args.values:
+            dev_vals = ssm_env.read_all("dev", args.dev_profile, args.region)
+            prod_vals = ssm_env.read_all("prod", args.prod_profile, args.region)
+        else:
+            dev_vals = ssm_env.list_names("dev", args.dev_profile, args.region)
+            prod_vals = ssm_env.list_names("prod", args.prod_profile, args.region)
+    except ValueError as exc:  # a parameter name no variable can carry; the message holds no value
+        sys.exit(str(exc))
+    if not dev_vals or not prod_vals:
+        sys.exit(f"no parameters under {'/ww/dev/' if not dev_vals else '/ww/prod/'}: check --dev-profile and --prod-profile")
+    gaps, expected = name_gaps(set(dev_vals), set(prod_vals))
+    problems += report("Settings in SSM, /ww/dev/ against /ww/prod/, names", gaps, expected)
+    if args.values:
+        gaps, expected = value_gaps(dev_vals, prod_vals)
+        problems += report("Settings in SSM, values (not printed)", gaps, expected)
+    else:
+        print("   values not compared: rerun with --values")
+
     dev_url, dev_key = dev_supabase()
-    prod_url, prod_key = supabase_of(PROD_APP, app_env(PROD_APP))
+    prod_url, prod_key = prod_supabase(args.prod_profile, args.region)
     if dev_url == prod_url:
         sys.exit("the dev SUPABASE_URL is the prod project's: check the environment and .env")
 
-    # ── 1. Storage buckets ──
+    # ── 2. Storage buckets ──
     db, pb = buckets(dev_url, dev_key), buckets(prod_url, prod_key)
     gaps, expected = [], []
     for name in sorted(set(db) | set(pb)):
         if (name in db) != (name in pb):
             side = "prod" if name in db else "dev"
             line = f"{name}: missing in {side}"
-            (expected.append(f"{line} — {EXPECTED_BUCKET_DIFFS[name]}")
+            (expected.append(f"{line}, {EXPECTED_BUCKET_DIFFS[name]}")
              if name in EXPECTED_BUCKET_DIFFS else gaps.append(line))
         elif db[name] != pb[name]:
             gaps.append(f"{name}: public flag differs (dev={db[name]} prod={pb[name]})")
     problems += report("Storage buckets", gaps, expected)
 
-    # ── 2. Auth providers ──
+    # ── 3. Auth providers ──
     try:
         dp, pp = auth_providers(dev_url, dev_key), auth_providers(prod_url, prod_key)
         gaps = [f"{name}: enabled only in {'dev' if name in dp else 'prod'}"
@@ -203,14 +235,14 @@ def main() -> int:
     except Exception as exc:  # settings endpoint shape varies across gotrue versions
         print(f"\n== Auth external providers ==\n   skipped ({exc})")
 
-    # ── 3. SQL surface ──
+    # ── 4. SQL surface ──
     if args.sql_dev and args.sql_prod:
         dev_rows, prod_rows = load_sql_rows(args.sql_dev), load_sql_rows(args.sql_prod)
         gaps = []
         for kind, name, detail in sorted(dev_rows - prod_rows):
-            gaps.append(f"{kind} {name}: only in dev — {detail[:110]}")
+            gaps.append(f"{kind} {name}: only in dev: {detail[:110]}")
         for kind, name, detail in sorted(prod_rows - dev_rows):
-            gaps.append(f"{kind} {name}: only in prod — {detail[:110]}")
+            gaps.append(f"{kind} {name}: only in prod: {detail[:110]}")
         problems += report("SQL surface (policies/grants/functions/realtime)", gaps, [])
     else:
         print("\n== SQL surface ==\n   run this in BOTH SQL editors, then re-run with --sql-dev/--sql-prod:\n")

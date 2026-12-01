@@ -8,12 +8,17 @@ deeper companion to the root [`readme.md`](../../readme.md).
 ```
 Browser (React + Vite, :5173) ──REST + Supabase JWT──▶ FastAPI (:8000)
                               └──Supabase Auth / data──▶ Supabase (PostgreSQL + RLS, Auth, Storage)
-FastAPI ──▶ upload buffer (Azure Blob, or S3) ──▶ async job ──▶ archive (Google Drive, or S3)
+FastAPI ──▶ upload buffer (S3) ──▶ async job ──▶ originals (S3)
 ```
 
+A local backend started with the `.env` from `scripts/fetch-env.sh` buffers uploads in a local
+directory, runs its jobs in its own process with the AI switched off, and stores originals in the
+dev bucket ([below](#1-clone-and-configure-environment)). Without that `.env`, the code defaults
+are Azure Blob and Google Drive, until [#564](https://github.com/wildlifeai/ww-website/issues/564).
+
 - The **frontend** reads/writes most data **directly from Supabase** (scoped by RLS) and calls the
-  **backend** only for work the browser can't do: EXIF parsing, Drive uploads, model conversion,
-  the AI pipeline, and a few privileged RPCs.
+  **backend** only for work the browser can't do: EXIF parsing, storing uploaded originals, model
+  conversion, the AI pipeline, and a few privileged RPCs.
 - The **backend** is layered **router → domain → service** (see [02-CODEBASE-GUIDE](./02-CODEBASE-GUIDE.md)).
 
 ## Prerequisites
@@ -31,12 +36,30 @@ and the backend reads `../.env` before `backend/.env`.
 ```bash
 git clone https://github.com/wildlifeai/ww-website.git
 cd ww-website
-cp .env.example .env          # blank template — or, Wildlife.ai team:
-bash scripts/fetch-env.sh     # pull the shared dev .env from Azure Key Vault
+cp .env.example .env          # blank template, or, Wildlife.ai team:
+bash scripts/fetch-env.sh     # write .env from the dev settings in AWS SSM (/ww/dev/)
 ```
 
-Team members get vault access from a maintainer — see the readme's
-[Secrets & Access](../../readme.md#secrets--access) section for the vault name and grant command.
+Team members first sign in to AWS with a `ww-dev` profile from a maintainer; the readme's
+[Secrets & Access](../../readme.md#secrets--access) section has the steps and the options.
+
+The fetched `.env` holds every `/ww/dev/` parameter, cloud dev's settings (the three `SUPABASE_*`
+values among them), and then a block of local overrides the script writes
+([`LOCAL_STORAGE` and `LOCAL_AI_OFF`](../../scripts/ssm_env.py)), which replace a fetched setting
+of the same name (the script names each one it replaced):
+
+- Uploads buffer in a local directory (`OBJECT_STORE_BACKEND=local`), jobs run in the API process
+  (`WORKER_BACKEND=local`), and originals go to the dev bucket (`ARCHIVE_BACKEND=s3`,
+  `S3_BUCKET`, `S3_REGION`). The backend reaches that bucket with your AWS sign-in, so start it
+  with `AWS_PROFILE=ww-dev` set in its shell (PowerShell: `$env:AWS_PROFILE = 'ww-dev'`); without
+  it an upload's job fails.
+- The AI is off: every flag that starts a model run is `false` (the pipeline and its steps, the
+  Wildlife Brain, model training). To test one, set it to `true` by hand; a `--force` rerun turns
+  it off again.
+
+The frontend needs no `VITE_*` lines, see below. Without `VITE_GOOGLE_CLIENT_ID` (only in the
+`.env` if `/ww/dev/` holds it), Google sign-in takes the redirect flow instead of Google's own
+button.
 
 ### Environment variables
 
@@ -62,7 +85,7 @@ Missing **required** values make the backend refuse to start.
 | `ALLOWED_ORIGINS` | `…,http://localhost:5173` | CORS origins (comma-separated) |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Async upload of analysed images to Drive |
 | `AZURE_STORAGE_CONNECTION_STRING` | _(empty)_ | Required when Drive upload is enabled, and for the CamtrapDP export with the original photos |
-| `SENTRY_DSN` / `LOG_LEVEL` | _/ `info`_ | Error tracking / logging level |
+| `SENTRY_DSN` / `LOG_LEVEL` | _/ `info`_ | Error tracking / lowest log level printed (`debug`, `info`, `warning`, `error`) |
 
 Vite maps root vars into the frontend (`SUPABASE_URL` → `VITE_SUPABASE_URL`, etc.) — you do **not**
 need a `frontend/.env`. See [03-DATA-AND-SYNC](./03-DATA-AND-SYNC.md) for the full integration list.
@@ -93,7 +116,7 @@ npm run dev
 | Backend up | `curl http://localhost:8000/health` | `{"status":"ok"}` |
 | Swagger | open `http://localhost:8000/docs` | interactive API docs |
 | Frontend up | open `http://localhost:5173` | landing page loads |
-| Auth | click **Login** | Supabase Auth UI appears |
+| Auth | click **Login** | the log-in form appears |
 | Signed-in nav | log in | top tabs: **Toolkit · Media · Insights** (the Media tab is `/annotations` in the code) (plus **Realtime**, greyed out unless the selected projects have a camera deployed with LoRaWAN) |
 | Data reads | open **Insights** | your projects / deployments |
 | Upload path | log in as a [seed user](../resources/testing-with-seed-users.md) and drag a folder from [`test-fixtures/camera-trap/sdcard/dev-sdcard/MEDIA/`](../../test-fixtures/camera-trap/README.md) into **Upload Data** | pipeline reaches **✅ Done**; the images appear in **Media** |

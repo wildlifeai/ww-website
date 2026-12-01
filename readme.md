@@ -143,8 +143,8 @@ it from `../`, and the backend reads `../.env` first).
    SUPABASE_ANON_KEY=eyJ...
    SUPABASE_SERVICE_ROLE_KEY=eyJ...   # bypasses RLS, keep secret
    ```
-   > **Wildlife.ai team:** skip the manual fill, pull the ready dev `.env` from Key Vault
-   > with `bash scripts/fetch-env.sh` (see [Secrets & Access](#secrets--access)).
+   > **Wildlife.ai team:** skip the manual fill, write the dev `.env` from AWS with
+   > `bash scripts/fetch-env.sh` (see [Secrets & Access](#secrets--access)).
 
 2. **Backend (FastAPI)**
    ```bash
@@ -168,28 +168,31 @@ it from `../`, and the backend reads `../.env` first).
 
 ## Secrets & Access
 
-`.env` is never committed (this is a public repo). The **shared dev `.env` lives in Azure Key
-Vault**: vault `ww-kv-dev-ae` (resource group `WW-AE`), secret `ww-website-dotenv`. Once a
-maintainer has granted you access, setup is:
+`.env` is never committed (this is a public repo). The **shared dev settings live in AWS SSM
+Parameter Store**, one parameter per variable under `/ww/dev/` in the `ww-dev` account, the same
+ones the dev API reads. Once a maintainer has given you an IAM Identity Center user on `ww-dev`
+and you have its profile
+([Signing in to AWS](./documentation/resources/cloud-infrastructure.md#signing-in-to-aws)),
+setup is:
 
 ```bash
-az login                      # your wildlife.ai Entra ID account
+aws sso login --sso-session wildlife
 bash scripts/fetch-env.sh     # PowerShell: .\scripts\fetch-env.ps1
 ```
 
-- **Maintainers** push updates after changing `.env`:
-  `az keyvault secret set --vault-name ww-kv-dev-ae -n ww-website-dotenv --file .env`
-- **Granting a developer access** (maintainers), grant by **object id**, not `--upn`:
+It needs Python 3.9 or later and writes the `.env` readable by you only. `--names-only`
+(`-NamesOnly`) lists the variables without reading a value, `--force` (`-Force`) replaces an
+existing `.env`, and `--profile` (`-AwsProfile`) names your profile for `ww-dev` if it is not
+`ww-dev`.
 
-  ```bash
-  az ad user list --filter "mail eq '<dev>@wildlife.ai'" --query "[0].id" -o tsv
-  az keyvault set-policy -n ww-kv-dev-ae --object-id <that-id> --secret-permissions get list
-  ```
-
-  Most of the team are **guests** in the `wildlifeai.onmicrosoft.com` tenant, so their UPN is
-  mangled (`dev_wildlife.ai#EXT#@wildlifeai.onmicrosoft.com`) and `--upn <dev>@wildlife.ai`
-  fails with *"Resource does not exist"*. Looking the account up by `mail` avoids that.
-  `get` is all `fetch-env.sh` needs; `list` additionally lets them browse the vault in the portal.
+- The `.env` holds what cloud dev reads plus the local overrides the script writes, which archive
+  uploads to the dev bucket and turn the AI off: start the backend with `AWS_PROFILE=ww-dev` in
+  its shell
+  ([what is in it](./documentation/onboarding/00-GETTING-STARTED.md#1-clone-and-configure-environment)).
+  Anything else, such as the local-only values in the table below, goes in by hand, and a
+  `--force` rerun removes it.
+- **Maintainers** change a shared dev setting in `/ww/dev/`, not in a `.env`: it reaches the dev
+  functions at their next cold start and each developer at their next `fetch-env`.
 
 If you need to rebuild `.env` from first principles, or rotate a single credential, each value
 has a canonical source, request the underlying access from a maintainer (Victor / Tobyn), then
@@ -199,8 +202,8 @@ self-serve:
 |------------|--------------------|---------------|
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | Supabase dashboard → dev project → *Settings → API* | Invite to the Wildlife.ai Supabase org |
 | `AZURE_STORAGE_CONNECTION_STRING` | `az storage account show-connection-string -n wwuploadsae -g WW-AE` | Azure subscription (Entra ID invite) |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Ships **inline** in the `.env` from `fetch-env.sh`, nothing else to obtain. (Also accepts a path to a `service-account.json`; the dev compose mounts one at `/app/service-account.json`.) | Key Vault access, as above |
-| `GOOGLE_DRIVE_FOLDER_ID` | Also in the fetched `.env`. **No default in code**, each environment archives into its own subfolder of the shared `Data` folder, so an unset value fails loudly rather than writing somewhere unwatched |, |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Ships **inline**, on one line, in the `.env` from `fetch-env.sh`, nothing else to obtain. (Also accepts a path to a `service-account.json`; the dev compose mounts one at `/app/service-account.json`.) | AWS access, as above |
+| `GOOGLE_DRIVE_FOLDER_ID` | Only with `GOOGLE_DRIVE_ENABLED=true`, the Azure path until [#564](https://github.com/wildlifeai/ww-website/issues/564): the `dev/` folder's id in [Google Drive](./documentation/resources/cloud-infrastructure.md#google-drive). **No default in code**, each environment archives into its own subfolder of the shared `Data` folder, so an unset value fails loudly rather than writing somewhere unwatched |, |
 | `SEED_USER_PASSWORD` (seed-user login) | GitHub Actions secret in `ww-backend` / `ww-website`; see [Testing with Seed Users](./documentation/resources/testing-with-seed-users.md) | Ask a maintainer |
 | `HF_TOKEN` | Your own HuggingFace token (DINOv3 is a gated model) | Self-serve at huggingface.co |
 | `INAT_TOKEN_KEY` | Optional for local dev: any random value of 32 characters or more ([iNaturalist](./documentation/resources/deployment-guide.md#inaturalist)) | None |
@@ -264,10 +267,10 @@ HF model, put a token in `HF_TOKEN` (SpeciesNet/BioCLIP need none). Architecture
 | Backend refuses to start | A required env var is missing, `config.py` validates them at boot. Check `SUPABASE_*`. |
 | Frontend can't reach API | Set `VITE_API_BASE_URL` (defaults to `http://localhost:8000`); confirm backend is running. |
 | `permission denied for table observations` | The `authenticated` role lacks write GRANTs, apply the `ww-backend` migration. See [03-DATA-AND-SYNC.md](./documentation/onboarding/03-DATA-AND-SYNC.md). |
-| iNaturalist / pipeline endpoints 404 | They are feature-flagged off by default, see [the flag table](./documentation/onboarding/01-TECHNOLOGY-STACK.md#feature-flags). |
+| iNaturalist / pipeline endpoints answer `FEATURE_DISABLED` | They are feature-flagged off by default, see [the flag table](./documentation/onboarding/01-TECHNOLOGY-STACK.md#feature-flags). |
 | `No module named 'speciesnet'` / `torch` in a job | The container is on the lean base image. Rebuild + start with **both** compose files, see [Running the AI/ML pipeline locally](#running-the-aiml-pipeline-locally). |
 | `libxcb.so.1: cannot open shared object file` during inference | OpenCV system libs missing, rebuild the **dev** image (the Dockerfile installs `libgl1`, `libxcb1`, …). |
-| Uploaded images don't appear in Media | The Drive credential file is mounted only by the dev compose, start with both files, or the upload job can't authenticate. |
+| Uploaded images don't appear in Media | With the fetched `.env`, the upload job archives to the dev bucket: start the backend with `AWS_PROFILE=ww-dev` in its shell, after `aws sso login`. On the Drive path, the Drive credential file is mounted only by the dev compose, start with both files, or the upload job can't authenticate. |
 | Upload ends "✅ Pipeline Complete" but no images appear anywhere | The Azure buffer failed before any job was enqueued, check `drive_upload.status`/`error` in the `POST /api/exif/parse` response. Usually a stale `AZURE_STORAGE_CONNECTION_STRING` (the dev storage account is `wwuploadsae` since Jul 2026). Compose reads `.env` at container start, recreate the API container (both compose files) after editing it. |
 | A venv `uvicorn` on :8000 never receives requests | The Docker stack already publishes port 8000, browsers resolve `localhost` to `::1` first and reach the container, silently shadowing a venv server bound to `127.0.0.1`. Use the container, or stop it before running `uvicorn`. |
 | Vite env vars undefined | Root `.env` only; `vite.config.ts` maps `SUPABASE_URL`→`VITE_SUPABASE_URL`, etc. No `frontend/.env` needed. |

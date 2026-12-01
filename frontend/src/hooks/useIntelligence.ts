@@ -59,7 +59,7 @@ export interface QaDeploymentResult {
 }
 
 export interface ProjectQa {
-  /** False when the call failed: the active-learning/QA feature flag is off (the router is not mounted). */
+  /** False when the call failed: the active-learning/QA feature flag is off (FEATURE_DISABLED). */
   enabled: boolean
   n_compared: number
   matches: number

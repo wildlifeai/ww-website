@@ -20,7 +20,7 @@ function SidebarLink({ label, icon: Icon, active, onClick }: { id: string; label
       style={{
         padding: '0.6rem 1rem', border: 'none', borderRadius: 'var(--radius)',
         background: active ? 'var(--primary)' : 'transparent',
-        color: active ? '#fff' : 'var(--text-color)',
+        color: active ? 'var(--on-primary)' : 'var(--text-color)',
         cursor: 'pointer', fontSize: '0.875rem', fontWeight: active ? 600 : 400,
         transition: 'background 0.15s',
         display: 'inline-flex', alignItems: 'center', gap: '0.5rem',
@@ -49,7 +49,7 @@ function Step({ n, children }: { n: number; children: React.ReactNode }) {
     <div style={{ display: 'flex', gap: '1rem', marginBottom: '1rem', alignItems: 'flex-start' }}>
       <span style={{
         minWidth: '2rem', height: '2rem', borderRadius: '50%',
-        background: 'var(--primary)', color: '#fff',
+        background: 'var(--primary)', color: 'var(--on-primary)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: '0.8rem', fontWeight: 700, flexShrink: 0,
       }}>{n}</span>

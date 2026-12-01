@@ -43,7 +43,10 @@ class Settings(BaseSettings):
 
     # ── Observability ────────────────────────────────────────────────
     SENTRY_DSN: Optional[str] = Field(None, description="Sentry DSN for error tracking")
-    LOG_LEVEL: str = Field("info", description="Logging level")
+    LOG_LEVEL: str = Field(
+        "info",
+        description="Lowest structlog level printed: debug, info, warning, error or critical, any case; another name stops startup",
+    )
 
     # ── Feature Flags ────────────────────────────────────────────────
     FF_INAT_ENABLED: bool = Field(False)
@@ -96,7 +99,6 @@ class Settings(BaseSettings):
     FF_MEDIA_REGISTRY_ENABLED: bool = Field(False, description="Enable Media Registry thumbnails/crops + resolve endpoints")
     FF_ACTIVE_LEARNING_ENABLED: bool = Field(False, description="Enable active-learning review queue scoring")
     FF_INTELLIGENCE_ENABLED: bool = Field(False, description="Enable conservation intelligence endpoints (health, alerts, shift)")
-    FF_LOCAL_EMBEDDING_ENABLED: bool = Field(False, description="Accept client-computed (WebGPU) embedding vectors")
     FF_LABEL_CHECKS_ENABLED: bool = Field(
         False,
         description=(
@@ -149,27 +151,9 @@ class Settings(BaseSettings):
         ge=1,
         description=(
             "Tensor arena the ww500_md firmware reserves (ww500_md.ld: `. = . + 512K;`). services/vela.py refuses any model "
-            "whose Vela SRAM estimate exceeds it, whatever its source (upload, Edge Impulse, gcp trainer)"
+            "whose Vela SRAM estimate exceeds it, whatever its source (upload or Edge Impulse)"
         ),
     )
-
-    # ── Native Species Brain training on Google Cloud (MODEL_TRAINER=gcp) ──
-    # Report: documentation/development reports/_archive/2026-09_gcp-native-model-training. The job
-    # runs on the ARQ worker, so set these there as well as on the API.
-    FF_NATIVE_TRAINING_ENABLED: bool = Field(False, description="Allow MODEL_TRAINER=gcp; off = POST /api/models/train behaves as without it")
-    MODEL_TRAINER: Literal["edge_impulse", "gcp"] = Field(
-        "edge_impulse",
-        description="Trainer behind POST /api/models/train: 'edge_impulse' or 'gcp' (the Cloud Run job built from backend/training/)",
-    )
-    # GOOGLE_CLOUD_PROJECT and CLOUD_RUN_JOB_REGION are the names the Google Cloud migration plan
-    # (_archive/2026-09_gcp-pilot-and-migration, §8) uses for the ML-worker job; the trainer shares them.
-    # Credentials are Application Default Credentials (the worker's runtime identity), no key.
-    GOOGLE_CLOUD_PROJECT: str = Field("", description="Google Cloud project of the Cloud Run jobs (ww-pilot-dev, later ww-dev / ww-prod)")
-    CLOUD_RUN_JOB_REGION: str = Field("asia-southeast1", description="Region of the Cloud Run jobs (Singapore: no Cloud Run L4 in Australia)")
-    GCS_TRAINING_BUCKET: str = Field("", description="Bucket for runs/<run_key>/dataset (manifest + images) and runs/<run_key>/output (artefacts)")
-    TRAINING_JOB_NAME: str = Field("ww-species-trainer", description="Cloud Run job built from backend/training/Dockerfile")
-    TRAINING_POLL_INTERVAL_S: float = Field(15.0, ge=1.0, description="Seconds between Cloud Run execution polls")
-    TRAINING_RUN_TIMEOUT_S: int = Field(3600, ge=60, le=3600, description="Max seconds per training run; Cloud Run caps GPU job tasks at 1 hour")
 
     # ── Motion ROI (SpeciesNet-free crop fallback) ───────────────────
     FF_MOTION_ROI_FALLBACK_ENABLED: bool = Field(
@@ -277,7 +261,6 @@ class Settings(BaseSettings):
         ),
     )
     EMBEDDING_BATCH_SIZE: int = Field(32, description="Batch size for GPU/CPU embedding extraction")
-    EMBEDDING_CHECKPOINT_EVERY: int = Field(1000, description="Write embeddings + Supabase every N images for restartable jobs")
 
     # ── General ──────────────────────────────────────────────────────
     GENERAL_ORG_ID: str = Field(
@@ -368,7 +351,7 @@ class Settings(BaseSettings):
     )
     WW_LAMBDA_ROLE: Literal["", "api", "cpu"] = Field("", description="Set by the SAM template: which Lambda function this process is")
 
-    # ── Media Registry renditions (Supabase Storage public bucket; originals stay in Drive) ──
+    # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3, older ones in Drive) ──
     SUPABASE_MEDIA_BUCKET: str = Field(
         "media-renditions",
         description="Public Supabase Storage bucket for thumbnails/previews/animal crops",
@@ -385,13 +368,12 @@ class Settings(BaseSettings):
 
     # ── Notifications: email channel ─────────────────────────────────
     # Provider for the email notification channel. 'none' = no-op stub (logs instead of
-    # sending). Set to 'azure_acs' | 'resend' | 'sendgrid' + the provider's credentials
+    # sending). Set to 'resend' | 'sendgrid' + the provider's credentials
     # to enable real delivery (see services/email_channel.py).
-    EMAIL_PROVIDER: str = Field("none", description="Email provider: none|azure_acs|resend|sendgrid")
+    EMAIL_PROVIDER: str = Field("none", description="Email provider: none|resend|sendgrid")
     EMAIL_FROM: str = Field("", description="From address for notification emails")
     RESEND_API_KEY: str = Field("")
     SENDGRID_API_KEY: str = Field("")
-    ACS_CONNECTION_STRING: str = Field("")
 
     model_config = {"env_file": ("../.env", ".env"), "env_file_encoding": "utf-8", "extra": "ignore"}
 
