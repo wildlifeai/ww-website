@@ -69,6 +69,8 @@ tab, and it is advisory, not a required check on dev (26 Nov 2026). `dependency-
 that changes a lockfile or a requirements file and blocking on its Monday run; Dependabot opens
 the grouped bump PRs. The lint toolchain and `size-limit` each come as one group, majors included,
 because their packages peer-depend on each other's version and cannot install one at a time.
+The backend's model packages come as a group of their own (`ml-models`): they are `==` pins, and
+a bump needs a run on the labelled set before it merges (header of `backend/requirements-ml.txt`).
 `commitlint.yml` checks every commit message in a pull request against Conventional Commits,
 as the `frontend/.husky/commit-msg` hook does locally; the rules and what trips them are in
 [`references/documentation.md`](.agents/skills/references/documentation.md#commit-messages).

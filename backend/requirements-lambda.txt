@@ -1,7 +1,8 @@
 # The cpu Lambda function's extras over requirements.txt (Dockerfile --target lambda): the
 # clustering half of the Wildlife Brain, which ingest runs on vectors the REANNZ cluster
 # computed. No torch, no model weights: the models run on the cluster (requirements-ml.txt,
-# which includes this file, so the worker, gpu and dev images get these too).
-hdbscan>=0.8.33                  # Density clustering of embeddings
-scikit-learn>=1.4                # Clustering/reduction utilities
-umap-learn>=0.5                  # UMAP 2D/50D reduction (stable coords)
+# which includes this file, so the worker, gpu and dev images get these too). Pinned with the
+# model packages, for the same reason (requirements-ml.txt, #438).
+hdbscan==0.8.44                  # Density clustering of embeddings
+scikit-learn==1.9.1              # Clustering/reduction utilities
+umap-learn==0.6.0                # UMAP 2D/50D reduction (stable coords)
