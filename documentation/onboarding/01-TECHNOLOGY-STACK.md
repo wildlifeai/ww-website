@@ -78,14 +78,11 @@ Toggle behaviour without code changes (defined in `backend/app/config.py`):
 | `FF_INAT_ENABLED` | `false` | iNaturalist endpoints |
 | `FF_ML_ENABLED` | `false` | ML-assisted classification — **must** be true or `build_pipeline_steps()` returns `[]` |
 | `FF_PUBLIC_API_ENABLED` | `false` | Public data API (`/api/v1/*`) |
-| `FF_CAMTRAPDP_IMPORT_ENABLED` | `true` | CamtrapDP package import |
-| `FF_CAMTRAPDP_EXPORT_ENABLED` | `true` | CamtrapDP export with the original photos; also needs an object store for its ZIPs. Storage, link and limits: [API reference](../resources/api-reference.md#camtrapdp-export) |
 | `FF_PIPELINE_ENABLED` | `false` | AI pipeline inference endpoints |
 | `FF_GBF_REPORT_ENABLED` | `false` | The GBF contribution report (`GET /api/reports/gbf`) |
 | `FF_SPECIESNET_ENABLED` | `false` | SpeciesNet detector+classifier step |
 | `FF_BIOCLIP_ENABLED` | `false` | BioCLIP secondary/zero-shot classifier step |
 | `FF_PER_CROP_CLASSIFY_ENABLED` | `false` | One AI observation per detection (not collapsed per image); requires the GPU (the ARQ worker on Azure, the REANNZ batch on AWS); see [04-AI-PIPELINE](./04-AI-PIPELINE.md) |
-| `FF_EDGE_REFLECT_ENABLED` | `false`¹ | Reflect the camera's on-device (Camera AI) EXIF predictions as `ai_origin='edge'` observations (¹ **on** for dev). See [dual-ai-production-rollout](../resources/dual-ai-production-rollout.md) |
 | `FF_MOTION_ROI_FALLBACK_ENABLED` | `false` | Motion-ROI crop fallback when SpeciesNet finds no bbox |
 | `FF_GEMINI_PRESENCE_ENABLED` | `false` | Gemini animal-presence step before SpeciesNet (one `animal`/`blank` row per frame, `source_model_version` = the Gemini model id, prompt v1 with its one-sentence description in `observation_comments`); needs `GEMINI_API_KEY`, tuned by `GEMINI_PRESENCE_MODEL` / `GEMINI_PRESENCE_VARIANT` / `GEMINI_PRESENCE_CONCURRENCY` (calls at once, 4). Set on the **worker** on Azure, in `/ww/<env>/` on AWS. See the [false-negatives report §6](../development%20reports/2026-09_false-negatives-and-vlm-audit/README.md) |
 | `FF_EVIDENCE_FUSION_ENABLED` | `false` | Evidence-fusion step, last in the pipeline: one `source_type='consensus'` row per frame (`evidence_fusion_v1`) from the SpeciesNet, Gemini and edge rows plus burst motion; tuned by `EVIDENCE_FUSION_THRESHOLD` (0.5) and `BURST_GAP_SECONDS` (10, shared with motion ROI and the contact sheet). Set on the **worker** on Azure, in `/ww/<env>/` on AWS. Design: [evidence-pipeline architecture](../development%20reports/2026-09_evidence-pipeline-architecture/README.md); results: [false-negatives report §6](../development%20reports/2026-09_false-negatives-and-vlm-audit/README.md) |

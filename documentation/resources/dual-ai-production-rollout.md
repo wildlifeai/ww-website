@@ -48,7 +48,7 @@ The two repos promote **differently**, and that asymmetry is why this is safe:
 
 - ✅ ww-backend `dual_ai_v0` migration merged (`observations.ai_origin`, `device_alert_rules`) — additive.
 - ✅ ww-website edge reflection (`domain/edge_reflection.py`) + 📟 Camera-AI badge merged.
-- ✅ `FF_EDGE_REFLECT_ENABLED=true` on dev (SSM `/ww/dev/`).
+- ✅ Reflection has no flag: `FF_EDGE_REFLECT_ENABLED` was on in dev and production and was deleted ([#563](https://github.com/wildlifeai/ww-website/issues/563)).
 - ✅ EXIF NUL-byte ingest fix (§6) — a production-blocker found during the dev demo.
 
 ---
@@ -111,17 +111,11 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
       NUL fix are on `main`; a `dev` to `main` release carries anything newer. Confirm
       `deploy-aws.yml` with target `prod` ran after it.
 - [ ] **4. Repeat this demo on staging** to validate end-to-end (§8) before prod.
-- [x] **5. Set the feature flag.** On in production: `FF_EDGE_REFLECT_ENABLED` in `/ww/prod/`
-      since the move to AWS on 2026-11-29, copied from the Azure API and worker (checked that
-      day). The firmware writes percentage scores (§4). On Azure, now the rollback, it was enabled
-      on **both** the prod API and worker:
-      - API: `az containerapp update -n <api> -g WW-AE --set-env-vars FF_EDGE_REFLECT_ENABLED=true`
-      - Worker: `az containerapp revision copy -n <worker> -g WW-AE --set-env-vars FF_EDGE_REFLECT_ENABLED=true`
-        (use `revision copy`, **not** `update` — a plain `--set-env-vars` on the worker has
-        blanked the KEDA scaler query before). Verify the scaler survived:
-        `az containerapp show -n <worker> -g WW-AE --query properties.template.scale`.
-      - Prefer moving the flag into the deploy env config so it survives future rolls,
-        rather than relying on manual `az`.
+- [x] **5. Set the feature flag.** On in production from the move to AWS on 2026-11-29, then
+      deleted with its "on" path kept
+      ([#563](https://github.com/wildlifeai/ww-website/issues/563)), so
+      reflection always runs. The firmware writes percentage scores (§4). The Azure rollback's
+      API and worker set `FF_EDGE_REFLECT_ENABLED=true` for the code they run.
 - [ ] **6. Frontend badge** ships with the app (no separate step).
 
 ---
@@ -139,8 +133,7 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
    target label at/above threshold) *beside* the `ai_origin='cloud'` SpeciesNet rows, and
    the annotation panel shows 📟 Camera AI next to ☁ Cloud AI.
 
-> Gotcha checklist if no edge rows appear: `FF_EDGE_REFLECT_ENABLED` in `/ww/<env>/`
-> (on the Azure rollback, on the **worker** as well as the API); the project has a `model_id` with a non-empty `label_map`;
+> Gotcha checklist if no edge rows appear: the project has a `model_id` with a non-empty `label_map`;
 > `media.exif_metadata.user_comment_fields` is populated (needs the §6 NUL fix);
 > the upload used `upload_to_drive=true` (otherwise nothing is persisted).
 
@@ -148,10 +141,12 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
 
 ## 9. Rollback
 
-- **Flag:** set `FF_EDGE_REFLECT_ENABLED=false` in `/ww/<env>/` and restart both functions
-  (on the Azure rollback, API + worker): reflection stops; no
-  edge rows are written. Existing edge rows are inert (they're normal `ai_reviewed`
-  observations and can be filtered by `ai_origin`).
+- **Code:** reflection has no flag since
+  [#563](https://github.com/wildlifeai/ww-website/issues/563). A project
+  with no model, or a model with an empty `label_map`, gets no edge rows; stopping it
+  everywhere means reverting the code.
+  Existing edge rows are inert (they're normal `ai_reviewed` observations and can be filtered
+  by `ai_origin`).
 - **Schema:** the additive column/table are harmless if unused; no rollback needed.
   Do **not** drop `ai_origin` while any edge rows exist.
 

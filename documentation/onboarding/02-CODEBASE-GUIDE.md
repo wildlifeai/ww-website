@@ -134,8 +134,8 @@ route whose flag is off answers `FEATURE_DISABLED`, #559): `auth` (demo session)
 (system-admin device list), `jobs`, `deployments`, `projects`, `exif`, `manifest`, `exports`,
 `reports` (the GBF report, `FF_GBF_REPORT_ENABLED`), `models`, `media`, `public_api`,
 `inaturalist` (`FF_INAT_ENABLED`), `uploads` (presigned S3 uploads), `label_checks` (a project's
-label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp` (the import,
-`FF_CAMTRAPDP_IMPORT_ENABLED`), `pipeline` (`FF_PIPELINE_ENABLED`), `brain`
+label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp` (the import),
+`pipeline` (`FF_PIPELINE_ENABLED`), `brain`
 (embeddings/clusters/UMAP/similarity, `FF_WILDLIFE_BRAIN_ENABLED`), `qa` (AI-vs-human agreement,
 `FF_ACTIVE_LEARNING_ENABLED`), `intelligence` (dataset health/alerts, `FF_INTELLIGENCE_ENABLED`),
 `worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), and

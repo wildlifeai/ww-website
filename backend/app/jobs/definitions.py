@@ -956,7 +956,7 @@ async def auto_annotate_deployments(
                 # Reflect the camera's own EXIF scores as edge observations before the
                 # pipeline, as the upload job does, so the Camera AI result exists when
                 # the cloud steps run and feeds the detection notifications below (#161).
-                # Self-gated on FF_EDGE_REFLECT_ENABLED; best-effort (never raises).
+                # Best-effort (never raises).
                 from app.domain.edge_reflection import reflect_edge_deployment
 
                 await reflect_edge_deployment(dep_id)

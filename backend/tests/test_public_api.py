@@ -241,7 +241,6 @@ def api(monkeypatch):
     for target in ("app.domain.public_api", "app.services.api_key", "app.jobs.store"):
         monkeypatch.setattr(f"{target}.create_service_client", db.client)
     monkeypatch.setattr(settings, "FF_PUBLIC_API_ENABLED", True)
-    monkeypatch.setattr(settings, "FF_CAMTRAPDP_EXPORT_ENABLED", True)
     monkeypatch.setattr(settings, "AZURE_STORAGE_CONNECTION_STRING", "UseDevelopmentStorage=true")
     enqueued = []
 
@@ -484,12 +483,6 @@ def test_export_starts_the_originals_job_for_the_keys_organisation(api):
 @pytest.mark.parametrize("project", [PROJECT_B, PROJECT_A_DELETED, _id(999)])
 def test_export_of_a_project_outside_the_organisation_is_not_found(api, project):
     assert api.call("POST", "/api/v1/export/camtrapdp", json={"project_id": project}).status_code == 404
-    assert api.enqueued == []
-
-
-def test_export_is_off_without_its_flag(api, monkeypatch):
-    monkeypatch.setattr(api.settings, "FF_CAMTRAPDP_EXPORT_ENABLED", False)
-    assert api.call("POST", "/api/v1/export/camtrapdp", json={"project_id": PROJECT_A}).status_code == 404
     assert api.enqueued == []
 
 

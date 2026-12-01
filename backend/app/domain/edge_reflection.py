@@ -10,10 +10,9 @@ background classes (e.g. ``not rat``). A target class predicts a taxon (an
 ``animal`` row with the class's taxon) or a type (``person`` → a ``human`` row
 with no taxon); the rules are LM-10 in ``domain/label_map.py``.
 
-Gated on ``FF_EDGE_REFLECT_ENABLED``: requires the ``observations.ai_origin``
-column (ww-backend migration ``dual_ai_v0``). Best-effort by design — a
-deployment with no project model, an unmapped label_map, or media without
-UserComment scores simply yields no edge rows.
+Requires the ``observations.ai_origin`` column (ww-backend migration
+``dual_ai_v0``). Best-effort by design: a deployment with no project model, an
+unmapped label_map, or media without UserComment scores simply yields no edge rows.
 """
 
 from __future__ import annotations
@@ -137,14 +136,9 @@ async def reflect_edge_deployment(deployment_id: str) -> int:
 
     Idempotent: prior ``ai_reviewed`` rows for this edge model version are
     replaced (same replace-don't-append contract as the SpeciesNet step —
-    human-reviewed rows are never touched). Returns rows created; 0 when the
-    flag is off or there is nothing to reflect.
+    human-reviewed rows are never touched). Returns rows created; 0 when there
+    is nothing to reflect.
     """
-    from app.config import settings
-
-    if not settings.FF_EDGE_REFLECT_ENABLED:
-        return 0
-
     from app.domain.pipeline import delete_superseded_ai_observations
 
     def _run() -> int:
