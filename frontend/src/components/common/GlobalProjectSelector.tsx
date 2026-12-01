@@ -23,9 +23,9 @@ export function GlobalProjectSelector() {
   const [query, setQuery] = useState('')
   const dropdownRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
-  // The menu renders in a body portal (fixed position) so it overlays the Leaflet map on the
-  // Insights page: an absolutely-positioned dropdown loses the stacking war to Leaflet's
-  // controls/panes (z-index up to 1000) and gets hidden behind the map.
+  // The menu renders in a body portal (fixed position), above everything on the page. The
+  // Leaflet map keeps its own layers (z-index up to 1000) inside it (DeploymentMap's
+  // `isolation: isolate`), so no page overlay is drawn under the map.
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   const navigate = useNavigate()
 

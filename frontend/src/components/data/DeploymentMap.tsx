@@ -223,7 +223,9 @@ export function DeploymentMap({ deployments, onSelectDeployment, selectedDeploym
   }
 
   return (
-    <div style={{ borderRadius: 'var(--radius)', overflow: 'hidden', border: '1px solid var(--border)' }}>
+    // `isolation: isolate` keeps Leaflet's own layers (z-index 400 to 1000) inside the map, so
+    // the upload dock (300), menus and drawers over the page are never drawn under it.
+    <div style={{ borderRadius: 'var(--radius)', overflow: 'hidden', border: '1px solid var(--border)', isolation: 'isolate' }}>
       {/* Strip the default white box/border Leaflet puts on divIcon markers */}
       <style>{`.ww-map-marker { background: none; border: none; }`}</style>
       <MapContainer
