@@ -27,8 +27,9 @@ classify) and the **Wildlife Brain** (DINOv3 embeddings → clustering → activ
 
 Lives in [`backend/app/domain/pipeline.py`](../../backend/app/domain/pipeline.py), triggered by
 `POST /api/pipeline/run` and **auto-run (async) at the end of every image upload** via
-`auto_annotate_deployments` (gated by `FF_ML_ENABLED` + `FF_PIPELINE_ENABLED`; the step set is
-built from the enabled per-step flags). Steps run in order:
+`auto_annotate_deployments` (the step set is built from the enabled per-step flags by
+`build_pipeline_steps`; a set with no model step, media prep alone, counts as no AI, and the upload
+makes its thumbnails in their own job). Steps run in order:
 
 | Step (`PipelineStepType`) | What it does | Flag |
 |---|---|---|

@@ -49,14 +49,12 @@ LOCAL_STORAGE: dict[str, str] = {
 }
 # AI off (Victor, 1 Dec 2026): every flag that starts a model run, whatever /ww/dev/ says, as
 # in-process jobs would run it on this machine. The pipeline steps (jobs/definitions.py,
-# build_pipeline_steps), the CamtrapDP import's AI run (FF_ML_ENABLED) and model training. A
+# build_pipeline_steps, which the CamtrapDP import's AI run reads too) and model training. A
 # developer turns one on by hand to test it. The Brain has no flag (#563): its embed skips a
 # process without the ML stack or HF_TOKEN (services/dinov3.py, unavailable_reason).
 LOCAL_AI_OFF: dict[str, str] = {
     name: "false"
     for name in (
-        "FF_ML_ENABLED",
-        "FF_PIPELINE_ENABLED",
         "FF_GEMINI_PRESENCE_ENABLED",
         "FF_SPECIESNET_ENABLED",
         "FF_BIOCLIP_ENABLED",

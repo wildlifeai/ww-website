@@ -246,9 +246,8 @@ The dev API is tagged **`ww-website-api-dev`** (distinct from the base `ww-websi
 base-only `docker compose up` can't clobber the ~10 GB ML image, which was the recurring cause of
 `No module named 'speciesnet'`.
 
-**Enable the flags** in `.env`: `FF_ML_ENABLED`, `FF_PIPELINE_ENABLED`, `FF_SPECIESNET_ENABLED`,
-`FF_BIOCLIP_ENABLED`, all off by default; the Wildlife Brain has no flag, and skips the embed
-without `HF_TOKEN`. What each does:
+**Enable the flags** in `.env`: `FF_SPECIESNET_ENABLED` and `FF_BIOCLIP_ENABLED`, both off by
+default; the Wildlife Brain has no flag, and skips the embed without `HF_TOKEN`. What each does:
 [the flag table](./documentation/onboarding/01-TECHNOLOGY-STACK.md#feature-flags).
 
 **Model weights download on the first inference** (SpeciesNet from Kaggle; BioCLIP + DINOv3 from

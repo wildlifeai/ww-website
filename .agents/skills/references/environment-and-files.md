@@ -102,7 +102,9 @@ How the accounts are laid out and how a person signs in:
   local-only setting goes in a developer's own `.env`, never in `/ww/dev/`. The `.env` ends with
   the script's `LOCAL_OVERRIDES` (local buffer, in-process jobs, the dev bucket as the archive,
   every flag that starts a model run `false`; a new such flag goes in `LOCAL_AI_OFF`, and a new
-  pipeline step's flag fails a test until it does), so a local backend's uploads need
+  pipeline step's flag fails a test until it does. A flag there is the local switch, so it stays
+  when dev and production both have it on, as `FF_SPECIESNET_ENABLED` did in #563), so a local
+  backend's uploads need
   `AWS_PROFILE` set in the shell that starts it; `.env` cannot
   set it, as pydantic-settings does not export to `os.environ`, where boto3 looks.
 * Deploying from a workstation, including the Windows ECR login trap: the "Setting up step 1"

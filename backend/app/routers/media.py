@@ -271,8 +271,6 @@ async def run_pipeline_selected(
     deployments. On AWS the job waits for the next REANNZ GPU batch.
     """
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_PIPELINE_ENABLED:
-        return feature_disabled(req_id, "The AI pipeline is disabled (FF_PIPELINE_ENABLED).")
     if not body.media_ids:
         return ApiResponse(
             error=ApiError(code="VALIDATION_ERROR", message="media_ids cannot be empty."),

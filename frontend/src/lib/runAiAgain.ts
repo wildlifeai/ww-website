@@ -26,7 +26,6 @@ export const AI_NOT_QUEUED = 'The AI run was not queued. Try again later.'
 export const AI_BUSY =
   'AI is already queued or running on a deployment of these photos. Try again when that job finishes: '
   + 'it shows in the banner above the photos and in Processing history.'
-const AI_OFF = 'The AI pipeline is turned off on this server.'
 
 /** The pipeline steps for the chosen models, in pipeline order. */
 export function aiRunSteps(models: readonly string[]): string[] {
@@ -43,7 +42,6 @@ export function aiRunQueued(photos: number): string {
 export function aiRunRefusal(err: unknown): string {
   const code = (err as { code?: string } | null)?.code
   if (code === 'PIPELINE_BUSY') return AI_BUSY
-  if (code === 'FEATURE_DISABLED') return AI_OFF
   return err instanceof Error && err.message ? err.message : AI_NOT_QUEUED
 }
 
