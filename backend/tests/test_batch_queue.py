@@ -410,6 +410,111 @@ async def test_claim_returns_none_when_the_queue_is_empty(monkeypatch):
     assert await batch_lease.claim() is None
 
 
+# ── a lease sized to the Slurm job's time left (#619) ────────────────
+
+
+@pytest.fixture
+def queue(leasing, monkeypatch):
+    """claim() over a queue built by ``add(photos, kind)``, oldest first, each job over a deployment of its own.
+
+    ``counted`` records the photo counts, ``read`` the deployments whose photos were read, ``patches``
+    the jobs written (``leasing``).
+    """
+    photos: dict[str, int] = {}
+    rows: list[dict] = []
+    counted: list[list[str]] = []
+    read: list[str] = []
+
+    def add(n: int, kind: str = "annotate") -> str:
+        dep, job = f"d{len(rows):07d}-0000-4000-8000-000000000000", f"a{len(rows):07d}-0000-4000-8000-000000000000"
+        name = "embed_deployments_job" if kind == "embed" else "annotate_deployments_job"
+        rows.append(_queued_row(job_id=job, kind=kind, name=name, minutes_ago=90 - len(rows), args=[[dep], "u1"]))
+        photos[dep] = n
+        return job
+
+    def media(svc, dep, steps, **kw):
+        read.append(dep)
+        return [{"id": f"{dep}-{i}", "deployment_id": dep, "file_path": "gdrive://x"} for i in range(photos[dep])]
+
+    async def crops(dep):
+        read.append(dep)
+        return [{"id": f"{dep}-{i}", "deployment_id": dep, "crop_url": "https://x"} for i in range(photos[dep])]
+
+    def count_media(deps):
+        counted.append(deps)
+        return sum(photos[d] for d in deps)
+
+    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: rows)
+    monkeypatch.setattr("app.domain.pipeline.fetch_pipeline_media", media)
+    monkeypatch.setattr("app.domain.wildlife_brain._fetch_crops", crops)
+    monkeypatch.setattr(batch_lease, "_count_media", count_media)
+    monkeypatch.setattr(settings, "BATCH_PART_MAX_PHOTOS", 40)
+    return SimpleNamespace(add=add, counted=counted, read=read, patches=leasing)
+
+
+def _deadline(seconds: float) -> datetime:
+    return datetime.now(timezone.utc) + timedelta(seconds=seconds)
+
+
+def _leased_jobs(manifest) -> list[str]:
+    return [j["job_id"] for j in (manifest or {}).get("jobs") or []]
+
+
+async def test_a_job_that_does_not_fit_before_the_deadline_stays_queued(queue):
+    """1 Dec 2026 on dev: a Slurm job submitted for 22 photos would have taken a 1,439-photo upload queued after it."""
+    small, upload, later = queue.add(22), queue.add(1439), queue.add(10)
+    manifest = await batch_lease.claim(slurm_job_id="77", deadline=_deadline(19 * 60))
+    assert _leased_jobs(manifest) == [small, later]  # a later job that fits still goes
+    assert upload not in {job_id for job_id, _, _ in queue.patches}  # left queued, untouched
+    assert len(queue.read) == 2  # and its photos never read
+
+
+async def test_without_a_deadline_the_lease_is_sized_by_photos_as_before(queue):
+    """An older GPU image sends no deadline: the same jobs and the same reads as before #619."""
+    jobs = [queue.add(22), queue.add(1439), queue.add(10)]
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77")) == jobs
+    assert queue.counted == []
+
+
+async def test_a_job_with_no_time_left_leases_nothing_and_reads_no_queue(queue, monkeypatch):
+    queue.add(1)
+    monkeypatch.setattr(batch_lease, "_batch_rows", MagicMock(side_effect=AssertionError("the queue was read")))
+    assert await batch_lease.claim(deadline=_deadline(batch_lease.LEASE_MARGIN_SECONDS - 1)) is None
+
+
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        [(22, "annotate")],
+        [(500, "annotate")],
+        [(500, "annotate")] * 3,  # the last part's ingest counts once, as the cron counts it
+        [(3000, "annotate")],
+        [(8000, "annotate")],  # past the 6-hour cap
+        [(500, "embed")],
+    ],
+)
+async def test_the_run_the_cron_sized_takes_the_whole_queue(queue, jobs):
+    """Up to half the --time's overhead may go on start-up before the first lease."""
+    ids = [queue.add(n, kind) for n, kind in jobs]
+    minutes = (await batch_lease.pending_summary())["time_limit_minutes"]
+    started = 4 * 60
+    assert _leased_jobs(await batch_lease.claim(deadline=_deadline(minutes * 60 - started))) == ids
+
+
+async def test_a_job_longer_than_any_run_waits_for_one_at_the_cap_and_goes_alone(queue):
+    huge, small = queue.add(8000), queue.add(10)
+    assert _leased_jobs(await batch_lease.claim(deadline=_deadline(60 * 60))) == [small]
+    capped = _deadline(batch_lease.TIME_LIMIT_MAX_MINUTES * 60 - 60)
+    assert _leased_jobs(await batch_lease.claim(deadline=capped)) == [huge]
+
+
+async def test_the_grouping_fits_the_time_the_cron_kept_for_it(queue):
+    """#572: the embed job an annotate job queues runs DINOv3 alone, budgeted at 1.2 s a crop, not 3 s."""
+    grouping = queue.add(1000, "embed")
+    kept = 1000 * batch_lease.EMBED_SECONDS_PER_PHOTO_BUDGET + batch_lease.LEASE_MARGIN_SECONDS + 30
+    assert _leased_jobs(await batch_lease.claim(deadline=_deadline(kept))) == [grouping]
+
+
 # ── the grouping a Slurm job's annotate job queues (#572) ────────────
 
 
@@ -426,7 +531,7 @@ def slurm_job(monkeypatch, tmp_path):
         log.append("jobs")
         return [r for r in rows if r["job_data"]["lease"]["slurm_job_id"] == slurm_job_id]
 
-    async def claim(max_photos=None, slurm_job_id="", paged=False):
+    async def claim(max_photos=None, slurm_job_id="", paged=False, deadline=None):
         log.append("queue")
 
     monkeypatch.setattr(batch_lease, "_slurm_job_rows", slurm_job_rows)
@@ -459,7 +564,7 @@ async def test_the_jobs_are_read_before_the_queue(slurm_job, monkeypatch):
     """A job finalised between the two reads has queued its grouping already, so the queue holds it."""
     grouping = {"lease_id": "L2", "jobs": [{"job_id": "the-grouping", "kind": "embed"}]}
 
-    async def claim(max_photos=None, slurm_job_id="", paged=False):
+    async def claim(max_photos=None, slurm_job_id="", paged=False, deadline=None):
         slurm_job.log.append("queue")
         return grouping
 
@@ -794,6 +899,23 @@ def test_lease_route_asks_for_pages_only_when_the_cluster_does(monkeypatch):
     client.post("/api/worker/lease", json={"slurm_job_id": "7"}, headers=auth)  # an image from before paging
     client.post("/api/worker/lease", json={"slurm_job_id": "8", "paged": True}, headers=auth)
     assert [c.kwargs["paged"] for c in claim.await_args_list] == [False, True]
+
+
+def test_lease_route_passes_the_deadline_and_serves_an_image_from_before_it(monkeypatch):
+    """#619: the Slurm job's end time, with its offset; a request without one leases as before."""
+    from app.main import app
+
+    monkeypatch.setattr(settings, "WORKER_TOKEN_SHA256", TOKEN_SHA)
+    claim = AsyncMock(return_value=None)
+    monkeypatch.setattr(batch_lease, "claim", claim)
+    monkeypatch.setattr(batch_lease, "awaiting_grouping", AsyncMock(return_value=[]))
+    client = TestClient(app)
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    body = {"slurm_job_id": "8", "paged": True}
+    assert client.post("/api/worker/lease", json={**body, "deadline": "2026-12-03T14:20:00+13:00"}, headers=auth).json() == {"lease_id": None}
+    assert client.post("/api/worker/lease", json=body, headers=auth).json() == {"lease_id": None}
+    assert client.post("/api/worker/lease", json={**body, "deadline": "2026-12-03T14:20:00"}, headers=auth).status_code == 422
+    assert [c.kwargs["deadline"] for c in claim.await_args_list] == [datetime(2026, 12, 3, 1, 20, tzinfo=timezone.utc), None]
 
 
 def test_items_route_serves_pages_and_maps_lease_errors(monkeypatch):

@@ -277,6 +277,23 @@ async def test_the_cluster_job_asks_again_while_the_api_says_a_grouping_may_foll
     assert len([p for p, _ in api.calls if p.endswith("/done")]) == 1 + len(then)
 
 
+@pytest.mark.parametrize(
+    ("value", "sent"),
+    [("2026-12-03T14:20:00+13:00", "2026-12-03T14:20:00+13:00"), ("", None), ("2026-12-03T14:20:00", None), ("Unknown", None)],
+)
+async def test_every_lease_request_carries_the_slurm_jobs_deadline(tmp_path, monkeypatch, value, sent):
+    """#619: ww_infer.sl passes the end time; one it could not read (no offset, squeue's "Unknown") is left out."""
+    monkeypatch.setenv("WW_JOB_DEADLINE", value)
+    photos = [{"media_id": m, "deployment_id": DEP, "path": f"/media/{m}"} for m in PHOTOS]
+    wait = {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": 0.01}
+    api = ScriptedApi([_manifest(photos), wait, {"lease_id": None}])
+
+    assert await batch_infer.run(api, tmp_path / "work", FAKES) == 1  # pyright: ignore[reportArgumentType]
+    requests = [b for p, b in api.calls if p == "/api/worker/lease"]
+    assert len(requests) == 3
+    assert all(r == {"slurm_job_id": "", "paged": True, **({"deadline": sent} if sent else {})} for r in requests)
+
+
 async def test_fetch_follows_the_apis_redirect_without_the_token():
     """An original too large for the API's answer comes from a presigned copy; the token stays with the API."""
     import httpx
