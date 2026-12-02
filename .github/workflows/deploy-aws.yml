@@ -51,18 +51,37 @@ jobs:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      # Tagged by the git tree of backend/, the build context, not by the commit: a deploy that
+      # leaves backend/ as it was (a frontend change, a promotion to prod of what dev runs) builds
+      # nothing and names the image the cluster already has, so the cluster pulls nothing (#624).
+      # A change to the build command below needs a change under backend/ to take effect.
       - id: tag
-        run: echo "image=ghcr.io/wildlifeai/ww-backend-gpu:${{ github.sha }}" >> "$GITHUB_OUTPUT"
+        run: |
+          IMAGE="ghcr.io/wildlifeai/ww-backend-gpu:tree-$(git rev-parse HEAD:backend | cut -c1-12)"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "$IMAGE" > /dev/null 2>&1; then
+            echo "$IMAGE exists: backend/ has not changed since it was built"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          fi
       # The GPU image is about 12 GB unpacked (torch with CUDA); the runner's preinstalled
       # toolchains leave too little room for it.
       - name: Make room for the GPU image
+        if: steps.tag.outputs.exists != 'true'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
+      # The layer cache on GHCR keeps the dependency layers' digests across builds, so a code
+      # change pushes, and the cluster downloads, only the app layer (backend/Dockerfile, worker).
+      # Without it every layer but Python's got a new digest at each build, 3.8 GB of them.
+      # The revision label names the commit that built the image.
       - name: Build and push the GPU image (public, no weights, no secrets)
+        if: steps.tag.outputs.exists != 'true'
         run: |
-          docker build --target gpu -t "${{ steps.tag.outputs.image }}" backend
-          docker push "${{ steps.tag.outputs.image }}"
+          docker buildx build --target gpu --push \
+            --label "org.opencontainers.image.revision=${{ github.sha }}" \
+            --cache-from type=registry,ref=ghcr.io/wildlifeai/ww-backend-gpu:buildcache \
+            --cache-to type=registry,ref=ghcr.io/wildlifeai/ww-backend-gpu:buildcache,mode=max \
+            -t "${{ steps.tag.outputs.image }}" backend
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}

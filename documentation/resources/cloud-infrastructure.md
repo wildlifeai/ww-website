@@ -323,11 +323,11 @@ organization's trusted access for AWS Account Management is on (since 2026-11-19
 | Project | `wildlife04955`, Wildlife Watcher's own, approved 2026-11-30: a preliminary allocation of 1,000 RSUs on Mahuika from the Commercial pool, 2026-11-30 to 2027-02-28, with 200 GB of project storage and 2,048 GB of scratch | A preliminary allocation tests whether the workflow suits the cluster; a sizing allocation of two to five months can follow, then a full one of up to 12 months. More time or disk is a request to support. Until the move ([#469](https://github.com/wildlifeai/ww-website/issues/469)), dev's batches ran under Spyfish's `wildlife03546`, and production's from 2026-11-29, which REANNZ approved that day |
 | Access | Victor's login, `victorav`, through OnDemand at https://ondemand.nesi.org.nz (Apps, then Mahuika Shell Access; Files to upload). SSH would be `login.hpc.nesi.org.nz` through the jump host `lander.hpc.nesi.org.nz` | REANNZ's rules for AI agents (from 2026-11-01): an agent never logs in on its own, so Victor runs every command |
 | Layout | `/nesi/project/wildlife04955/ww/`: `bin` (the scripts in `cluster/reannz/`), `sif`, `models`, `slurm_logs`, `logs`. Job scratch and the Apptainer cache under `/nesi/nobackup/wildlife04955/ww/` | nobackup deletes files untouched for 90 days |
-| Image | `ghcr.io/wildlifeai/ww-backend-gpu:<tag>`, public. The organization allows public packages since 2026-11-21, and `ww-website` has Write on the package | The cluster pulls with no credential; `deploy-aws.yml` pushes new tags |
+| Image | `ghcr.io/wildlifeai/ww-backend-gpu:tree-<12 hex>`, public, tagged by the git tree of `backend/` (`git rev-parse <commit>:backend`), with the layer cache under the tag `buildcache`. The organization allows public packages since 2026-11-21, and `ww-website` has Write on the package | The cluster pulls with no credential. A deploy that leaves `backend/` unchanged builds nothing and names the image the cluster has; a code change sends only the app layer, the cluster's cache holding the rest ([#624](https://github.com/wildlifeai/ww-website/issues/624)) |
 | Credentials | Only the lease token, `~/.config/ww/<env>.token`, mode 600; the API keeps its SHA-256 | No database or AWS key reaches the cluster |
 
 The cluster holds the cached weights (`hf` 7.3 GB, `kaggle` 0.5 GB), the SIFs `ww_pull.sl` keeps (the two
-newest; each environment runs the image its `/ww/<env>/GPU_IMAGE` names, which every `deploy-aws.yml` run sets to that commit's build and the next cron run pulls), and each environment's token and API
+newest; each environment runs the image its `/ww/<env>/GPU_IMAGE` names, which every `deploy-aws.yml` run sets to the build of that commit's `backend/` and the next cron run pulls when it is new), and each environment's token and API
 address (`~/.config/ww/dev.token` and `dev.api`, `prod.token` and `prod.api`). Since 2026-11-29 Victor's
 scrontab has one entry per environment, `ww-dev-cron` and `ww-prod-cron`, each at 12:00 and 17:00 New
 Zealand daylight time (`0 4,23` UTC); the login nodes allow no crontab ([setup](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand)).
@@ -337,7 +337,8 @@ until [#572](https://github.com/wildlifeai/ww-website/issues/572): the GPU job n
 queued and runs it too ([contract](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)).
 
 ### How to keep REANNZ clean
-- `ww_pull.sl` keeps the two newest SIFs and deletes older ones.
+- `ww_pull.sl` keeps the two newest SIFs and deletes older ones, and empties the Apptainer cache
+  (`/nesi/nobackup/wildlife04955/ww/apptainer-cache`) when it passes its cap.
 - Weights are cached once per model version with `ww_cache_models.sh`; re-run it after a model
   change and delete the old version's folder by hand.
 

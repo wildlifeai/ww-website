@@ -1,8 +1,9 @@
-# Stages: base (lean deps) → api (DEPLOYED, lean uvicorn API) | dev (base+ML+reload) | worker (base+ML, ARQ)
-# | lambda (base+CPU clustering, Lambda Web Adapter; AWS) | gpu (worker, batch_infer; REANNZ).
+# Stages: deps (lean deps, no app) → base (deps+app) → api (DEPLOYED, lean uvicorn API)
+# | dev (base+ML+reload) | lambda (base+CPU clustering, Lambda Web Adapter; AWS);
+# deps → worker (deps+ML, then app; ARQ) → gpu (worker, batch_infer; REANNZ).
 # The deployed API is the `api` stage — build it with `--target api`. The `worker`
 # stage runs the ARQ GPU worker (`arq …`) and serves no HTTP; never deploy it as the API.
-FROM python:3.11-slim AS base
+FROM python:3.11-slim AS deps
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential && rm -rf /var/lib/apt/lists/*
@@ -10,6 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+FROM deps AS base
 COPY app/ ./app/
 
 EXPOSE 8000
@@ -29,18 +32,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
-# --- Embedding worker target (base + heavy ML; GPU at runtime) ---
+# --- Embedding worker target (deps + heavy ML, then the app; GPU at runtime) ---
 # Runs the ARQ worker that processes embedding/inference jobs off the lean API.
 # Activating offload also requires Redis + switching enqueue to ARQ (see jobs/worker.py).
-FROM base AS worker
+# The app is copied last, so a code change rebuilds only that small layer: with the build cache
+# in deploy-aws.yml, the torch and CUDA layers keep their digests and the cluster, which caches
+# layers by digest (cluster/reannz/ww_pull.sl), downloads them once (#624).
+FROM deps AS worker
 # requirements-ml.txt includes requirements-lambda.txt (-r), so both files are copied.
 COPY requirements-ml.txt requirements-lambda.txt ./
 RUN pip install --no-cache-dir -r requirements-ml.txt
-# OpenCV system libs (see dev target) — required for speciesnet/yolov5 inference.
+# OpenCV system libs (see dev target), required for speciesnet/yolov5 inference.
 # After pip so it doesn't invalidate the ML pip layer cache.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 libxcb1 \
     && rm -rf /var/lib/apt/lists/*
+COPY app/ ./app/
 CMD ["arq", "app.jobs.worker.WorkerSettings"]
 
 # --- Lambda target (AWS, WORKER_BACKEND=lambda): the api and cpu functions -----------
