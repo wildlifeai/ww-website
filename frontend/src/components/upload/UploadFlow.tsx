@@ -9,7 +9,8 @@
  * Only projects the user can write to take uploads (decision 1 of the 2026-10
  * UI audit: viewers are read-only). The deployment read is scoped to those
  * projects and paged; a frame whose deployment the user can only view is
- * named in "Where these photos will go" and left out of the upload.
+ * named in "Where these photos will go" and left out of the upload, with the
+ * signed-in account and the way out under the list (#621).
  *
  * Clicking "Upload" hands the files to UploadContext.startUpload, which owns
  * the batch loop and the ProgressDock, then lands the user on Annotations
@@ -32,14 +33,15 @@ import { useDragAndDrop } from '../../hooks/useDragAndDrop'
 import { apiClient } from '../../lib/apiClient'
 import { UnassignedTriage } from './UnassignedTriage'
 import {
-  BREAKDOWN_SHOWN, buildSessions, cardFolderOf, fileIndicesWithStatus, foldBreakdown, resolutionBreakdown,
-  selectForUpload, unresolvedFileIndices, uploadButtonState, withoutTestPhotos,
+  accessNote, BREAKDOWN_SHOWN, buildSessions, cardFolderOf, fileIndicesWithStatus, foldBreakdown, photoCountsByKey,
+  resolutionBreakdown, selectForUpload, unresolvedFileIndices, uploadButtonState, withoutTestPhotos,
 } from './unassignedSessions'
 import type { ClaimVerdict, ResolutionStatus } from './unassignedSessions'
 import { readCameraExif } from '../../lib/exifDeploymentId'
 import { supabase } from '../../config/supabase'
 import { fetchDeploymentsInProjects } from '../../lib/uploadTargets'
 import { useUploadStore, type UploadDeployment, type PendingUpload } from '../../contexts/UploadContext'
+import { useAuth } from '../../hooks/useAuth'
 import { useProjectSelection } from '../../hooks/useProjectSelection'
 import { PROJECT_ROLES_KEY, useProjectRoles } from '../../hooks/useProjectRoles'
 import { useCamtrapImport } from '../../hooks/useCamtrapImport'
@@ -78,6 +80,7 @@ function isUploadableImage(f: File): boolean {
 
 export function UploadFlow() {
   const { startUpload, phase } = useUploadStore()
+  const { user } = useAuth()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
@@ -246,6 +249,7 @@ export function UploadFlow() {
       try {
         const res = await apiClient.post('/api/deployments/validate', {
           deployment_ids: unknown,
+          photo_counts: photoCountsByKey(kept, keptPaths, ids),
         })
         if (selectionRef.current !== token) return
         // /validate returns the {prefix: status} map inside the standard {data,...}
@@ -399,6 +403,7 @@ export function UploadFlow() {
   const sendable = files.length - blockedIndices.length
   const { disabled: uploadDisabled, label: uploadLabel } = uploadButtonState({ reading, listSettled, sending, sendable })
   const shownRows = showAllRows ? breakdown : foldBreakdown(breakdown)
+  const signedInNote = accessNote(breakdown, user?.email)
 
   const testPhotosNote = testPhotosSkipped > 0 && (
     <div className="upload-note" role="status">
@@ -534,6 +539,7 @@ export function UploadFlow() {
                   {showAllRows ? 'Show fewer' : `Show all ${breakdown.length}`}
                 </button>
               )}
+              {signedInNote && <p className="upload-breakdown-note">{signedInNote}</p>}
             </div>
           )}
 

@@ -302,6 +302,27 @@ export function fileIndicesWithStatus(
   return out
 }
 
+/**
+ * The line under the breakdown when photos are left out because the signed-in account cannot
+ * upload to their project (`read_only` or `no_access`), else null: which account, and the way out
+ * (#621). Why, and how to switch, is in the uploading-photos guide.
+ */
+export function accessNote(rows: ResolutionRow[], email: string | null | undefined): string | null {
+  if (!rows.some((r) => r.status === 'read_only' || r.status === 'no_access')) return null
+  const next = 'Switch account, or ask a project admin to make you a member.'
+  return email ? `Signed in as ${email}. ${next}` : next
+}
+
+/** Photos per claim key, which the server counts in its log line of photos skipped for access (#621). */
+export function photoCountsByKey(files: File[], filePaths: string[], exifIds: (string | null)[]): Record<string, number> {
+  const counts: Record<string, number> = {}
+  files.forEach((f, i) => {
+    const key = claimKey(fileClaim(f, filePaths[i], exifIds[i]))
+    if (key) counts[key] = (counts[key] ?? 0) + 1
+  })
+  return counts
+}
+
 /** The name a new deployment made from a session starts with: the camera's id, else the card folder, else the date. */
 export function defaultDeploymentName(session: TriageSession): string {
   if (session.exifDeploymentId) return `Camera deployment ${session.exifDeploymentId.slice(0, 8)}`

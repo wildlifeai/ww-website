@@ -206,3 +206,81 @@ def test_create_deployment_rejects_a_non_uuid_id(verified_client, monkeypatch):
     monkeypatch.setattr("app.routers.deployments.assert_write", AsyncMock(return_value=None))
     resp = verified_client.post("/api/deployments", json={"project_id": "proj-1", "name": "Bench", "id": "E10F7C43"})
     assert resp.status_code == 400
+
+
+# ── POST /api/deployments/validate: the skipped-for-access log line (#621) ───
+
+NOT_IN = "51cc8fba-0000-4000-8000-000000000002"
+VIEWS = "77aa0000-0000-4000-8000-000000000001"
+
+
+class _Deployments:
+    """The deployments table seen by one client: answers the id list and the prefix range."""
+
+    def __init__(self, ids):
+        self.ids, self.lo = ids, ""
+        self.keep = lambda _i: True
+
+    def select(self, *_):
+        return self
+
+    def in_(self, _col, values):
+        self.keep = lambda i: i in values
+        return self
+
+    def gte(self, _col, lo):
+        self.lo = lo
+        return self
+
+    def lte(self, _col, hi):
+        self.keep = lambda i: self.lo <= i <= hi
+        return self
+
+    def limit(self, _n):
+        return self
+
+    def execute(self):
+        return _Result([{"id": i} for i in self.ids if self.keep(i)])
+
+
+def _validate(monkeypatch, ids, photo_counts):
+    import asyncio
+
+    from app.routers.deployments import ValidateDeploymentsRequest, validate_deployments
+
+    admin, user_client = MagicMock(), MagicMock()
+    admin.table.side_effect = lambda _name: _Deployments([NOT_IN, VIEWS])
+    user_client.table.side_effect = lambda _name: _Deployments([VIEWS])
+    monkeypatch.setattr("app.routers.deployments.create_service_client", lambda: admin)
+    body = ValidateDeploymentsRequest(deployment_ids=ids, photo_counts=photo_counts)
+    return asyncio.run(validate_deployments(body, user=MagicMock(id="user-1"), user_client=user_client))
+
+
+def test_validate_logs_the_photos_it_will_skip_for_access(monkeypatch):
+    """One line per selection, by claim key: an EXIF id and its card folder count once."""
+    from structlog.testing import capture_logs
+
+    missing = "ceb77c85-08bd-4868-8b3a-0f0dd4fad62b"
+    with capture_logs() as logs:
+        resp = _validate(monkeypatch, [NOT_IN, "51CC8FBA", VIEWS, missing], {"51CC8FBA": 1439, "77AA0000": 3})
+    assert resp.data == {NOT_IN: "no_access", "51CC8FBA": "no_access", VIEWS: "valid", missing: "not_found"}
+    (line,) = [e for e in logs if e["event"] == "upload_skipped_for_access"]
+    assert line["user_id"] == "user-1"
+    assert line["no_access"] == {"51CC8FBA": 1439}
+    assert line["view_only"] == {"77AA0000": 3}
+
+
+def test_validate_logs_nothing_when_no_photo_is_skipped(monkeypatch):
+    from structlog.testing import capture_logs
+
+    with capture_logs() as logs:
+        resp = _validate(monkeypatch, ["ceb77c85-08bd-4868-8b3a-0f0dd4fad62b"], {})
+    assert resp.data == {"ceb77c85-08bd-4868-8b3a-0f0dd4fad62b": "not_found"}
+    assert not [e for e in logs if e["event"] == "upload_skipped_for_access"]
+
+
+def test_skipped_for_access_without_photo_counts():
+    """An older page sends no counts: the deployments are still logged."""
+    from app.routers.deployments import skipped_for_access
+
+    assert skipped_for_access({NOT_IN: "no_access"}, {}) == {"no_access": {"51CC8FBA": None}, "view_only": {}}

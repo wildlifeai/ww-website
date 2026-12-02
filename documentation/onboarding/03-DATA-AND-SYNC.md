@@ -235,7 +235,9 @@ where creating its deployment collided with the row the list was about to show.
    1,000-row cap (`lib/uploadTargets.ts`). A claim that matches none of them and that
    `/api/deployments/validate` calls `valid` is in a project the user only views (`read_only`); those
    frames and the `no_access` ones are named in "Where these photos will go" as skipped, never
-   offered in triage and never sent.
+   offered in triage and never sent. A line under the list names the signed-in account and the way
+   out (`accessNote`, ww-website#621), and `/validate` logs the skipped photo counts
+   (`upload_skipped_for_access`, see the [API reference](../resources/api-reference.md)).
 2. **Triage of unassigned photos** (`UnassignedTriage`). Files that resolve to no deployment are
    grouped into **capture sessions** — same EXIF id, else same card folder, gaps under 6 h
    (`unassignedSessions.ts`) — and shown with sample thumbnails, time-span stats and, when the
