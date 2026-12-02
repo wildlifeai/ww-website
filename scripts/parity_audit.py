@@ -3,7 +3,7 @@
 
 Three silent parity gaps reached production in two days (26 Jul 2026):
 missing media RLS predicate, missing GOOGLE_DRIVE_* config, missing
-FF_MEDIA_REGISTRY_ENABLED + media-renditions bucket. Each was invisible
+Media Registry flag + media-renditions bucket. Each was invisible
 until a user hit it. This script diffs the surfaces those gaps lived on:
 
   1. Settings: the parameters under /ww/dev/ and /ww/prod/ in SSM, by

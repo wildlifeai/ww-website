@@ -336,12 +336,11 @@ async def test_pending_gate(monkeypatch, photos, minutes, submit):
 
 async def test_the_time_limit_leaves_room_for_the_grouping(monkeypatch):
     """#572: the grouping an annotate job queues runs in the same Slurm job."""
-    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: [_queued_row()])
     monkeypatch.setattr(batch_lease, "_count_media", lambda deps: 300)
     monkeypatch.setattr(settings, "BATCH_PART_MAX_PHOTOS", 40)
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", False)
-    alone = (await batch_lease.pending_summary())["time_limit_minutes"]
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", True)
+    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: [_queued_row(kind="embed", name="embed_deployments_job")])
+    alone = (await batch_lease.pending_summary())["time_limit_minutes"]  # a grouping queues nothing more
+    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: [_queued_row()])
     grouped = (await batch_lease.pending_summary())["time_limit_minutes"]
     # 300 photos at 3 s; then a 40-photo part's ingest at 12 s and DINOv3 on 300 photos at 1.2 s.
     assert (alone, grouped) == (10 + 15, 10 + 15 + 8 + 6)
@@ -419,7 +418,6 @@ def slurm_job(monkeypatch, tmp_path):
     """An annotate job leased in Slurm job 77 and reported done; ``rows`` are its processing jobs, ``log`` the reads."""
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
     monkeypatch.setattr(settings, "LOCAL_OBJECT_STORE_DIR", str(tmp_path))
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", True)
     dispatch = _queued_row()["job_data"]["dispatch"]
     rows = [{"id": JOB, "job_data": {"lease": {"id": "L1", "slurm_job_id": "77"}, "dispatch": dispatch}}]
     log: list[str] = []
@@ -445,17 +443,15 @@ async def test_the_lease_says_ask_again_until_the_annotate_job_is_finalised(slur
     assert await batch_lease.lease_answer(slurm_job_id="77", paged=True) == {"lease_id": None}
 
 
-@pytest.mark.parametrize("case", ["another slurm job", "no slurm job", "not reported done", "an embed job", "brain off"])
-async def test_the_lease_answers_a_bare_null_when_nothing_more_can_come(slurm_job, monkeypatch, case):
+@pytest.mark.parametrize("case", ["another slurm job", "no slurm job", "not reported done", "an embed job"])
+async def test_the_lease_answers_a_bare_null_when_nothing_more_can_come(slurm_job, case):
     slurm_id = {"another slurm job": "78", "no slurm job": ""}.get(case, "77")
     if case == "not reported done":  # a lease the heartbeat cancelled: the reaper requeues or fails the job
         slurm_job.done.unlink()
     if case == "an embed job":
         slurm_job.dispatch["kind"] = "embed"
-    if case == "brain off":
-        monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", False)
     assert await batch_lease.lease_answer(slurm_job_id=slurm_id, paged=True) == {"lease_id": None}
-    if case in ("no slurm job", "brain off"):
+    if case == "no slurm job":
         assert slurm_job.log == ["queue"]
 
 

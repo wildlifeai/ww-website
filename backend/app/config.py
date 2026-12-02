@@ -50,14 +50,8 @@ class Settings(BaseSettings):
 
     # ── Feature Flags ────────────────────────────────────────────────
     FF_INAT_ENABLED: bool = Field(False)
-    FF_ML_ENABLED: bool = Field(False)
     FF_PUBLIC_API_ENABLED: bool = Field(False, description="Enable the public API (/api/v1/*) and its key management")
     PUBLIC_API_RATE_LIMIT_PER_MINUTE: int = Field(60, ge=1, description="Calls a minute one API key may make to the /api/v1 data endpoints")
-    FF_CAMTRAPDP_IMPORT_ENABLED: bool = Field(True, description="Enable CamtrapDP package import endpoint")
-    FF_CAMTRAPDP_EXPORT_ENABLED: bool = Field(
-        True,
-        description="POST /api/exports/camtrapdp starts the export job with the original photos (#328). Off: FEATURE_DISABLED",
-    )
     CAMTRAPDP_EXPORT_CONTAINER: str = Field(
         "camtrapdp-exports",
         description="Private Azure Blob container, in AZURE_STORAGE_CONNECTION_STRING's account, the export ZIPs go to",
@@ -67,7 +61,6 @@ class Settings(BaseSettings):
         ge=1,
         description="Largest export ZIP, spooled on the job's local disk, then uploaded to Azure Blob in blocks",
     )
-    FF_PIPELINE_ENABLED: bool = Field(False, description="Enable AI pipeline inference endpoints")
     FF_GBF_REPORT_ENABLED: bool = Field(False, description="GET /api/reports/gbf, the GBF contribution report (#371). Off: FEATURE_DISABLED")
 
     # ── v4 Wildlife Brain feature flags ──────────────────────────────
@@ -82,21 +75,6 @@ class Settings(BaseSettings):
     )
     FF_BIOCLIP_ENABLED: bool = Field(False, description="Enable the BioCLIP secondary/zero-shot classifier pipeline step")
     FF_PER_CROP_CLASSIFY_ENABLED: bool = Field(False, description="One AI observation per detection (not collapsed per image)")
-    FF_EDGE_REFLECT_ENABLED: bool = Field(
-        False,
-        description=(
-            "Reflect on-device (edge) model EXIF scores as ai_origin='edge' observations beside the "
-            "cloud pipeline's — requires the ww-backend observations.ai_origin column (dual_ai_v0)"
-        ),
-    )
-    FF_WILDLIFE_BRAIN_ENABLED: bool = Field(
-        True,
-        description=(
-            "Enable DINOv3 embedding / clustering / similarity endpoints and the embed step after the pipeline. "
-            "On by default (#344); a process that can't embed (no ML stack, HF_TOKEN or GPU) skips the step"
-        ),
-    )
-    FF_MEDIA_REGISTRY_ENABLED: bool = Field(False, description="Enable Media Registry thumbnails/crops + resolve endpoints")
     FF_ACTIVE_LEARNING_ENABLED: bool = Field(False, description="Enable active-learning review queue scoring")
     FF_INTELLIGENCE_ENABLED: bool = Field(False, description="Enable conservation intelligence endpoints (health, alerts, shift)")
     FF_LABEL_CHECKS_ENABLED: bool = Field(
@@ -198,6 +176,14 @@ class Settings(BaseSettings):
         ge=1,
         le=32,
         description="Gemini presence calls in flight at once in one step run ('single' and 'contact_sheet'); 1 is one at a time (#531)",
+    )
+    GEMINI_PRESENCE_RESERVE_SECONDS: int = Field(
+        120,
+        ge=0,
+        description=(
+            "Under a deadline (a Lambda invocation's), the step sends no call or retry this close to it, and a call in flight "
+            "ends by then, so the steps after it and the writes finish in time; its photos left unasked are logged (#531)"
+        ),
     )
 
     # ── SpeciesNet box filters (beside the run's confidence_threshold) ──
@@ -340,6 +326,13 @@ class Settings(BaseSettings):
     BATCH_CRON_INTERVAL_MINUTES: int = Field(
         240, ge=0, description="How often the REANNZ cron asks for work, added to the wait the UI states; must match ww_cron.sh's crontab"
     )
+    BATCH_CRON_UTC_TIMES: str = Field(
+        "04:00,23:00",
+        description=(
+            "When the REANNZ cron asks for work, UTC HH:MM, comma-separated; must match ww_cron.sh's scrontab "
+            "(12:00 and 17:00 NZ daylight time). The UI counts down to the next run; empty = it states the usual wait"
+        ),
+    )
     BATCH_MAX_QUEUE_HOURS: int = Field(24, ge=1, description="The reaper spares a queued batch job this long, instead of 60 minutes")
     BATCH_LEASE_MINUTES: int = Field(30, ge=5, description="A lease with no heartbeat for this long is requeued, then failed")
     BATCH_MAX_ATTEMPTS: int = Field(
@@ -350,6 +343,22 @@ class Settings(BaseSettings):
         40, ge=1, description="Photos per results part: one Lambda call ingests a part, at up to 12 s a photo with Gemini presence (#531)"
     )
     WW_LAMBDA_ROLE: Literal["", "api", "cpu"] = Field("", description="Set by the SAM template: which Lambda function this process is")
+    CPU_FUNCTION_TIMEOUT_SECONDS: int = Field(
+        900,
+        ge=1,
+        description=(
+            "The cpu function's Timeout, set by the SAM template from the parameter that sets it: no ingest outlives it, "
+            "so the tick reads a part's try started longer ago, plus its lock's TTL, as stopped (#531)"
+        ),
+    )
+    CPU_EVENT_MAX_AGE_SECONDS: int = Field(
+        21600,
+        ge=60,
+        description=(
+            "The cpu function's MaximumEventAgeInSeconds, set by the SAM template from the parameter that sets it: an event "
+            "not run by then is dropped, so the tick queues again a part whose event never started and is older (#531)"
+        ),
+    )
 
     # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3, older ones in Drive) ──
     SUPABASE_MEDIA_BUCKET: str = Field(
@@ -408,11 +417,6 @@ class Settings(BaseSettings):
         if self.ARCHIVE_BACKEND == "s3":
             return bool(self.S3_BUCKET)
         return self.GOOGLE_DRIVE_ENABLED
-
-    @property
-    def camtrapdp_export_enabled(self) -> bool:
-        """The export with the original photos is on, and the object store can hold its ZIPs."""
-        return self.FF_CAMTRAPDP_EXPORT_ENABLED and self.object_store_configured
 
     @property
     def export_link_signed(self) -> bool:

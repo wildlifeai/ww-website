@@ -44,7 +44,7 @@ DEV = {
     "/ww/dev/DEMO_PASSWORD": "pa$s w#rd",
     "/ww/dev/GOOGLE_SERVICE_ACCOUNT_JSON": SA_JSON,
     "/ww/dev/FF_INAT_ENABLED": "true",
-    "/ww/dev/FF_ML_ENABLED": "true",
+    "/ww/dev/FF_BIOCLIP_ENABLED": "true",
     "/ww/dev/BATCH_CRON_INTERVAL_MINUTES": "240",
 }
 PROD = {
@@ -53,7 +53,7 @@ PROD = {
     "/ww/prod/SUPABASE_SERVICE_ROLE_KEY": "eyJprod.service-secret.sig",
     "/ww/prod/DEMO_PASSWORD": "pa$s w#rd",
     "/ww/prod/GOOGLE_SERVICE_ACCOUNT_JSON": SA_JSON,
-    "/ww/prod/FF_ML_ENABLED": "true",
+    "/ww/prod/FF_BIOCLIP_ENABLED": "true",
     "/ww/prod/BATCH_CRON_INTERVAL_MINUTES": "1140",
     "/ww/prod/ALLOWED_ORIGINS": "https://wildlifewatcher.ai",
 }
@@ -164,8 +164,8 @@ def test_fetch_writes_dev_settings_only_and_prints_no_value(aws, tmp_path, capsy
     dest = tmp_path / ".env"
     assert ssm_env.fetch_env(dest, "ww-dev", "ap-southeast-6") == 0
     out, err = capsys.readouterr()
-    assert f"{dest} written: 7 variables from /ww/dev/ (profile ww-dev) and 13 local overrides" in out
-    assert "  FF_ML_ENABLED: /ww/dev/'s value replaced by the local override FF_ML_ENABLED=false\n" in out
+    assert f"{dest} written: 7 variables from /ww/dev/ (profile ww-dev) and {len(ssm_env.LOCAL_OVERRIDES)} local overrides" in out
+    assert "  FF_BIOCLIP_ENABLED: /ww/dev/'s value replaced by the local override FF_BIOCLIP_ENABLED=false\n" in out
     _no_secret_in(out + err)
     assert "warning" not in err
     raw = dest.read_bytes()
@@ -173,7 +173,7 @@ def test_fetch_writes_dev_settings_only_and_prints_no_value(aws, tmp_path, capsy
     parsed = dotenv_values(dest)
     assert parsed["SUPABASE_SERVICE_ROLE_KEY"] == "eyJdev.service-secret.sig"
     assert "ALLOWED_ORIGINS" not in parsed  # production's only
-    assert (parsed["FF_ML_ENABLED"], parsed["FF_INAT_ENABLED"]) == ("false", "true")  # only the AI is turned off
+    assert (parsed["FF_BIOCLIP_ENABLED"], parsed["FF_INAT_ENABLED"]) == ("false", "true")  # only the AI is turned off
     assert [profile for _, profile in aws.calls] == ["ww-dev"]
     if os.name == "posix":
         assert dest.stat().st_mode & 0o777 == 0o600
@@ -206,16 +206,16 @@ def test_fetch_with_an_empty_path_says_which_profile(monkeypatch, tmp_path):
 
 
 def test_local_overrides_follow_the_fetched_settings_and_win_over_one_of_the_same_name():
-    values = {"SUPABASE_URL": "https://dev", "OBJECT_STORE_BACKEND": "s3", "FF_ML_ENABLED": "true"}
+    values = {"SUPABASE_URL": "https://dev", "OBJECT_STORE_BACKEND": "s3", "FF_BIOCLIP_ENABLED": "true"}
     text = ssm_env.dotenv_text(values, "/ww/dev/", "my-dev")
     fetched, local = text.split("\n\n# Local overrides")
     assert "OBJECT_STORE_BACKEND" not in fetched and text.count("OBJECT_STORE_BACKEND=") == 1
-    assert "FF_ML_ENABLED" not in fetched and text.count("FF_ML_ENABLED=") == 1
+    assert "FF_BIOCLIP_ENABLED" not in fetched and text.count("FF_BIOCLIP_ENABLED=") == 1
     assert "# The AI is off here: set a flag to true by hand to test it" in local
     assert "AWS_PROFILE=my-dev set in its shell" in local
     parsed = dotenv_values(stream=StringIO(text))
     assert {k: parsed[k] for k in ssm_env.LOCAL_OVERRIDES} == ssm_env.LOCAL_OVERRIDES
-    assert parsed["OBJECT_STORE_BACKEND"] == "local" and parsed["FF_ML_ENABLED"] == "false"
+    assert parsed["OBJECT_STORE_BACKEND"] == "local" and parsed["FF_BIOCLIP_ENABLED"] == "false"
     assert not [k for k in parsed if k.startswith("VITE_")]  # vite.config.ts maps SUPABASE_* itself
 
 
@@ -233,7 +233,7 @@ def test_local_overrides_name_real_settings_and_every_pipeline_step_flag():
 
     assert set(ssm_env.LOCAL_OVERRIDES) <= set(Settings.model_fields)
     step_flags = set(re.findall(r"settings\.(FF_\w+)", inspect.getsource(build_pipeline_steps)))
-    assert step_flags - {"FF_MEDIA_REGISTRY_ENABLED"} <= set(ssm_env.LOCAL_AI_OFF)  # renditions, not a model
+    assert step_flags <= set(ssm_env.LOCAL_AI_OFF)
     assert set(ssm_env.LOCAL_AI_OFF.values()) == {"false"}
 
 
@@ -250,7 +250,7 @@ def test_a_backend_reading_the_written_env_can_store_an_upload(aws, tmp_path, mo
     assert local.object_store_configured and local.archive_enabled and not local.gpu_offload_configured
     assert (local.OBJECT_STORE_BACKEND, local.ARCHIVE_BACKEND, local.WORKER_BACKEND) == ("local", "s3", "local")
     assert (local.S3_BUCKET, local.S3_REGION) == ("wildlifewatcher-dev-media", "ap-southeast-6")
-    assert not any(getattr(local, flag) for flag in ssm_env.LOCAL_AI_OFF)  # FF_WILDLIFE_BRAIN_ENABLED defaults on
+    assert not any(getattr(local, flag) for flag in ssm_env.LOCAL_AI_OFF)
 
 
 def test_fetch_warns_when_dev_lacks_a_supabase_setting(monkeypatch, tmp_path, capsys):

@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import { useUmapCoords, type UmapPoint } from '../hooks/useBrain'
-import { FeatureOff } from '../components/common/FeatureOff'
-import { isFeatureDisabled } from '../lib/featureFlags'
 
 const PALETTE = ['#5cdb7a', '#3dcfb8', '#5b9cf6', '#a882f5', '#e87abd', '#e8b84b', '#e87054', '#8effa8', '#82c8f5', '#f5a3d0']
 const W = 900
@@ -98,7 +96,6 @@ export function UmapExplorerPage() {
   const clusterCount = useMemo(() => new Set(points.filter((p) => !p.is_outlier).map((p) => p.cluster_id)).size, [points])
 
   if (isLoading) return <div style={{ padding: '2rem' }}>Loading embedding map…</div>
-  if (isFeatureDisabled(error)) return <FeatureOff backTo={photosUrl} backLabel="Back to the photos" />
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', color: 'var(--text-color)' }}>

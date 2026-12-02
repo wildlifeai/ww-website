@@ -4,9 +4,8 @@
 
 POST /api/exports/camtrapdp → starts the CamtrapDP export job (#328), returns {job_id}.
 Poll it with GET /api/jobs/{id}; its result_url is the signed download link.
-Gated by ``FF_CAMTRAPDP_EXPORT_ENABLED``, and needs a configured object store for the ZIPs
-(``settings.object_store_configured``): without either, the endpoint answers FEATURE_DISABLED and the website falls back to the
-metadata-only package.
+Needs a configured object store for the ZIPs (``settings.object_store_configured``): without one,
+the endpoint answers FEATURE_DISABLED and the website falls back to the metadata-only package.
 
 GET /api/exports/camtrapdp/{job_id}/download → that link on S3 once EXPORT_LINK_SECRET is set (#462),
 opened without a sign-in: a redirect to a fresh presigned GET of the ZIP.
@@ -45,8 +44,8 @@ async def start_camtrapdp_export(
     check decides. The 404 here only saves a job for a project in another organisation.
     """
     meta = ApiMeta(request_id=getattr(request.state, "request_id", None))
-    if not settings.camtrapdp_export_enabled:
-        return feature_disabled(meta.request_id, "CamtrapDP export is disabled (FF_CAMTRAPDP_EXPORT_ENABLED, or no object store for its ZIPs).")
+    if not settings.object_store_configured:
+        return feature_disabled(meta.request_id, "CamtrapDP export is disabled: this server has no object store for its ZIPs.")
 
     project_id = str(body.project_id)
     await assert_access(user.id, project_id=project_id)

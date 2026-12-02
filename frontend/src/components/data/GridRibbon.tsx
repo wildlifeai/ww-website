@@ -42,8 +42,8 @@ interface Props {
   review: {
     /** "Needs review first", when the active-learning flag is on. */
     order: { value: '' | 'review'; onChange: (v: '' | 'review') => void } | null
-    /** The Wildlife Brain's pages, when its flag is on. */
-    brain: { singleDeployment: string | null; embeddingRunId: string | null; loading: boolean } | null
+    /** The Wildlife Brain's pages. */
+    brain: { singleDeployment: string | null; embeddingRunId: string | null; loading: boolean }
     /** "Needs a second look" (#448), when label checks are on: the flagged photos' count. */
     secondLook: { on: boolean; onToggle: () => void; count: number } | null
   }
@@ -57,7 +57,6 @@ interface Props {
     onCollapsed: (labels: ReadonlySet<string>) => void
     deploymentCount: number
     singleDeployment: string | null
-    brainOn: boolean
     clusterThreshold: number
     onClusterThreshold: (n: number) => void
     clustersLoading: boolean
@@ -79,7 +78,7 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, review, 
       <FilterSelect value={review.order.value} onChange={v => review.order?.onChange(v === 'review' ? 'review' : '')} placeholder="Newest first"
         options={[{ value: 'review', label: 'Needs review first' }]} />
     ) }] : []),
-    ...(brain ? [{ id: 'brain', title: 'Wildlife Brain', content: (
+    { id: 'brain', title: 'Wildlife Brain', content: (
       brain.singleDeployment ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
           {brain.loading ? <Hourglass size={13} aria-label="Checking for a Wildlife Brain run" style={{ color: 'var(--text-muted)' }} />
@@ -95,7 +94,7 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, review, 
       ) : (
         <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Pick one deployment in Filter to review its clusters</span>
       )
-    ) }] : []),
+    ) },
     ...(secondLook ? [{ id: 'second-look', title: 'Label checks', content: (
       <button type="button" aria-pressed={secondLook.on} onClick={secondLook.onToggle}
         title="Photos whose label looks unlike the photos that look like them"
@@ -221,7 +220,7 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, review, 
                     </button>
                   )
                 )}
-                {!group.singleDeployment && group.brainOn && (
+                {!group.singleDeployment && (
                   <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
                     {group.deploymentCount > DEPLOYMENT_GROUP_LIMIT
                       ? `Pick one deployment to group by cluster, ${DEPLOYMENT_GROUP_LIMIT} or fewer to group by deployment`

@@ -9,7 +9,7 @@ on Azure, carries none. ``gpu_batch`` stays true for a batch job's whole life, s
 not call it stalled between the cluster's reports.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -43,6 +43,7 @@ def db(monkeypatch):
     monkeypatch.setattr(store, "create_service_client", fake.client)
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 60)
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 240)
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
     return fake
 
 
@@ -77,7 +78,7 @@ async def test_a_job_queued_for_the_batch_says_how_long_it_usually_waits(db, mon
     assert job is not None and job.batch_wait is not None and job.gpu_batch
     assert job.batch_wait.usual_wait_minutes == 300
     assert job.batch_wait.queued_at is not None and job.batch_wait.queued_at.isoformat() == queued_at
-    assert (await _summary(job_id))["batch_wait"] == {"queued_at": queued_at, "usual_wait_minutes": 300}
+    assert (await _summary(job_id))["batch_wait"] == {"queued_at": queued_at, "usual_wait_minutes": 300, "next_run_at": None}
 
 
 async def test_the_wait_survives_a_fresh_process(db, monkeypatch):
@@ -143,4 +144,77 @@ def test_both_job_routes_return_the_wait(db):
     assert one.json()["data"]["gpu_batch"] is True
     listed = api.get("/api/jobs")
     assert listed.status_code == 200, listed.text
-    assert listed.json()["data"]["jobs"][0]["batch_wait"] == {"queued_at": QUEUED_AT, "usual_wait_minutes": 300}
+    assert listed.json()["data"]["jobs"][0]["batch_wait"] == {"queued_at": QUEUED_AT, "usual_wait_minutes": 300, "next_run_at": None}
+
+
+# ── The countdown to the next scheduled run (BATCH_CRON_UTC_TIMES) ──
+
+UTC = timezone.utc
+
+
+def _at(text: str) -> datetime:
+    return datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ("queued", "now", "max_wait", "run"),
+    [
+        # 18:24 NZ daylight time (05:24 UTC) waits for 12:00 NZ (23:00 UTC).
+        ("2026-12-01T05:20", "2026-12-01T05:24", 0, "2026-12-01T23:00"),
+        # Queued after the 23:00 run, the next is 04:00 the next day.
+        ("2026-12-01T23:30", "2026-12-01T23:40", 0, "2026-12-02T04:00"),
+        # The run must find the job old enough: 03:30 plus an hour misses 04:00.
+        ("2026-12-01T03:30", "2026-12-01T03:31", 60, "2026-12-01T23:00"),
+        # Within the hour after a run that should have taken it, that run is still starting.
+        ("2026-12-01T03:00", "2026-12-01T04:20", 0, "2026-12-01T04:00"),
+        # An hour on and still queued: the next run.
+        ("2026-12-01T03:00", "2026-12-01T05:01", 0, "2026-12-01T23:00"),
+    ],
+)
+def test_the_next_run_is_the_first_scheduled_one_the_job_is_old_enough_for(monkeypatch, queued, now, max_wait, run):
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "23:00, 04:00")
+    monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", max_wait)
+    assert store.next_batch_run_at(_at(queued), _at(now)) == _at(run)
+
+
+def test_no_schedule_means_no_next_run(monkeypatch):
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
+    assert store.next_batch_run_at(_at("2026-12-01T05:20")) is None
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "noon, 25:00")
+    assert store.batch_run_times() == []
+
+
+@pytest.mark.parametrize(
+    ("minutes", "words"),
+    [
+        (1, "about 5 minutes"),
+        (38, "about 40 minutes"),
+        (44, "about 45 minutes"),
+        (45, "about an hour"),
+        (89, "about an hour"),
+        (90, "about 2 hours"),
+        (150, "about 3 hours"),
+        (1056, "about 18 hours"),
+    ],
+)
+def test_the_time_left_in_words(minutes, words):
+    assert store.until_in_words(minutes) == words
+
+
+def test_the_phrase_counts_down_says_starting_or_falls_back_to_the_usual_wait(monkeypatch):
+    monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 0)
+    monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 1140)
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "04:00,23:00")
+    assert store.batch_wait_phrase(_at("2026-12-01T05:20"), _at("2026-12-01T05:24")) == "in about 18 hours"
+    assert store.batch_wait_phrase(_at("2026-12-01T03:00"), _at("2026-12-01T04:20")) == "starting now"
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
+    assert store.batch_wait_phrase(_at("2026-12-01T05:20"), _at("2026-12-01T05:24")) == "usually within 19 hours"
+
+
+async def test_a_queued_job_carries_its_next_run(db, monkeypatch):
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "04:00,23:00")
+    job_id = await _queue_embed(monkeypatch)
+    job = await store.get_job(job_id)
+    assert job is not None and job.batch_wait is not None and job.batch_wait.next_run_at is not None
+    assert job.batch_wait.next_run_at > datetime.now(UTC) - timedelta(hours=1)
+    assert (job.batch_wait.next_run_at.hour, job.batch_wait.next_run_at.minute) in {(4, 0), (23, 0)}

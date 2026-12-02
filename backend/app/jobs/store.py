@@ -17,6 +17,7 @@ in-memory dicts so endpoints don't crash.
 import asyncio
 import contextlib
 import json
+import math
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, TypeVar
@@ -253,8 +254,9 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
 
     A batch job whose lease the cluster released is asked about first by
     ``jobs/ingest.released_lease_decision``, which queues again each results part whose ingest
-    stopped (#531): the job is kept while a part's ingest runs or has tries left, and failed
-    with its own message once a part is out of them.
+    stopped (#531): the job is kept while a part's ingest runs, waits or has tries left, and
+    failed with its own message once a part is out of them. With every part in, it finalises an
+    annotate job no finalise closed.
     """
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)).isoformat()
     stalled_message = "❌ Failed: the job stalled and was cleaned up automatically."
@@ -428,21 +430,104 @@ def wait_in_words(minutes: int) -> str:
     return "a minute" if minutes == 1 else f"{minutes} minutes"
 
 
+# A scheduled run counts as starting for this long after its time: its Slurm job may still be
+# waiting for a GPU, or pulling a new image (about 20 minutes). After that, a job still queued
+# waits for the next run.
+BATCH_RUN_STARTING_MINUTES = 60
+
+
+def batch_run_times() -> list[tuple[int, int]]:
+    """``BATCH_CRON_UTC_TIMES`` as sorted (hour, minute) pairs; entries that are not HH:MM are left out."""
+    from app.config import settings  # noqa: PLC0415
+
+    times = []
+    for part in settings.BATCH_CRON_UTC_TIMES.split(","):
+        hour, _, minute = part.strip().partition(":")
+        if hour.isdigit() and minute.isdigit() and int(hour) < 24 and int(minute) < 60:
+            times.append((int(hour), int(minute)))
+    return sorted(times)
+
+
+def next_batch_run_at(queued_at: Optional[datetime] = None, now: Optional[datetime] = None) -> Optional[datetime]:
+    """The scheduled cron run that takes a job queued at ``queued_at``, or None with no schedule.
+
+    The cron submits a job once the oldest queued one has waited ``BATCH_MAX_WAIT_MINUTES``, so
+    it is the first run at or after that. A run up to ``BATCH_RUN_STARTING_MINUTES`` ago is
+    still starting; after that the next one counts.
+    """
+    from app.config import settings  # noqa: PLC0415
+
+    times = batch_run_times()
+    if not times:
+        return None
+    now = now or datetime.now(timezone.utc)
+    queued_at = queued_at or now
+    earliest = max(
+        queued_at + timedelta(minutes=settings.BATCH_MAX_WAIT_MINUTES),
+        now - timedelta(minutes=BATCH_RUN_STARTING_MINUTES),
+    )
+    midnight = earliest.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    for day in range(2):
+        for hour, minute in times:
+            run = midnight + timedelta(days=day, hours=hour, minutes=minute)
+            if run >= earliest:
+                return run
+    return None
+
+
+def until_in_words(minutes: float) -> str:
+    """Time left until a run in words, as the website's ``untilInWords`` says it: "about 4 hours",
+    "about an hour", "about 40 minutes"."""
+    if minutes >= 90:
+        return f"about {int(minutes / 60 + 0.5)} hours"
+    if minutes >= 45:
+        return "about an hour"
+    return f"about {max(5, math.ceil(minutes / 5) * 5)} minutes"
+
+
+def batch_wait_phrase(queued_at: Optional[datetime] = None, now: Optional[datetime] = None) -> str:
+    """How long until the next GPU run, as the website's ``batchWaitText`` ends: "in about 4 hours",
+    "starting now", "usually within 19 hours" without a schedule, or "" with no wait to state."""
+    now = now or datetime.now(timezone.utc)
+    run = next_batch_run_at(queued_at, now)
+    if run is not None:
+        minutes = (run - now).total_seconds() / 60
+        return f"in {until_in_words(minutes)}" if minutes > 0 else "starting now"
+    usual = usual_batch_wait_minutes()
+    return f"usually within {wait_in_words(usual)}" if usual > 0 else ""
+
+
+def _parse_time(value: object) -> Optional[datetime]:
+    """An ISO timestamp from ``job_data`` as an aware datetime (UTC when it has no offset), else None."""
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
 def on_gpu_batch(jd: dict) -> bool:
     """The job runs through the REANNZ batch: it reports every few minutes, not seconds."""
     return (jd.get("dispatch") or {}).get("backend") == "batch"
 
 
 def batch_wait_of(status: Optional[str], jd: dict) -> Optional[dict]:
-    """``{queued_at, usual_wait_minutes}`` while a job waits in the queue for the REANNZ batch, else None.
+    """``{queued_at, usual_wait_minutes, next_run_at}`` while a job waits in the queue for the REANNZ
+    batch, else None.
 
-    The UI says the job waits for the next GPU run (#460). A leased job is ``processing`` and a
-    job on another backend has no batch dispatch record, so both keep their usual wording.
+    The UI says the job waits for the next GPU run (#460), and how long until it (``next_run_at``).
+    A leased job is ``processing`` and a job on another backend has no batch dispatch record, so
+    both keep their usual wording.
     """
     if status != JobStatus.QUEUED.value or not on_gpu_batch(jd):
         return None
     queued_at = jd["dispatch"].get("queued_at") or jd.get("created_at")
-    return {"queued_at": queued_at, "usual_wait_minutes": usual_batch_wait_minutes()}
+    run = next_batch_run_at(_parse_time(queued_at) if queued_at else None)
+    return {
+        "queued_at": queued_at,
+        "usual_wait_minutes": usual_batch_wait_minutes(),
+        "next_run_at": run.isoformat() if run else None,
+    }
 
 
 def requeued_job_data(jd: dict, message: str) -> dict:
@@ -708,6 +793,11 @@ async def get_job(job_id: str) -> Optional[JobInfo]:
         if fresh:
             data = json.loads(fresh)
 
+    return _job_info(job_id, data)
+
+
+def _job_info(job_id: str, data: dict) -> JobInfo:
+    """The job as the API answers it: ``data`` with its newest events and the batch fields."""
     event_key = f"job:{job_id}:events"
     mem_events = _memory_events.get(event_key, [])
     events = [json.loads(e) for e in mem_events[-MAX_EVENTS_RETURNED:]]
@@ -719,6 +809,59 @@ async def get_job(job_id: str) -> Optional[JobInfo]:
     data.pop("_next_seq", None)
 
     return JobInfo(**data)
+
+
+# The most jobs one read answers: POST /api/jobs/status takes this many ids.
+MAX_JOBS_PER_READ = 200
+# Ids per Supabase request: each goes in the request's URL, so a read of 200 jobs is two requests.
+_IDS_PER_QUERY = 100
+
+
+def _read_jobs_data(job_ids: list[str]) -> dict[str, dict]:
+    """The jobs' ``job_data`` as Supabase holds it, by id; a job with no row is left out."""
+    out: dict[str, dict] = {}
+    for start in range(0, len(job_ids), _IDS_PER_QUERY):
+        part = job_ids[start : start + _IDS_PER_QUERY]
+
+        def _read(part: list[str] = part) -> list:
+            return rows_of(create_service_client().table("api_jobs").select("id, job_data").in_("id", part).execute())
+
+        out.update({row["id"]: (row.get("job_data") or {}) for row in _once_more_if_dropped(_read, part[0], "read_many")})
+    return out
+
+
+async def get_jobs(job_ids: list[str]) -> list[JobInfo]:
+    """Several jobs' state from one Supabase read, in the order asked, each as :func:`get_job` gives it.
+
+    The upload dock polls every job an upload made (one per batch of photos, so a large upload
+    makes a hundred), and a request per job ran the API out of concurrent executions on Lambda.
+    The read is one Supabase request per ``_IDS_PER_QUERY`` jobs.
+    The rule for which copy wins is :func:`get_job`'s: the database's when it is newer than this
+    process's memory, which only a job running in this process can be. A job with neither is
+    left out.
+    """
+    ids = list(dict.fromkeys(job_ids))[:MAX_JOBS_PER_READ]
+    if not ids:
+        return []
+    try:
+        db = await asyncio.to_thread(_read_jobs_data, ids)
+    except Exception as e:
+        # Memory still answers for the jobs this process runs.
+        logger.warning("job_read_many_failed", jobs=len(ids), error=str(e))
+        db = {}
+    jobs = []
+    for job_id in ids:
+        raw = _memory_store.get(f"job:{job_id}")
+        db_data = db.get(job_id)
+        local_updated = json.loads(raw).get("updated_at") if raw else None
+        if db_data is not None and (raw is None or (db_data.get("updated_at") or "") > (local_updated or "")):
+            events = db_data.pop("events", [])
+            _memory_events[f"job:{job_id}:events"] = [json.dumps(e) for e in events]
+            raw = json.dumps(db_data)
+            _memory_store[f"job:{job_id}"] = raw
+        if raw:
+            jobs.append(_job_info(job_id, json.loads(raw)))
+    return jobs
 
 
 async def update_job(

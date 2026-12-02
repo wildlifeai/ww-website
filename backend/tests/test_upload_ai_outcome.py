@@ -59,14 +59,22 @@ def test_a_wait_is_worded_as_the_website_words_it(minutes, words):
 def test_the_outcome_says_what_the_ai_did(monkeypatch, deps, steps, run_ai, queued, result, words):
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 60)
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 240)
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
     assert definitions.upload_ai_outcome(deps, steps, run_ai, queued) == (result, words)
 
 
 def test_a_batch_with_no_stated_wait_says_only_the_next_gpu_run(monkeypatch):
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 0)
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 0)
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
     _, words = definitions.upload_ai_outcome([DEP], STEPS, True, (AI_JOB, "batch"))
     assert words == "AI analysis queued for the next GPU run (job a1b2c3d4)"
+
+
+def test_a_batch_with_a_schedule_counts_down_to_the_next_run(monkeypatch):
+    monkeypatch.setattr(definitions, "batch_wait_phrase", lambda: "in about 4 hours")
+    _, words = definitions.upload_ai_outcome([DEP], STEPS, True, (AI_JOB, "batch"))
+    assert words == "AI analysis queued for the next GPU run, in about 4 hours (job a1b2c3d4)"
 
 
 # ── The whole upload job, with the archive, the pipeline and the dispatch faked ──
@@ -105,11 +113,12 @@ def upload(monkeypatch):
     monkeypatch.setattr(definitions, "start_thumbnail_backfill", noop)
     monkeypatch.setattr(definitions, "emit_detection_notifications", noop)
     monkeypatch.setattr(definitions, "build_pipeline_steps", lambda: STEPS)
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", False)
+    monkeypatch.setattr(definitions, "auto_embed_deployment", noop)
     monkeypatch.setattr(settings, "REDIS_URL", "")
     monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 60)
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 240)
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
 
     async def run(dep: str = DEP, run_ai: bool = True, fail_first: bool = False):
         monkeypatch.setattr(object_store, "archive_service", lambda: _Archive(fail_first))

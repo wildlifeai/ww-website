@@ -101,6 +101,13 @@ class BatchWait(BaseModel):
     usual_wait_minutes: int = Field(
         description="The wait the UI states: BATCH_MAX_WAIT_MINUTES plus BATCH_CRON_INTERVAL_MINUTES, rounded up (hours, or 15 minutes below an hour)"
     )
+    next_run_at: Optional[datetime] = Field(
+        None,
+        description=(
+            "The scheduled cluster run that takes the job (BATCH_CRON_UTC_TIMES): the first after it has waited "
+            "BATCH_MAX_WAIT_MINUTES. Up to an hour in the past while that run starts; null without a schedule"
+        ),
+    )
 
 
 class JobInfo(BaseModel):

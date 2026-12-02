@@ -180,8 +180,12 @@ create_job() → queued → processing → completed
   Processing history goes back that far. The retention is ww-backend's contract
   ([`DATABASE_REFERENCE.md`](https://github.com/wildlifeai/ww-backend/blob/dev/documentation/resources/DATABASE_REFERENCE.md),
   Other tables, `api_jobs`); open jobs and lock rows are never deleted.
-- **Frontend**: polls `GET /api/jobs/{id}` (~2s); responses carry ordered `events[]` for incremental
-  UI updates. The global `UploadContext` keeps progress alive across navigation via `ProgressDock`.
+- **Frontend**: the upload dock reads every unfinished job of the upload with one
+  `POST /api/jobs/status` (up to 200 ids), 2 s after the previous answer (`lib/jobStatusPoll.ts`):
+  an upload makes a job per batch of 10 photos, and a request per job ran the API out of its
+  concurrent executions on a large upload. Each job carries ordered `events[]` for incremental UI
+  updates; one job alone is `GET /api/jobs/{id}`. The global `UploadContext` keeps progress alive
+  across navigation via `ProgressDock`.
 
 ## Image upload pipeline
 
@@ -318,7 +322,7 @@ upload_drive_images_job:
   → DONE             the final message ends with what the AI did, also the job's `result`
                       (upload_ai_outcome, #432): "AI analysis complete" (ran in this job),
                       "AI analysis queued (job <id>)", on the batch "AI analysis queued for the next
-                      GPU run, usually within <wait> (job <id>)" with the dock's wait (batchWait.ts),
+                      GPU run, in about <hours> (job <id>)" with the dock's wait (batchWait.ts),
                       or "AI not run (<reason>)": turned off for this upload, no photo matched a
                       deployment, or no AI step enabled. A Drive or AI error ends "Done with issues"
 ```

@@ -36,9 +36,6 @@ router = APIRouter(prefix="/api/media", tags=["media"])
 _REGISTRY_SELECT = "id, file_path, file_name, timestamp, deployment_id, media_assets(thumbnail_url, preview_url, animal_crop_url, storage_provider)"
 
 
-REGISTRY_OFF = "Media Registry is disabled (FF_MEDIA_REGISTRY_ENABLED)."
-
-
 @router.get("/{media_id}/image", dependencies=[Depends(require_media_access)])
 async def get_media_image(
     media_id: str,
@@ -105,9 +102,6 @@ async def resolve_media_url(
     ``url`` is null when the photo has no rendition yet and its original is private.
     """
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_MEDIA_REGISTRY_ENABLED:
-        return feature_disabled(req_id, REGISTRY_OFF)
-
     client = supabase_client.create_anon_client()
     row = row_of(client.table("media").select(_REGISTRY_SELECT).eq("id", media_id).maybe_single().execute())
     if not row:
@@ -149,9 +143,6 @@ async def media_registry(
 ):
     """Paginated media list with pre-resolved URLs, null where only the private original exists."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_MEDIA_REGISTRY_ENABLED:
-        return feature_disabled(req_id, REGISTRY_OFF)
-
     offset = (page - 1) * page_size
     client = supabase_client.create_anon_client()
     result = (
@@ -178,8 +169,6 @@ async def enqueue_thumbnail_backfill(
 ):
     """Enqueue an async job to generate thumbnails/previews for existing media."""
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_MEDIA_REGISTRY_ENABLED:
-        return feature_disabled(req_id, REGISTRY_OFF)
 
     from app.jobs.definitions import start_thumbnail_backfill
 
@@ -282,8 +271,6 @@ async def run_pipeline_selected(
     deployments. On AWS the job waits for the next REANNZ GPU batch.
     """
     req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_PIPELINE_ENABLED:
-        return feature_disabled(req_id, "The AI pipeline is disabled (FF_PIPELINE_ENABLED).")
     if not body.media_ids:
         return ApiResponse(
             error=ApiError(code="VALIDATION_ERROR", message="media_ids cannot be empty."),

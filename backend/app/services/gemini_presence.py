@@ -801,15 +801,32 @@ def _quota_wait_seconds(exc: BaseException) -> float:
     return float(m.group(1)) + 1.0 if m else QUOTA_DEFAULT_WAIT_S
 
 
-def _generate_with_backoff(model: str, contents: list, config: Any, sleep=time.sleep) -> Any:
-    """``_generate_content`` with a bounded wait-and-retry on quota (429), 5xx and transport errors."""
+def _ending_by(config: Any, give_up_at: Optional[float], clock) -> Any:
+    """``config`` with an HTTP timeout that ends the call by ``give_up_at`` (seconds since the epoch), when one is set."""
+    if give_up_at is None:
+        return config
+    from google.genai import types
+
+    left_ms = max(int((give_up_at - clock()) * 1000), 1000)
+    return config.model_copy(update={"http_options": types.HttpOptions(timeout=left_ms)})
+
+
+def _generate_with_backoff(model: str, contents: list, config: Any, sleep=time.sleep, give_up_at: Optional[float] = None, clock=time.time) -> Any:
+    """``_generate_content`` with a bounded wait-and-retry on quota (429), 5xx and transport errors.
+
+    ``give_up_at`` (seconds since the epoch on ``clock``): each call ends by then, and no retry
+    whose wait would reach it is made; the error is raised instead.
+    """
     for attempt in range(1, QUOTA_RETRY_ATTEMPTS + 1):
         try:
-            return _generate_content(model, contents, config)
+            return _generate_content(model, contents, _ending_by(config, give_up_at, clock))
         except Exception as exc:
             if not _is_transient_error(exc) or attempt == QUOTA_RETRY_ATTEMPTS:
                 raise
             wait = _quota_wait_seconds(exc)
+            if give_up_at is not None and clock() + wait >= give_up_at:
+                logger.warning("gemini_presence_retry_dropped", model=model, attempt=attempt, wait_s=wait, error=type(exc).__name__)
+                raise
             logger.warning("gemini_presence_transient_wait", model=model, attempt=attempt, wait_s=wait, error=type(exc).__name__)
             sleep(wait)
     raise AssertionError("unreachable")
@@ -881,6 +898,7 @@ def presence(
     media_resolution: str = DEFAULT_MEDIA_RESOLUTION,
     prompt_version: str = PROMPT_VERSION,
     sleep=time.sleep,
+    give_up_at: Optional[float] = None,
 ) -> PresenceResult:
     """Ask ``model`` whether the frame(s) contain an animal, synchronously.
 
@@ -889,12 +907,14 @@ def presence(
     standard rate because it went through the online endpoint; use
     :func:`presence_batch` for the real Batch API.) Never raises on a bad answer:
     ``result.error`` is set and the verdicts stay None. A 429 quota answer is
-    waited out and retried (``QUOTA_RETRY_ATTEMPTS``), then re-raised.
+    waited out and retried (``QUOTA_RETRY_ATTEMPTS``), then re-raised, and so is any
+    error once a retry would reach ``give_up_at`` (seconds since the epoch), by which the
+    call ends.
     """
     prepared = prepare(images, variant)
     contents, config = _content_and_config(prepared, variant, model, thinking_level, media_resolution, prompt_version)
     start = time.monotonic()
-    response = _generate_with_backoff(model, contents, config, sleep=sleep)
+    response = _generate_with_backoff(model, contents, config, sleep=sleep, give_up_at=give_up_at)
     return _result_from_response(response, prepared, model, variant, time.monotonic() - start, batch=False, prompt_version=prompt_version)
 
 

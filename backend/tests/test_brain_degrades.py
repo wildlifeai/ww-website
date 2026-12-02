@@ -1,6 +1,6 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Wildlife Brain is on by default (#344): a process that can't embed degrades cleanly.
+"""The Wildlife Brain has no flag (#344, #563): a process that can't embed degrades cleanly.
 
 No ML stack, no HF_TOKEN for the gated DINOv3 weights, or a CUDA device that isn't there
 must skip or fail the embed with a clear reason, never write a failed run per upload, never
@@ -17,10 +17,8 @@ from app.domain import embedding_lifecycle, wildlife_brain
 from app.services import dinov3
 
 
-def test_brain_flag_defaults_on_and_its_neighbours_stay_off():
-    fields = type(settings).model_fields
-    assert fields["FF_WILDLIFE_BRAIN_ENABLED"].default is True
-    assert fields["FF_ACTIVE_LEARNING_ENABLED"].default is False
+def test_active_learning_stays_off_by_default():
+    assert type(settings).model_fields["FF_ACTIVE_LEARNING_ENABLED"].default is False
 
 
 # ── unavailable_reason ───────────────────────────────────────────────
@@ -105,14 +103,6 @@ async def test_auto_embed_after_the_pipeline_skips_quietly(cannot_embed, monkeyp
     assert "ML stack" in logged[0][2]["reason"]
 
 
-async def test_auto_embed_is_a_no_op_with_the_flag_off(monkeypatch):
-    from app.jobs import definitions
-
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", False)
-    monkeypatch.setattr(wildlife_brain, "ensure_embedding_available", lambda *a: pytest.fail("checked with the flag off"))
-    await definitions.auto_embed_deployment("d1")
-
-
 async def test_explicit_embed_job_fails_with_the_reason(cannot_embed, monkeypatch):
     from app.jobs import definitions
 
@@ -127,7 +117,7 @@ async def test_explicit_embed_job_fails_with_the_reason(cannot_embed, monkeypatc
     assert "can't embed" in updates[-1]["error"]
 
 
-# ── Routes, flag at its default ──────────────────────────────────────
+# ── Routes ───────────────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -165,7 +155,7 @@ def brain_client(monkeypatch):
         app.dependency_overrides.pop(dep, None)
 
 
-def test_brain_routes_are_mounted_by_default(brain_client):
+def test_brain_routes_are_mounted(brain_client):
     paths = brain_client.get("/openapi.json").json()["paths"]
     assert "/api/brain/clusters/{deployment_id}" in paths
     assert "/api/brain/similar/{media_id}" in paths

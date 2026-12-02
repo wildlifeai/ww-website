@@ -27,13 +27,14 @@ classify) and the **Wildlife Brain** (DINOv3 embeddings → clustering → activ
 
 Lives in [`backend/app/domain/pipeline.py`](../../backend/app/domain/pipeline.py), triggered by
 `POST /api/pipeline/run` and **auto-run (async) at the end of every image upload** via
-`auto_annotate_deployments` (gated by `FF_ML_ENABLED` + `FF_PIPELINE_ENABLED`; the step set is
-built from the enabled per-step flags). Steps run in order:
+`auto_annotate_deployments` (the step set is built from the enabled per-step flags by
+`build_pipeline_steps`; a set with no model step, media prep alone, counts as no AI, and the upload
+makes its thumbnails in their own job). Steps run in order:
 
 | Step (`PipelineStepType`) | What it does | Flag |
 |---|---|---|
-| `MEDIA_PREP` | Generate thumbnail + preview renditions and upload them to the **public Supabase Storage bucket** (`media-renditions`), recording the URLs on `media_assets` so the grid never hits Google Drive. Originals stay in the archive (Drive, or S3 on AWS). No observations. Each photo is tried three times (1 s, then 2 s apart); a permission error (`42501`) is logged once as `media_prep_refused` and stops the step, since every other photo would be refused too. Photos left without a thumbnail are made later by the backfill (`POST /api/media/thumbnails/{deployment_id}`), which the grid starts once by itself per deployment and browser session, and again on **Retry** (#175). | `FF_MEDIA_REGISTRY_ENABLED` |
-| `GEMINI_PRESENCE` | Asks Gemini whether each frame holds an animal and writes its own `animal`/`blank` row beside SpeciesNet's, with prompt v1 (`PROMPT_VERSION` in `backend/app/services/gemini_presence.py`), because on the labelled set v2 matched v1's wildlife recall (98.8% vs 98.1% on 632 frames) at $0.35 vs $0.21 per 1,000 frames and called 68 of 82 person frames an animal; v2 and v3 stay selectable for `backend/scripts/eval_presence.py` ([false-negatives report §6](../development%20reports/2026-09_false-negatives-and-vlm-audit/README.md)). | `FF_GEMINI_PRESENCE_ENABLED` |
+| `MEDIA_PREP` | Generate thumbnail + preview renditions and upload them to the **public Supabase Storage bucket** (`media-renditions`), recording the URLs on `media_assets` so the grid never hits Google Drive. Originals stay in the archive (Drive, or S3 on AWS). No observations. Each photo is tried three times (1 s, then 2 s apart); a permission error (`42501`) is logged once as `media_prep_refused` and stops the step, since every other photo would be refused too. Photos left without a thumbnail are made later by the backfill (`POST /api/media/thumbnails/{deployment_id}`), which the grid starts once by itself per deployment and browser session, and again on **Retry** (#175). | none, always first |
+| `GEMINI_PRESENCE` | Asks Gemini whether each frame holds an animal and writes its own `animal`/`blank` row beside SpeciesNet's, with prompt v1 (`PROMPT_VERSION` in `backend/app/services/gemini_presence.py`), because on the labelled set v2 matched v1's wildlife recall (98.8% vs 98.1% on 632 frames) at $0.35 vs $0.21 per 1,000 frames and called 68 of 82 person frames an animal; v2 and v3 stay selectable for `backend/scripts/eval_presence.py` ([false-negatives report §6](../development%20reports/2026-09_false-negatives-and-vlm-audit/README.md)). On AWS it stops sending calls `GEMINI_PRESENCE_RESERVE_SECONDS` before the `cpu` invocation's deadline, so the steps after it still run and a results part is ingested, with the photos left unasked logged ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)). | `FF_GEMINI_PRESENCE_ENABLED` |
 | `SPECIESNET` | **The core model.** Resolves each image to a temp file, runs the **SpeciesNet ensemble** (detector + species classifier in one pass), and writes media-level `observations` with bbox, detection `confidence`, species `classification_probability`, and `scientific_name`/`vernacular_name`. By default SpeciesNet classifies **one species per image**, so multiple detection boxes of the same type are collapsed into **one** observation carrying a `count` (number of boxes) + the highest-confidence box as the representative bbox — not N duplicate rows. **With `FF_PER_CROP_CLASSIFY_ENABLED` on** this collapse is skipped: each kept detection becomes its own observation (`count = 1`, its own bbox), refined per crop by the classify stage — see [Per-detection classification](#per-detection-classification-ff_per_crop_classify_enabled) below. The species is **taxonomically rolled up** by confidence (`rollup_taxon`): below `SPECIES_CONFIDENCE` (0.5) it backs off to genus, below `GENUS_CONFIDENCE` (0.35) to the most specific available higher rank — so a shaky 0.4 "Apteryx mantelli" is recorded as "Apteryx", not a false species claim. | `FF_SPECIESNET_ENABLED` |
 | `ANIMAL_CROP` | Crops the best animal detection into `media_assets.animal_crop_url` for DINOv3 / BioCLIP. No observations. | — |
 | `BIOCLIP` | **Classify stage, pluggable.** Runs a classifier on the animal crop and adds a *second* `animal` observation tagged with the classifier's `source_model_version`, a complement / second opinion to SpeciesNet, strong for taxa outside SpeciesNet's ~2k label set. The classifier is resolved from a registry (`domain/classifiers.py`): [Imageomics BioCLIP](https://imageomics.github.io/pybioclip/) (`bioclip-2`) by default, or whatever `config['classifier']` selects. A crop scored below its own floor, [`BIOCLIP_MIN_SCORE`](../resources/deployment-guide.md#full-pipeline-config-checklist-per-subsystem) (0.5), gets no row; the run's `confidence_threshold` is SpeciesNet's and does not apply. | `FF_BIOCLIP_ENABLED` |
@@ -170,7 +171,7 @@ A consensus animal no model named is notified as "Unidentified animal".
 
 A second, deeper track (`domain/wildlife_brain.py`, which also runs HDBSCAN, `embedding_lifecycle.py`,
 `active_learning.py`), surfaced through the `/api/brain/*`, `/api/intelligence/*`, and `/api/qa/*`
-routers. Gated by `FF_WILDLIFE_BRAIN_ENABLED` (on by default, #344) / `FF_ACTIVE_LEARNING_ENABLED` (off).
+routers. The Brain has no flag (#563); active learning is behind `FF_ACTIVE_LEARNING_ENABLED` (off).
 After each run, and nightly, the label checks compare each label with the fingerprints around it
 (`domain/label_checks.py`, behind `FF_LABEL_CHECKS_ENABLED`; design and contract:
 [label checks](../development%20reports/2026-11_label-checks.md)). With that flag on, a box a person
@@ -192,7 +193,7 @@ animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ cluste
   `match_media_embeddings` RPC; the former Qdrant container has been **removed** (see
   [deployment guide → Vector Store](../resources/deployment-guide.md#vector-store--pgvector-supabase)).
   **Auto-run:** after the annotation pipeline finishes, `auto_annotate_deployments` chains
-  `auto_embed_deployment` (gated on `FF_WILDLIFE_BRAIN_ENABLED`), so embeddings/clusters exist
+  `auto_embed_deployment`, so embeddings/clusters exist
   without a manual `POST /api/brain/embed/{id}` trigger. A process that can't embed (no ML stack,
   no `HF_TOKEN` for the gated weights, or `EMBEDDING_DEVICE=cuda` without a GPU) skips the step
   before writing a run (`services/dinov3.py` `unavailable_reason`). What a deployed worker needs:

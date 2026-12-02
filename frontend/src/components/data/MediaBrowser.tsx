@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '../../hooks/useAuth'
 import { useDeploymentFilterOptions } from '../../hooks/useDeploymentFilterOptions'
-import { useFeatureEnabled, useFeatureState } from '../../hooks/useFeatureEnabled'
+import { useFeatureEnabled } from '../../hooks/useFeatureEnabled'
 import { useGridBulkActions } from '../../hooks/useGridBulkActions'
 import { useGridFilterOptions } from '../../hooks/useGridFilterOptions'
 import { useGridFilterState } from '../../hooks/useGridFilterState'
@@ -89,12 +89,8 @@ export function MediaBrowser({ deployments, initialDeploymentId, initialSpecies,
   const queryKey = gridQueryKey(activeDeploymentIds, f.filters)
   const plan = useMemo(() => gridFilterPlan(f.filters), [f.filters])
   const singleDeployment = activeDeploymentIds.length === 1 ? activeDeploymentIds[0] : null
-  // Clusters, UMAP and the active-learning order exist only where their backend flag is on
-  // (decision 6); the flags are global, so any deployment in view can be asked.
-  // The Brain is on by default (#344), so the Review tab offers it before the check answers and
-  // drops it only once the check says it is off.
-  const brainState = useFeatureState('brain', activeDeploymentIds[0] ?? null)
-  const brainOn = brainState === true
+  // The active-learning order exists only where its backend flag is on (decision 6); the flag is
+  // global, so any deployment in view can be asked.
   const reviewOrderOn = useFeatureEnabled('activeLearning', activeDeploymentIds[0] ?? null)
   const filterOptions = useGridFilterOptions(activeDeploymentIds, f.wantSpeciesOptions || f.draft !== null)
   // "Needs review first": the retired Review Queue's order (decision 6), a sort of the media
@@ -150,7 +146,7 @@ export function MediaBrowser({ deployments, initialDeploymentId, initialSpecies,
     setMedia: grid.setMedia, setSimilar: similar.setRecords, setTotalCount: grid.setTotalCount,
     onFindSimilar: similar.setSimilarToId, onPublish: inat.publish,
   })
-  const groups = useGridGroups({ cards, choice: groupChoice, deploymentIds: activeDeploymentIds, deploymentNames, projectNames, brainOn, clusterThreshold })
+  const groups = useGridGroups({ cards, choice: groupChoice, deploymentIds: activeDeploymentIds, deploymentNames, projectNames, clusterThreshold })
 
   // After a cluster is bulk-confirmed: refresh the cluster assignments (relabels
   // the group) and reload media so the new observations show on the thumbnails.
@@ -217,15 +213,14 @@ export function MediaBrowser({ deployments, initialDeploymentId, initialSpecies,
         }}
         review={{
           order: reviewOrderOn ? { value: f.orderBy, onChange: f.setOrderBy } : null,
-          brain: brainState === false ? null
-            : { singleDeployment, embeddingRunId: groups.embeddingRunId, loading: brainState === undefined || groups.embeddingRunLoading },
+          brain: { singleDeployment, embeddingRunId: groups.embeddingRunId, loading: groups.embeddingRunLoading },
           secondLook: look.available ? { on: look.on, onToggle: () => look.setOn(!look.on), count: look.count } : null,
         }}
         group={{
           groupBy: groups.groupBy, options: groups.options, onGroupBy: setGroupChoice,
           labels: groups.groups ? groups.groups.map(([label]) => label) : null,
           collapsed: groups.collapsed, onCollapsed: groups.setCollapsed,
-          deploymentCount: activeDeploymentIds.length, singleDeployment, brainOn,
+          deploymentCount: activeDeploymentIds.length, singleDeployment,
           clusterThreshold, onClusterThreshold: setClusterThreshold,
           clustersLoading: groups.clustersLoading,
         }}

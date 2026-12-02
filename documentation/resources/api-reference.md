@@ -151,7 +151,8 @@ are readable by any signed-in user, and an API key's jobs are read with `GET /ap
 | Method · Path | Description |
 |---|---|
 | `GET /api/jobs` | The caller's jobs, newest first: `{ jobs, next_before }`. Query `limit` (1 to 200, default 50), `status` (repeat for several), `kind` (`upload`, `ai_pipeline`, ...), `before` (the previous page's `next_before`, which is null on the last page). The cursor orders on created time, ties broken on id. Each job carries `batch_wait` as below. Without `kind` it leaves out the iNaturalist sync that runs at each sign-in (`inat_sync`, `store.UNLISTED_KINDS`), which `GET /api/jobs/{job_id}` still answers |
-| `GET /api/jobs/{job_id}` | Status + `progress`, `message`, `current_phase`, ordered `events[]`, `summary`, and `result` for a job whose answer is data rather than a file (the CamtrapDP import; an upload's says what its AI did, `{ ai: "ran" }`, `{ ai: "queued", ai_job_id }` or `{ ai: "not_run", ai_reason }`, as its final `message` does, #432). `batch_wait` is `{ queued_at, usual_wait_minutes }` while the job waits in the queue for the GPU batch on the REANNZ cluster (`WORKER_BACKEND=lambda`), and null once it is leased or when it runs at once (Azure). `usual_wait_minutes` is the wait the website states: `BATCH_MAX_WAIT_MINUTES` plus `BATCH_CRON_INTERVAL_MINUTES` (which must match the cluster's scrontab), rounded up to whole hours, or to 15 minutes below an hour: the code defaults, 60 and 240, give 300, "usually within 5 hours"; dev's and production's 0 and 1140 (cluster runs at 12:00 and 17:00) give "usually within 19 hours" ([settings](deployment-guide.md#aws-and-the-reannz-batch)). `gpu_batch` is true for the whole life of a batch job, which reports every few minutes rather than seconds |
+| `POST /api/jobs/status` | Several of the caller's jobs at once: body `{ job_ids }` (1 to 200 UUIDs), answer `{ jobs }`, each as `GET /api/jobs/{job_id}` gives it, from one database read. A job that is not the caller's, or does not exist, is left out. The upload dock polls with it, one request however many batch jobs an upload made |
+| `GET /api/jobs/{job_id}` | Status + `progress`, `message`, `current_phase`, ordered `events[]`, `summary`, and `result` for a job whose answer is data rather than a file (the CamtrapDP import; an upload's says what its AI did, `{ ai: "ran" }`, `{ ai: "queued", ai_job_id }` or `{ ai: "not_run", ai_reason }`, as its final `message` does, #432). `batch_wait` is `{ queued_at, usual_wait_minutes, next_run_at }` while the job waits in the queue for the GPU batch on the REANNZ cluster (`WORKER_BACKEND=lambda`), and null once it is leased or when it runs at once (Azure). `next_run_at` is the scheduled run that takes the job (`BATCH_CRON_UTC_TIMES`, the first at which it has waited `BATCH_MAX_WAIT_MINUTES`), up to an hour in the past while that run starts; the website counts down to it ("in about 18 hours", then "starting now"). `usual_wait_minutes` is the wait the website states when the server has no schedule: `BATCH_MAX_WAIT_MINUTES` plus `BATCH_CRON_INTERVAL_MINUTES` (which must match the cluster's scrontab), rounded up to whole hours, or to 15 minutes below an hour: the code defaults, 60 and 240, give 300, "usually within 5 hours"; dev's and production's 0 and 1140 (cluster runs at 12:00 and 17:00) give "usually within 19 hours" ([settings](deployment-guide.md#aws-and-the-reannz-batch)). `gpu_batch` is true for the whole life of a batch job, which reports every few minutes rather than seconds |
 | `GET /api/jobs/{job_id}/result` | Result of a completed job (`result_url`); `409` if not yet complete |
 
 **Status values:** `queued` → `processing` → `completed` · `completed_with_errors` (some items failed —
@@ -266,13 +267,12 @@ see [05-ANNOTATION-WORKFLOW](../onboarding/05-ANNOTATION-WORKFLOW.md).
 
 ## AI Pipeline
 
-Run inference + ecological event/effort computation on a deployment. Gated by `FF_PIPELINE_ENABLED`
-(`FEATURE_DISABLED` when off). JWT required. Prefix `/api/pipeline`. Architecture:
-[04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md).
+Run inference + ecological event/effort computation on a deployment. JWT required. Prefix
+`/api/pipeline`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md).
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/pipeline/run` | **Write** (see [Access](#access)). Queue a pipeline run, body `{ deployment_id, steps?, confidence_threshold?, config?, only_unannotated? }`. Steps: `media_prep`, `gemini_presence`, `speciesnet`, `animal_crop`, `bioclip`, `evidence_fusion` (`custom` is refused, `INVALID_REQUEST`); after them the run adds the steps an upload's run builds from the flags (`gemini_presence`, `evidence_fusion`, never `media_prep`), evidence fusion last. Answers at once with `{ job_id, status: "queued", deployment_id }`; follow it with `GET /api/jobs/{job_id}` (kind `ai_run`). The job writes the observations and an `annotation_run`; on AWS it waits for the next REANNZ GPU batch. Error `PIPELINE_BUSY` (retryable) when an AI job is already queued or running on the deployment |
+| `POST /api/pipeline/run` | **Write** (see [Access](#access)). Queue a pipeline run, body `{ deployment_id, steps?, confidence_threshold?, config?, only_unannotated? }`. Steps: `media_prep`, `gemini_presence`, `speciesnet`, `animal_crop`, `bioclip`, `evidence_fusion` (`custom` is refused, `INVALID_REQUEST`, and so is `speciesnet` while `FF_SPECIESNET_ENABLED` is off, as in a local `.env`, or on a backend that would run it itself without the `speciesnet` package); after them the run adds the steps an upload's run builds from the flags (`gemini_presence`, `evidence_fusion`, never `media_prep`), evidence fusion last. Answers at once with `{ job_id, status: "queued", deployment_id }`; follow it with `GET /api/jobs/{job_id}` (kind `ai_run`). The job writes the observations and an `annotation_run`; on AWS it waits for the next REANNZ GPU batch. Error `PIPELINE_BUSY` (retryable) when an AI job is already queued or running on the deployment |
 | `POST /api/pipeline/events/cluster` | **Write** (see [Access](#access)). Group observations into ecological events by temporal gap: body `{ deployment_id, gap_minutes?, min_images? }` |
 | `POST /api/pipeline/effort/{deployment_id}` | **Write** (see [Access](#access)). Compute + store effort (trap-nights, uptime, false-trigger rate) |
 | `GET /api/pipeline/effort/{deployment_id}` | Retrieve cached effort stats |
@@ -284,8 +284,8 @@ Run inference + ecological event/effort computation on a deployment. Gated by `F
 
 ## Media Registry
 
-Image rendition resolution, thumbnails/crops, and bulk media operations. JWT required; the rendition
-endpoints are gated by `FF_MEDIA_REGISTRY_ENABLED`. All return the standard `ApiResponse` envelope.
+Image rendition resolution, thumbnails/crops, and bulk media operations. JWT required. All return
+the standard `ApiResponse` envelope.
 
 | Method · Path | Description |
 |---|---|
@@ -295,7 +295,7 @@ endpoints are gated by `FF_MEDIA_REGISTRY_ENABLED`. All return the standard `Api
 | `POST /api/media/{media_id}/observations/{observation_id}/crop` | **Write** (see [Access](#access)), demo refused, behind `FF_LABEL_CHECKS_ENABLED` ([#449](https://github.com/wildlifeai/ww-website/issues/449)). The viewer calls it after a person's box is drawn, moved or removed, and after its undo: crops the photo to the row's box into `observations.crop_url` (`crops/{deployment}/{media}/{observation}.jpg` in the renditions bucket), or clears it when the row has no box, and clears the photo's fingerprint so the next Wildlife Brain run takes the new crop. → `{ observation_id, crop_url }`. `NOT_FOUND` envelope for an observation that is not a live person's row of the photo, `CROP_FAILED` (retryable) when the photo could not be read or the crop stored |
 | `POST /api/media/thumbnails/{deployment_id}` | Make the missing thumbnails/previews for a deployment (async job, in the caller's job list, progress per 25 photos). The grid's Retry on a "No thumbnail" card calls it, and an upload whose AI does not run, or waits for the next GPU run, starts the same job; a job still waiting for the deployment is reused |
 | `DELETE /api/media/batch` | Soft-delete media by id list, body `{ "media_ids": [...] }`. Runs as the caller, so RLS changes only photos they uploaded (while at least `project_member`) or any photo in a project they administer; other ids, and ids already deleted, are skipped without an error. Returns `{ deleted, requested, deleted_at, deleted_ids, skipped_ids }`; `deleted_at` is shared by the batch, for Undo. `POST /api/media/batch/restore` (body `{ media_ids, deleted_at }`) undoes it under the same rule and returns `{ restored, restored_ids, skipped_ids }` |
-| `POST /api/media/run-selected` | **Write** per photo (see [Access](#access)): photos the caller cannot change are left out, `403` when that is all of them. The grid's *Run AI again*: body `{ media_ids (up to 200), steps?, confidence_threshold? }`, steps as for `POST /api/pipeline/run` (default `["speciesnet"]`, at least one), with the same flag-built steps added after them. Answers at once with `{ job_id, status: "queued", deployment_ids, media_count }`: one `ai_run` job runs the steps on those photos only, with `only_unannotated` off, so a model skips only the photos it has done itself and those with a human verdict. On AWS it waits for the next REANNZ GPU batch. `PIPELINE_BUSY` (retryable) while an AI job is queued or running on any of their deployments; `FEATURE_DISABLED` without `FF_PIPELINE_ENABLED` |
+| `POST /api/media/run-selected` | **Write** per photo (see [Access](#access)): photos the caller cannot change are left out, `403` when that is all of them. The grid's *Run AI again*: body `{ media_ids (up to 200), steps?, confidence_threshold? }`, steps as for `POST /api/pipeline/run` (default `["speciesnet"]`, at least one), with the same flag-built steps added after them. Answers at once with `{ job_id, status: "queued", deployment_ids, media_count }`: one `ai_run` job runs the steps on those photos only, with `only_unannotated` off, so a model skips only the photos it has done itself and those with a human verdict. On AWS it waits for the next REANNZ GPU batch. `PIPELINE_BUSY` (retryable) while an AI job is queued or running on any of their deployments; `INVALID_REQUEST` for `speciesnet` where `POST /api/pipeline/run` refuses it |
 
 ---
 
@@ -317,7 +317,7 @@ Deployment helpers used by the upload flow and Insights. JWT required. Prefix `/
 
 ## CamtrapDP Import
 
-Prefix `/api/camtrapdp`. Gated by `FF_CAMTRAPDP_IMPORT_ENABLED` (`FEATURE_DISABLED` when off).
+Prefix `/api/camtrapdp`.
 
 | Method · Path | Description |
 |---|---|
@@ -329,12 +329,12 @@ Prefix `/api/camtrapdp`. Gated by `FF_CAMTRAPDP_IMPORT_ENABLED` (`FEATURE_DISABL
 
 ## CamtrapDP Export
 
-Prefix `/api/exports`. JWT required, except the signed download link. Gated by `FF_CAMTRAPDP_EXPORT_ENABLED` (returns `FEATURE_DISABLED` when off,
-and the Download CamtrapDP buttons then fall back to the Edge Function's metadata-only ZIP).
+Prefix `/api/exports`. JWT required, except the signed download link. Without an object store for the ZIP the start route answers
+`FEATURE_DISABLED`, and the Download CamtrapDP buttons then fall back to the Edge Function's metadata-only ZIP.
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/exports/camtrapdp` | Start an export of one project with its original photos (#328). Body `{ project_id, deployment_ids?, date_from?, date_to? }`, the filters of ww-backend's `export-camtrap-dp`. Returns `{ job_id }`; poll `GET /api/jobs/{id}`. The job calls the function as the caller, so its `project_viewer` check decides (viewers and organisation managers export too, ww-backend #331); `404` here when the project is in another organisation. Each original goes into the ZIP at the `media/<deploymentID>/<mediaID>.<ext>` path media.csv gives it, read from the archive (Google Drive, or S3 on AWS) with three tries; one that cannot be read stays in media.csv and is named in `datapackage.json`'s description, and the job ends `completed_with_errors`. The ZIP goes to the private Azure Blob container `CAMTRAPDP_EXPORT_CONTAINER` (default `camtrapdp-exports`) as `<job_id>.zip` (on S3, `exports/<job_id>.zip` in `S3_BUCKET`), `result_url` is a read-only link valid for 24 hours that needs no sign-in (a SAS link on Azure; on S3 the signed download route below, or a presigned GET while `EXPORT_LINK_SECRET` is unset), and a lifecycle rule deletes the ZIP 7 days after it is written. Without an object store for the ZIP (`AZURE_STORAGE_CONNECTION_STRING` on `azure`, `S3_BUCKET` on `s3`; `settings.camtrapdp_export_enabled`) the route answers `FEATURE_DISABLED`, as with the flag off, and the website falls back to the metadata-only package. Refused above `CAMTRAPDP_EXPORT_MAX_BYTES` (default 4 GiB). Rate limit 5/minute |
+| `POST /api/exports/camtrapdp` | Start an export of one project with its original photos (#328). Body `{ project_id, deployment_ids?, date_from?, date_to? }`, the filters of ww-backend's `export-camtrap-dp`. Returns `{ job_id }`; poll `GET /api/jobs/{id}`. The job calls the function as the caller, so its `project_viewer` check decides (viewers and organisation managers export too, ww-backend #331); `404` here when the project is in another organisation. Each original goes into the ZIP at the `media/<deploymentID>/<mediaID>.<ext>` path media.csv gives it, read from the archive (Google Drive, or S3 on AWS) with three tries; one that cannot be read stays in media.csv and is named in `datapackage.json`'s description, and the job ends `completed_with_errors`. The ZIP goes to the private Azure Blob container `CAMTRAPDP_EXPORT_CONTAINER` (default `camtrapdp-exports`) as `<job_id>.zip` (on S3, `exports/<job_id>.zip` in `S3_BUCKET`), `result_url` is a read-only link valid for 24 hours that needs no sign-in (a SAS link on Azure; on S3 the signed download route below, or a presigned GET while `EXPORT_LINK_SECRET` is unset), and a lifecycle rule deletes the ZIP 7 days after it is written. Without an object store for the ZIP (`AZURE_STORAGE_CONNECTION_STRING` on `azure`, `S3_BUCKET` on `s3`; `settings.object_store_configured`) the route answers `FEATURE_DISABLED`, and the website falls back to the metadata-only package. Refused above `CAMTRAPDP_EXPORT_MAX_BYTES` (default 4 GiB). Rate limit 5/minute |
 | `GET /api/exports/camtrapdp/{job_id}/download` | The export's `result_url` on S3 once `EXPORT_LINK_SECRET` is set (#462). No sign-in: the query `name`, `expires` (Unix seconds) and `sig` are the authorisation, `sig` being the hex HMAC-SHA256, keyed with `EXPORT_LINK_SECRET`, of the job id, `name` and `expires`. Each open answers `307` to a fresh presigned GET of `exports/<job_id>.zip` that saves as `name` and lasts `S3_PRESIGN_GET_SECONDS` (300 s), so the link works its whole 24 hours even though a presigned URL dies with the Lambda role session that signed it. `403` for an expired, altered or malformed link, with no reason; `404` on another backend or with the secret unset |
 
 ---
@@ -353,8 +353,7 @@ Prefix `/api/reports`. JWT required, the demo account included: it only reads. G
 ## Wildlife Brain — Embeddings & Clustering
 
 DINOv3 embeddings → UMAP → HDBSCAN clustering → vector-store similarity, and the active-learning review
-queue. JWT required; gated by **`FF_WILDLIFE_BRAIN_ENABLED`**, on by default (#344): off, every
-`/api/brain` route answers `FEATURE_DISABLED`.
+queue. JWT required.
 Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md).
 
 > **Vector store:** these endpoints are backed by **`pgvector` in Supabase** (live since 2026-07-09) —
@@ -381,14 +380,14 @@ Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE
 
 ### Active Learning & Review
 
-Same prefix; the queue/score endpoints are additionally gated by **`FF_ACTIVE_LEARNING_ENABLED`**.
+Same prefix; the queue/score endpoints are gated by **`FF_ACTIVE_LEARNING_ENABLED`** (off: `FEATURE_DISABLED`).
 
 | Method · Path | Description |
 |---|---|
 | `POST /api/brain/recalculate-al-scores/{deployment_id}` | **Write** (see [Access](#access)). Recompute active-learning scores for a deployment |
 | `GET /api/brain/review-queue/{deployment_id}` | Media ranked by `active_learning_score` DESC with AI label + score reasons (`?limit=50`) |
-| `POST /api/brain/review/{media_id}` | **Write** (see [Access](#access)), demo refused, `FF_WILDLIFE_BRAIN_ENABLED` only. Record a reviewer decision (`approve` / `reassign` → `human_reviewed`, `expert` → `expert_reviewed`) as the photo's human row: added when it has none, updated when it has one |
-| `POST /api/brain/review/batch` | **Write** per photo, demo refused, `FF_WILDLIFE_BRAIN_ENABLED` only. One decision on up to 500 photos: body `{ media_ids, decision: 'reassign' \| 'expert', taxon_id?, scientific_name?, vernacular_name? }` (`reassign` needs `taxon_id` or `scientific_name`; more than 500 is `422`). The same meaning as the per-photo route, written in chunks of 50. Without a species, `expert` keeps a photo's own label and changes its status. Photos the caller may not change are skipped, `403` when that is all of them. → `{ created, updated, observation_ids, skipped: [{ media_id, reason: 'not_writable' \| 'not_found' }] }` |
+| `POST /api/brain/review/{media_id}` | **Write** (see [Access](#access)), demo refused, no flag. Record a reviewer decision (`approve` / `reassign` → `human_reviewed`, `expert` → `expert_reviewed`) as the photo's human row: added when it has none, updated when it has one |
+| `POST /api/brain/review/batch` | **Write** per photo, demo refused, no flag. One decision on up to 500 photos: body `{ media_ids, decision: 'reassign' \| 'expert', taxon_id?, scientific_name?, vernacular_name? }` (`reassign` needs `taxon_id` or `scientific_name`; more than 500 is `422`). The same meaning as the per-photo route, written in chunks of 50. Without a species, `expert` keeps a photo's own label and changes its status. Photos the caller may not change are skipped, `403` when that is all of them. → `{ created, updated, observation_ids, skipped: [{ media_id, reason: 'not_writable' \| 'not_found' }] }` |
 
 ---
 
@@ -475,7 +474,7 @@ account cannot create or revoke. Organisation managers do this in Settings, Inte
 | `GET /api/v1/devices` | `X-API-Key` · `devices:read` | The cameras deployed in the organisation's projects: every live camera with at least one deployment, open or ended and not deleted, in a live project of the organisation, the project rule telemetry follows. Cameras belong to no organisation (ww-backend#346), so a camera lent to another organisation's project is in both lists. `id`, `name`, `bluetooth_id`, `device_eui`, `created_at`, newest registered first (`created_at`, then `id`). `?limit=&offset=` |
 | `GET /api/v1/devices/{device_eui}/telemetry` | `X-API-Key` · `telemetry:read` | The camera's `lorawan_messages` whose deployment is in one of the organisation's projects (ww-backend#323), newest first, with each message's decoded values from `lorawan_parsed_messages` (`TELEMETRY_FIELDS` in `domain/public_api.py`): `battery_level`, `battery_mv`, `sd_free_pct`, `temperature_c`, the health fields `self_test_bits`, `last_reset_reason`, `reset_count`, `hours_since_reset` and `ai_failures`, and `model_output`, null where the message did not carry one. No health state: ww-backend works it out per deployment, not per message (#427). `?date_from=&date_to=&limit=` (≤ 1,000). An EUI with none answers `[]` |
 | `GET /api/v1/observations` | `X-API-Key` · `observations:read` | One verdict per live photo with at least one live observation, chosen as the grid's `photoVerdict` chooses it (#170; `photo_verdict` is its port): the label fields of the observation the card shows, `is_empty`, and `human_reviewed` when any observation is reviewed. Photos in `media.created_at` then `id` order, their observations in `created_at` order. `?project_id=&deployment_id=&limit=&offset=` |
-| `POST /api/v1/export/camtrapdp` | `X-API-Key` · `export:camtrapdp` | The [CamtrapDP export](#camtrapdp-export) job for the key's organisation: the same body and package, with `export-camtrap-dp` called with the service role and `organisation_id` (ww-backend#290). 404 for a project outside the organisation, and while `FF_CAMTRAPDP_EXPORT_ENABLED` is off or there is no object store for the ZIP. Returns `{ job_id }` |
+| `POST /api/v1/export/camtrapdp` | `X-API-Key` · `export:camtrapdp` | The [CamtrapDP export](#camtrapdp-export) job for the key's organisation: the same body and package, with `export-camtrap-dp` called with the service role and `organisation_id` (ww-backend#290). 404 for a project outside the organisation, and while there is no object store for the ZIP. Returns `{ job_id }` |
 | `GET /api/v1/jobs/{job_id}` | `X-API-Key` · `export:camtrapdp` | A job one of the organisation's keys started (`organisation_id` in `api_jobs.job_data`): `status`, `progress`, `message`, `error`, `result_url`. Any other job answers 404; `/api/jobs/{id}` does not serve these jobs to signed-in users |
 
 ---

@@ -60,6 +60,8 @@ export interface BatchWait {
   queued_at: string | null
   /** How long the run usually takes to start, from the batch and cron settings, rounded up by the API. */
   usual_wait_minutes: number
+  /** The scheduled cluster run that takes the job, up to an hour in the past while it starts; null without a schedule. */
+  next_run_at?: string | null
 }
 
 export interface JobInfo {

@@ -376,9 +376,6 @@ async def test_step_config_overrides_threshold_and_speciesnet_type_wins(monkeypa
 
 
 def test_build_pipeline_steps_places_fusion_last(monkeypatch):
-    monkeypatch.setattr(settings, "FF_ML_ENABLED", True)
-    monkeypatch.setattr(settings, "FF_PIPELINE_ENABLED", True)
-    monkeypatch.setattr(settings, "FF_MEDIA_REGISTRY_ENABLED", True)
     monkeypatch.setattr(settings, "FF_SPECIESNET_ENABLED", True)
     monkeypatch.setattr(settings, "FF_BIOCLIP_ENABLED", True)
     monkeypatch.setattr(settings, "FF_GEMINI_PRESENCE_ENABLED", True)

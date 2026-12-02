@@ -177,7 +177,7 @@ def _estimate_photos(dispatch: dict) -> int:
 
 def queues_grouping(dispatch: dict) -> bool:
     """Finalising this batch job queues more GPU work: an annotate job's grouping (``jobs/ingest._finalize_annotate``)."""
-    return dispatch.get("kind") == "annotate" and settings.FF_WILDLIFE_BRAIN_ENABLED
+    return dispatch.get("kind") == "annotate"
 
 
 def _grouping_seconds(dispatches: list[dict]) -> float:
@@ -439,7 +439,7 @@ async def awaiting_grouping(slurm_job_id: str) -> list[str]:
     Finalising queues the grouping before it marks the job complete (``jobs/ingest._finalize_annotate``),
     so a job that has left this list has its grouping in the queue already.
     """
-    if not slurm_job_id or not settings.FF_WILDLIFE_BRAIN_ENABLED:
+    if not slurm_job_id:
         return []
     awaiting: list[str] = []
     for row in await asyncio.to_thread(_slurm_job_rows, slurm_job_id):
@@ -575,7 +575,7 @@ async def finish(lease_id: str, reports: list[dict]) -> None:
         body = {
             "parts_total": int(report.get("parts_total") or 0),
             "failed_media": list(report.get("failed_media") or []),
-            # From here a part with no ingest try waits for a free cpu instance (jobs/ingest.py).
+            # Every part's ingest event was sent before this: the tick ages a part with no try from here (jobs/ingest.py).
             "finished_at": _now().isoformat(),
         }
         await object_store.put_object(done_key(lease_id, job_id), json.dumps(body).encode("utf-8"), "application/json")

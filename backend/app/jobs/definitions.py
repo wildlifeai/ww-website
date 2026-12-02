@@ -18,6 +18,7 @@ import structlog
 from app.jobs.drive_archive import migrate_archive_job
 from app.jobs.inat_sync import sync_inat_job
 from app.jobs.store import (
+    batch_wait_phrase,
     complete_phase,
     create_job,
     emit_event,
@@ -29,8 +30,6 @@ from app.jobs.store import (
     start_phase,
     update_job,
     update_summary,
-    usual_batch_wait_minutes,
-    wait_in_words,
 )
 from app.schemas.job import EventType, JobStatus, ProgressEvent, ProgressPhase
 from app.services.db_utils import rows_of
@@ -837,19 +836,15 @@ async def reserve_ai_job(dep_ids: list[str], user_id: str | None) -> tuple[str |
 def build_pipeline_steps() -> list:
     """Build the ordered pipeline step list from the enabled feature flags.
 
-    Returns an empty list when ML/pipeline are disabled (or no per-step flags are on),
-    in which case callers skip the AI pipeline entirely. Single source of truth shared by
+    Returns an empty list when no model step is on (media prep alone is thumbnails, not AI), in
+    which case callers skip the AI pipeline entirely and an upload makes its thumbnails in their
+    own job; otherwise the thumbnails (media_prep) come first. Single source of truth shared by
     the upload job's inline AI phase and the standalone ``auto_annotate_deployments``.
     """
     from app.config import settings
     from app.schemas.pipeline import PipelineStepType
 
-    if not (settings.FF_ML_ENABLED and settings.FF_PIPELINE_ENABLED):
-        return []
-
-    steps: list = []
-    if settings.FF_MEDIA_REGISTRY_ENABLED:
-        steps.append(PipelineStepType.MEDIA_PREP)
+    steps: list = [PipelineStepType.MEDIA_PREP]
     # Gemini presence runs before SpeciesNet and writes its own rows without
     # altering SpeciesNet's, so the two can be compared on the same frames.
     if settings.FF_GEMINI_PRESENCE_ENABLED:
@@ -862,6 +857,9 @@ def build_pipeline_steps() -> list:
     # Evidence fusion reads what every step above wrote, so it always goes last.
     if settings.FF_EVIDENCE_FUSION_ENABLED:
         steps.append(PipelineStepType.EVIDENCE_FUSION)
+    # No model, no AI: the upload says "no AI step enabled" and the import queues no AI job.
+    if all(s == PipelineStepType.MEDIA_PREP for s in steps):
+        return []
     return steps
 
 
@@ -956,7 +954,7 @@ async def auto_annotate_deployments(
                 # Reflect the camera's own EXIF scores as edge observations before the
                 # pipeline, as the upload job does, so the Camera AI result exists when
                 # the cloud steps run and feeds the detection notifications below (#161).
-                # Self-gated on FF_EDGE_REFLECT_ENABLED; best-effort (never raises).
+                # Best-effort (never raises).
                 from app.domain.edge_reflection import reflect_edge_deployment
 
                 await reflect_edge_deployment(dep_id)
@@ -987,15 +985,10 @@ async def auto_annotate_deployments(
 async def auto_embed_deployment(deployment_id: str, user_id: str | None = None) -> None:
     """Embed + cluster a deployment's animal crops after annotation (best-effort).
 
-    Gated on ``FF_WILDLIFE_BRAIN_ENABLED``; no-op when the Brain is disabled or
-    the deployment has no animal crops yet. A process that can't embed (no ML stack,
-    HF_TOKEN or GPU) skips it with one info log and writes no run. Failures are
+    No-op when the deployment has no animal crops yet. A process that can't embed (no ML
+    stack, HF_TOKEN or GPU) skips it with one info log and writes no run. Failures are
     logged, never raised, so a missing GPU / vector store never breaks the upload flow.
     """
-    from app.config import settings
-
-    if not settings.FF_WILDLIFE_BRAIN_ENABLED:
-        return
     from app.domain.wildlife_brain import EmbeddingUnavailableError, embed_and_cluster_deployment
 
     try:
@@ -1588,19 +1581,17 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                         ),
                     )
                     # Wildlife Brain: embed + cluster the new animal crops so the
-                    # Group → Cluster (embeddings) view populates. No-op unless
-                    # FF_WILDLIFE_BRAIN_ENABLED; best-effort (never raises) so a
-                    # missing GPU / vector store can't break the upload.
-                    if settings.FF_WILDLIFE_BRAIN_ENABLED:
-                        await emit_event(
-                            job_id,
-                            ProgressEvent(
-                                type=EventType.PROGRESS,
-                                phase=ProgressPhase.AI_PIPELINE,
-                                message=f"🧠 Clustering similar images — {_dep_id[:8]}…",
-                            ),
-                        )
-                        await auto_embed_deployment(_dep_id, user_id=_user_id)
+                    # Group → Cluster (embeddings) view populates. Best-effort (never
+                    # raises) so a missing GPU / vector store can't break the upload.
+                    await emit_event(
+                        job_id,
+                        ProgressEvent(
+                            type=EventType.PROGRESS,
+                            phase=ProgressPhase.AI_PIPELINE,
+                            message=f"🧠 Clustering similar images, {_dep_id[:8]}…",
+                        ),
+                    )
+                    await auto_embed_deployment(_dep_id, user_id=_user_id)
                 except Exception as _pipeline_err:
                     pipeline_errors += 1
                     logger.warning(
@@ -1785,10 +1776,8 @@ def thumbnails_need_their_own_job(deployment_ids: list[str], steps: list, run_ai
     GPU run (``ai_route == "batch"``, AWS) would have them hours later. Either way the review grid
     would say "Processing…" with nothing running. The run's media_prep then finds them made.
     """
-    from app.config import settings
-
     ai_runs_soon = bool(steps and run_ai) and ai_route != "batch"
-    return bool(deployment_ids) and settings.FF_MEDIA_REGISTRY_ENABLED and not ai_runs_soon
+    return bool(deployment_ids) and not ai_runs_soon
 
 
 def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queued: tuple[str, str] | None = None) -> tuple[dict[str, str], str]:
@@ -1798,7 +1787,7 @@ def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queu
     the AI ran in the upload job, unless one of the conditions for running it failed. The
     ``result`` is ``{"ai": "ran"}``, ``{"ai": "queued", "ai_job_id": ...}`` or ``{"ai": "not_run",
     "ai_reason": ...}``; the upload dock reads ``ai_reason``. A job on the GPU batch states the wait
-    as the dock does ("Waiting for the next GPU run, usually within 5 hours").
+    as the dock does ("Waiting for the next GPU run, in about 4 hours").
     """
     if not run_ai:
         reason = "turned off for this upload"
@@ -1810,8 +1799,8 @@ def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queu
         ai_job_id, route = queued
         wait = ""
         if route == "batch":
-            usual = usual_batch_wait_minutes()
-            wait = f" for the next GPU run, usually within {wait_in_words(usual)}" if usual > 0 else " for the next GPU run"
+            phrase = batch_wait_phrase()
+            wait = f" for the next GPU run, {phrase}" if phrase else " for the next GPU run"
         return {"ai": "queued", "ai_job_id": ai_job_id}, f"AI analysis queued{wait} (job {ai_job_id[:8]})"
     else:
         return {"ai": "ran"}, "AI analysis complete"
@@ -1926,8 +1915,8 @@ async def _queue_reprocess_batches(job_id: str, deployment_ids: list[str], model
         child = await create_job(user_id=user_id, kind="ai_reprocess", label=label, deployment_ids=[deployment_id])
         await enqueue_job("reprocess_deployment_job", child, deployment_id, model_name)
         job_ids.append(child)
-    usual = usual_batch_wait_minutes()
-    wait = f", usually within {wait_in_words(usual)}" if usual > 0 else ""
+    phrase = batch_wait_phrase()
+    wait = f", {phrase}" if phrase else ""
     message = f"Queued {len(job_ids)} deployment(s) for the next GPU run{wait}" if job_ids else "No deployments to reprocess"
     await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=message, result={"job_ids": job_ids})
 

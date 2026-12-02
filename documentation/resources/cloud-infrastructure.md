@@ -447,7 +447,7 @@ Run quarterly (or before a cost review):
 ## Dev → prod parity audit
 
 Three silent parity gaps reached production in two days (26 Jul 2026): a stale `media` RLS
-predicate, missing `GOOGLE_DRIVE_*` config, and missing `FF_MEDIA_REGISTRY_ENABLED` +
+predicate, missing `GOOGLE_DRIVE_*` config, and the missing Media Registry flag +
 `media-renditions` bucket. Each one made a feature fail invisibly — green ticks over empty tables.
 
 **[`scripts/parity_audit.py`](../../scripts/parity_audit.py)** diffs **storage buckets**, **auth

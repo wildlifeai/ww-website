@@ -482,7 +482,6 @@ def ingest_env(monkeypatch):
     monkeypatch.setattr(ingest, "update_job", AsyncMock())
     dispatch = {"backend": "batch", "name": "annotate_deployments_job", "kind": "annotate", "args": [[DEP], "u1"], "kwargs": {}}
     monkeypatch.setattr(ingest, "_dispatch_of", AsyncMock(return_value=dispatch))
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", True)
     return seen
 
 
@@ -561,48 +560,135 @@ def requeue(monkeypatch):
     enqueue = AsyncMock()
     monkeypatch.setattr("app.jobs.dispatch.enqueue_job", enqueue)
     monkeypatch.setattr(settings, "BATCH_MAX_ATTEMPTS", 2)
+    monkeypatch.setattr(settings, "CPU_FUNCTION_TIMEOUT_SECONDS", 900)
+    monkeypatch.setattr(settings, "CPU_EVENT_MAX_AGE_SECONDS", 21600)
     return enqueue
 
 
-async def test_a_timed_out_ingest_is_queued_again_and_the_job_fails_after_its_last_try(ingest_env, requeue):
+@pytest.fixture
+def clock(monkeypatch):
+    """Sets the time the ingest writes in its markers, minutes from the test's start: ``clock(21)``."""
+    start = datetime.now(timezone.utc)
+
+    def at(minutes: float) -> datetime:
+        monkeypatch.setattr(ingest, "_now", lambda: start + timedelta(minutes=minutes))
+        return start + timedelta(minutes=minutes)
+
+    return at
+
+
+# A started try is over 20 minutes after its start: the cpu function's 900 s Timeout and the part
+# lock's 300 s TTL. An event never started is dropped 6 hours after it was sent, and one delivered
+# by then has ended 20 minutes later.
+OVER = 20
+DROPPED = 6 * 60 + OVER
+
+
+def test_the_ends_come_from_the_cpu_functions_own_limits(monkeypatch):
+    monkeypatch.setattr(settings, "CPU_FUNCTION_TIMEOUT_SECONDS", 600)
+    monkeypatch.setattr(settings, "CPU_EVENT_MAX_AGE_SECONDS", 3600)
+    assert ingest.ingest_over_after() == timedelta(seconds=600 + 300)
+    assert ingest.event_over_after() == timedelta(seconds=3600 + 600 + 300)
+
+
+async def test_a_timed_out_ingest_is_queued_again_and_the_job_fails_after_its_last_try(ingest_env, requeue, clock):
     await _store_part([{"media_id": "m1", "deployment_id": DEP}])
     await _done(1)
+    clock(0)
     assert await ingest._start_try(LEASE, JOB, 1) == 1  # the cluster's ingest starts, then Lambda stops it
 
-    assert await ingest.released_lease_decision(LEASE, JOB, now=_at(5)) == ("keep", "")  # it may still be running
+    for minutes in (5, OVER - 0.1):  # it may still be running, or its dead holder's lock still held
+        assert await ingest.released_lease_decision(LEASE, JOB, now=clock(minutes)) == ("keep", "")
     requeue.assert_not_awaited()
-    assert await ingest.released_lease_decision(LEASE, JOB, now=_at(18)) == ("keep", "")  # past the cpu timeout
+    assert await ingest.released_lease_decision(LEASE, JOB, now=clock(OVER + 0.1)) == ("keep", "")  # it has ended
     requeue.assert_awaited_once_with("ingest_results_part_job", LEASE, JOB, 1)
     assert (await _marker())["attempt"] == 2 and (await _marker())["queued"]
-    assert await ingest.released_lease_decision(LEASE, JOB, now=_at(20)) == ("keep", "")  # waiting for a cpu instance
-    assert requeue.await_count == 1
 
+    clock(OVER + 50)
     assert await ingest._start_try(LEASE, JOB, 1) == 2  # the queued try was counted when it was queued; it stops too
-    action, reason = await ingest.released_lease_decision(LEASE, JOB, now=_at(40))
+    assert await ingest.released_lease_decision(LEASE, JOB, now=clock(OVER + 50 + OVER - 0.1)) == ("keep", "")
+    action, reason = await ingest.released_lease_decision(LEASE, JOB, now=clock(OVER + 50 + OVER + 0.1))
     assert action == "fail" and "part 1" in reason and "2 tries" in reason
     assert requeue.await_count == 1
 
 
-async def test_a_queued_try_ingests_the_part_and_hands_the_job_back_to_the_usual_rule(ingest_env, requeue, monkeypatch):
-    monkeypatch.setattr(ingest, "finalize_if_complete", AsyncMock(return_value=False))
+async def test_a_queued_try_ingests_the_part_and_the_tick_then_only_finalises(ingest_env, requeue, monkeypatch):
+    finalize = AsyncMock(return_value=False)
+    monkeypatch.setattr(ingest, "finalize_if_complete", finalize)
     await _store_part([{"media_id": "m1", "deployment_id": DEP}])
     await _done(1)
     await ingest._start_try(LEASE, JOB, 1)
-    await ingest.released_lease_decision(LEASE, JOB, now=_at(18))
+    await ingest.released_lease_decision(LEASE, JOB, now=_at(OVER + 1))
 
     assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"
     assert len(ingest_env) == 1 and (await _marker())["attempt"] == 2
-    assert await ingest.released_lease_decision(LEASE, JOB, now=_at(60)) == (None, "")
+    assert await ingest.released_lease_decision(LEASE, JOB, now=_at(60)) == ("keep", "")
+    assert finalize.await_args.args == (LEASE, JOB) and finalize.await_args.kwargs == {"wait": False}
+    assert requeue.await_count == 1
 
 
-async def test_a_part_never_started_waits_for_a_cpu_instance_before_it_is_queued(ingest_env, requeue):
+async def test_a_part_waiting_for_a_cpu_instance_is_left_alone_until_its_event_is_dropped(ingest_env, requeue, clock):
+    # 1 Dec 2026 on dev: 37 parts for 5 cpu instances, the parts' events waited in the async queue
+    # for over 17 minutes, and the tick sent each again, then again, so the job failed.
+    for part in (1, 2):
+        await _store_part([{"media_id": f"m{part}", "deployment_id": DEP}], part=part)
+    await _done(2)
+    clock(0)
+    await ingest._start_try(LEASE, JOB, 1)  # part 1 runs; part 2's event waits for an instance
+    for minutes in range(15, DROPPED, 15):  # dev's tick, every 15 minutes, for 6 hours
+        assert await ingest.released_lease_decision(LEASE, JOB, now=clock(minutes)) == ("keep", "")
+        if minutes > OVER:
+            assert [c.args for c in requeue.await_args_list] == [("ingest_results_part_job", LEASE, JOB, 1)]  # part 1 ended
+    assert await ingest.released_lease_decision(LEASE, JOB, now=clock(DROPPED + 1)) == ("keep", "")  # the queue dropped it
+    assert requeue.await_args.args == ("ingest_results_part_job", LEASE, JOB, 2) and requeue.await_count == 2
+    assert await ingest._start_try(LEASE, JOB, 2) == 1  # the cluster's own event or the tick's: one try either way
+
+
+async def test_a_queued_try_waits_for_an_instance_however_long_then_counts_once_dropped(ingest_env, requeue, clock):
     await _store_part([{"media_id": "m1", "deployment_id": DEP}])
-    await _done(1, finished_minutes_ago=5)
+    await _done(1)
+    clock(0)
+    await ingest._start_try(LEASE, JOB, 1)
+    await ingest.ingest_stopped(LEASE, JOB, 1, "PostgREST 502")
+    assert await ingest.released_lease_decision(LEASE, JOB, now=clock(1)) == ("keep", "")  # try 2 queued at once
+    for minutes in range(16, DROPPED, 15):
+        assert await ingest.released_lease_decision(LEASE, JOB, now=clock(minutes)) == ("keep", "")
+    assert requeue.await_count == 1
+    action, reason = await ingest.released_lease_decision(LEASE, JOB, now=clock(1 + DROPPED + 1))
+    assert action == "fail" and "2 tries" in reason  # its event was dropped: try 2 is spent
+
+
+async def test_a_queued_try_that_finds_its_part_held_waits_for_the_holder_to_end(ingest_env, requeue, clock, monkeypatch):
+    monkeypatch.setattr(settings, "BATCH_MAX_ATTEMPTS", 3)
+    await _store_part([{"media_id": "m1", "deployment_id": DEP}])
+    await _done(1)
+    clock(0)
+    await ingest._start_try(LEASE, JOB, 1)
+    await ingest.ingest_stopped(LEASE, JOB, 1, "boom")
+    await ingest.released_lease_decision(LEASE, JOB, now=clock(1))  # queues try 2
+
+    async with locks.exclusive(f"batch-ingest:{LEASE}:{JOB}:1"):  # a holder the stopped try left, or a redrive
+        clock(2)
+        assert await ingest.ingest_results_part(LEASE, JOB, 1) == "busy"
+    assert await _marker() == {"attempt": 2, "started_at": clock(2).isoformat()}
+    assert await ingest.released_lease_decision(LEASE, JOB, now=clock(2 + OVER - 0.1)) == ("keep", "")
+    assert requeue.await_count == 1
+    assert await ingest.released_lease_decision(LEASE, JOB, now=clock(2 + OVER + 0.1)) == ("keep", "")
+    assert requeue.await_count == 2 and (await _marker())["attempt"] == 3
+
+
+async def test_a_try_the_tick_could_not_send_is_sent_by_the_next_tick(ingest_env, requeue):
+    await _store_part([{"media_id": "m1", "deployment_id": DEP}])
+    await _done(1)
+    await ingest._start_try(LEASE, JOB, 1)
+    await ingest.ingest_stopped(LEASE, JOB, 1, "boom")
+    stopped = await _marker()
+    requeue.side_effect = [RuntimeError("Lambda throttled the invoke"), None]
+
     assert await ingest.released_lease_decision(LEASE, JOB) == ("keep", "")
-    requeue.assert_not_awaited()
-    assert await ingest.released_lease_decision(LEASE, JOB, now=_at(13)) == ("keep", "")
-    requeue.assert_awaited_once_with("ingest_results_part_job", LEASE, JOB, 1)
-    assert await ingest._start_try(LEASE, JOB, 1) == 1  # the cluster's own event or the tick's: one try either way
+    assert await _marker() == stopped  # not left queued for an event that was never sent
+    assert await ingest.released_lease_decision(LEASE, JOB) == ("keep", "")
+    assert requeue.await_count == 2 and (await _marker())["attempt"] == 2 and (await _marker())["queued"]
 
 
 async def test_the_job_is_not_failed_while_another_part_still_runs(ingest_env, requeue):
@@ -632,6 +718,52 @@ async def test_the_usual_rule_applies_without_the_clusters_done_or_once_finalise
     await object_store.put_object(finalized_key(LEASE, JOB), b"{}")
     assert await ingest.released_lease_decision(LEASE, JOB, now=_at(60)) == (None, "")
     requeue.assert_not_awaited()
+
+
+# ── a finalise that stopped is run by the tick (#531) ────────────────
+
+
+@pytest.fixture
+def every_part_in(ingest_env, monkeypatch):
+    """Part 1 of 1 is ingested and nothing finalised the job: its finalise stopped, or never ran."""
+    from app.domain.batch_lease import ingested_key
+
+    monkeypatch.setattr(ingest, "create_job", AsyncMock(return_value="e0000000-0000-4000-8000-000000000000"))
+    monkeypatch.setattr("app.jobs.dispatch.enqueue_job", AsyncMock())
+    monkeypatch.setattr("app.services.notifications_service.emit_detection_notifications", AsyncMock())
+
+    async def setup() -> None:
+        await _done(1)
+        await object_store.put_object(ingested_key(LEASE, JOB, 1), b"{}")
+
+    return setup
+
+
+async def test_the_tick_finalises_an_annotate_job_no_finalise_closed(every_part_in):
+    from app.domain.batch_lease import finalized_key
+
+    await every_part_in()
+    assert await ingest.released_lease_decision(LEASE, JOB) == ("keep", "")  # keep: the reaper must not fail the row
+    assert await object_store.object_exists(finalized_key(LEASE, JOB))
+    assert ingest.update_job.await_args.kwargs["status"].value == "completed"  # pyright: ignore[reportAttributeAccessIssue]
+    assert await ingest.released_lease_decision(LEASE, JOB) == (None, "")
+    assert not await ingest.finalize_if_complete(LEASE, JOB)  # the cluster's own finalize_batch_job, if it comes, does nothing
+
+
+async def test_the_tick_leaves_a_running_finalise_an_embed_job_and_an_error_alone(every_part_in, monkeypatch):
+    from app.domain.batch_lease import finalized_key
+
+    await every_part_in()
+    async with locks.exclusive(f"batch-finalize:{JOB}"):  # a finalise runs now
+        assert await ingest.released_lease_decision(LEASE, JOB) == ("keep", "")
+    assert not await object_store.object_exists(finalized_key(LEASE, JOB))
+
+    monkeypatch.setattr(ingest, "refresh_job", AsyncMock(side_effect=RuntimeError("PostgREST 502")))
+    assert await ingest.released_lease_decision(LEASE, JOB) == (None, "")  # the 60-minute rule, as before
+
+    monkeypatch.setattr(ingest, "_dispatch_of", AsyncMock(return_value={"backend": "batch", "kind": "embed"}))
+    assert await ingest.released_lease_decision(LEASE, JOB) == (None, "")  # its clustering is too long for the tick
+    assert not await object_store.object_exists(finalized_key(LEASE, JOB))
 
 
 async def test_an_ingest_error_is_tried_again_and_fails_the_job_only_on_the_last_try(ingest_env, requeue, monkeypatch):
@@ -778,7 +910,7 @@ async def test_a_later_try_finishes_the_photos_a_stopped_one_began_and_writes_no
     assert {r["media_id"] for r in kept} == set(photos[:-1]) and {r["source_model_version"] for r in kept} == {gemini}
 
     await _done(1)
-    assert await ingest.released_lease_decision(LEASE, JOB, now=_at(18)) == ("keep", "")  # the tick queues try 2
+    assert await ingest.released_lease_decision(LEASE, JOB, now=_at(OVER + 1)) == ("keep", "")  # the tick queues try 2
     state.stop_at.clear()
     assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"
     assert _observations(state.db) == clean  # every photo has every step's rows, none twice
@@ -786,6 +918,38 @@ async def test_a_later_try_finishes_the_photos_a_stopped_one_began_and_writes_no
 
     await ingest._write_part(LEASE, JOB, 1, attempt=3)  # one more try over the same photos
     assert _observations(state.db) == clean and state.asked == photos
+
+
+async def test_near_the_invocations_deadline_gemini_stops_and_the_part_is_still_ingested(real_ingest, monkeypatch):
+    from structlog.testing import capture_logs
+
+    from app.domain.batch_lease import ingested_key
+    from app.services import deadline
+    from app.services import gemini_presence as gp
+
+    state = await real_ingest()
+    photos, gemini = state.photos, settings.GEMINI_PRESENCE_MODEL
+    clock = {"now": 1000.0}
+    answer = gp.presence
+
+    def slow(images, variant, model, **kw):
+        clock["now"] += 100  # each Gemini call takes 100 s, as ServerError waits made them on 1 Dec
+        return answer(images, variant, model, **kw)
+
+    monkeypatch.setattr(gp, "presence", slow)
+    monkeypatch.setattr(deadline, "now", lambda: clock["now"])
+    monkeypatch.setattr(settings, "GEMINI_PRESENCE_RESERVE_SECONDS", 120)
+    # Gemini may start calls until 1150, 120 s before the deadline: two of the three photos.
+    with capture_logs() as logs, deadline.use(1000.0 + 150 + 120):
+        assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"
+
+    assert await object_store.object_exists(ingested_key(LEASE, JOB, 1))
+    rows = _observations(state.db)
+    assert state.asked == photos[:2] and {r["media_id"] for r in rows if r["source_model_version"] == gemini} == set(photos[:2])
+    speciesnet = {r["media_id"] for r in rows if r["source_model_version"] == speciesnet_service.SPECIESNET_VERSION}
+    assert speciesnet == set(photos)  # every step after Gemini still ran on every photo
+    (stop,) = [e for e in logs if e["event"] == "gemini_presence_stopped_for_deadline"]
+    assert stop["photos_unasked"] == 1 and stop["reserve_seconds"] == 120
 
 
 def test_a_resumed_run_keeps_out_only_the_photos_a_person_ruled_on():

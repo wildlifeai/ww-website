@@ -3,16 +3,19 @@
 """Job status polling endpoints.
 
 GET /api/jobs            → the authenticated user's jobs, filtered and paged (processing history)
+POST /api/jobs/status    → several of the caller's jobs at once (the upload dock's poll)
 GET /api/jobs/{id}       → current status + progress
 GET /api/jobs/{id}/result → download or signed URL (when completed)
 """
 
 from typing import List, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 from app.dependencies import get_current_user
-from app.jobs.store import JOB_CURSOR_PATTERN, get_job, list_jobs
+from app.jobs.store import JOB_CURSOR_PATTERN, MAX_JOBS_PER_READ, get_job, get_jobs, list_jobs
 from app.schemas.common import ApiMeta, ApiResponse
 from app.schemas.job import JobStatus
 
@@ -44,16 +47,38 @@ async def list_user_jobs(
     )
 
 
-def _authorize_job(job, user) -> None:
-    """404 if the job isn't the caller's. Hidden (not 403) so job ids can't be probed.
-
-    Owner-less jobs (legacy / system jobs that carry no ``user_id``) are readable by
+def _can_read(job, user) -> bool:
+    """Owner-less jobs (legacy / system jobs that carry no ``user_id``) are readable by
     any authenticated user; per-user jobs are scoped to the owner. A job an
     organisation's API key started is read with that organisation's keys
     (``GET /api/v1/jobs/{id}``), never here: its result is that organisation's data.
     """
-    if (job.user_id and job.user_id != user.id) or (not job.user_id and job.organisation_id):
+    return not ((job.user_id and job.user_id != user.id) or (not job.user_id and job.organisation_id))
+
+
+def _authorize_job(job, user) -> None:
+    """404 if the job isn't the caller's. Hidden (not 403) so job ids can't be probed."""
+    if not _can_read(job, user):
         raise HTTPException(status_code=404, detail="Job not found")
+
+
+class JobStatusRequest(BaseModel):
+    job_ids: List[UUID] = Field(..., min_length=1, max_length=MAX_JOBS_PER_READ, description="The jobs to read")
+
+
+@router.post("/status")
+async def get_jobs_status(body: JobStatusRequest, request: Request, user=Depends(get_current_user)):
+    """Several of the caller's jobs at once, each as ``GET /api/jobs/{id}`` answers it.
+
+    The upload dock polls with it: one request however many jobs an upload made, where a
+    request per job ran the API out of concurrent executions on a large upload. A job that is
+    not the caller's, or does not exist, is left out, as ``GET /api/jobs/{id}`` hides it.
+    """
+    jobs = await get_jobs([str(job_id) for job_id in body.job_ids])
+    return ApiResponse(
+        data={"jobs": [job.model_dump() for job in jobs if _can_read(job, user)]},
+        meta=ApiMeta(request_id=getattr(request.state, "request_id", None)),
+    )
 
 
 @router.get("/{job_id}")

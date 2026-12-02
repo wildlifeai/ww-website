@@ -53,9 +53,9 @@ of the same name (the script names each one it replaced):
   `S3_BUCKET`, `S3_REGION`). The backend reaches that bucket with your AWS sign-in, so start it
   with `AWS_PROFILE=ww-dev` set in its shell (PowerShell: `$env:AWS_PROFILE = 'ww-dev'`); without
   it an upload's job fails.
-- The AI is off: every flag that starts a model run is `false` (the pipeline and its steps, the
-  Wildlife Brain, model training). To test one, set it to `true` by hand; a `--force` rerun turns
-  it off again.
+- The AI is off: every flag that starts a model run is `false` (the pipeline steps, model
+  training). To test one, set it to `true` by hand; a `--force` rerun turns it off again. The
+  Wildlife Brain has no flag: its embed skips a process without the ML stack or `HF_TOKEN`.
 
 The frontend needs no `VITE_*` lines, see below. Without `VITE_GOOGLE_CLIENT_ID` (only in the
 `.env` if `/ww/dev/` holds it), Google sign-in takes the redirect flow instead of Google's own

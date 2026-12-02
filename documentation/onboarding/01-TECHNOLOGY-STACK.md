@@ -50,6 +50,8 @@ One requirements file per kind of image, each installed by a `backend/Dockerfile
 `requirements-ml.txt` takes the clustering stack from `requirements-lambda.txt` (`-r`), so the
 Dockerfile copies both wherever it installs the ML set. A dependency of code that runs on the
 `cpu` Lambda function goes in `requirements-lambda.txt`, or the function fails to import it.
+The model and clustering packages in those two files are `==` pins, raised only through their
+own Dependabot group; why, and what a bump needs, is in the header of `requirements-ml.txt`.
 
 ## External services
 
@@ -62,7 +64,7 @@ Dockerfile copies both wherever it installs the ML set. A dependency of code tha
 | **Google Drive** | Originals uploaded before the move to AWS (`gdrive://`), read only; a backend archives there only under `ARCHIVE_BACKEND=gdrive`, the code default, which the `.env` from `scripts/fetch-env.sh` replaces with the dev bucket | `GOOGLE_DRIVE_ENABLED`, under `ARCHIVE_BACKEND=gdrive` |
 | **AWS** | Dev and production hosting, which the dev site calls since 2026-11-26 and the production site since 2026-11-29: the API and CPU jobs on Lambda, S3 for uploads, originals and export ZIPs, SSM for settings ([settings](../resources/deployment-guide.md#aws-and-the-reannz-batch), [what exists](../resources/cloud-infrastructure.md#aws)) | `OBJECT_STORE_BACKEND`, `ARCHIVE_BACKEND`, `WORKER_BACKEND` |
 | **REANNZ** | GPU batches (SpeciesNet, BioCLIP, DINOv3) for the AWS path, leased from `api_jobs` by a scron job on the cluster, twice a day (`cluster/reannz/`) | `WORKER_BACKEND=lambda`, `WORKER_TOKEN_SHA256` |
-| **Vector store** | DINOv3 embeddings for the Wildlife Brain (similarity / clustering). **`pgvector` in the Supabase Postgres** — no new vendor; live since 2026-07-09. Vectors live in `media_embeddings.embedding`; the former Qdrant container has been **removed**. See [Deployment Guide → Vector Store](../resources/deployment-guide.md#vector-store--pgvector-supabase) | `FF_WILDLIFE_BRAIN_ENABLED` |
+| **Vector store** | DINOv3 embeddings for the Wildlife Brain (similarity / clustering). **`pgvector` in the Supabase Postgres**, no new vendor; live since 2026-07-09. Vectors live in `media_embeddings.embedding`; the former Qdrant container has been **removed**. See [Deployment Guide → Vector Store](../resources/deployment-guide.md#vector-store--pgvector-supabase) | always |
 | **iNaturalist** | Taxa autocomplete + lineage registration, observation publishing + community-ID sync | `FF_INAT_ENABLED` |
 | **Sentry** | Error tracking | `SENTRY_DSN` |
 | **Edge Impulse** | Trains Species Brains (on-camera classifiers) from a selection on the Media page: Studio + ingestion APIs driven by `services/edge_impulse.py`. Without credentials the action packages a dataset ZIP instead | `FF_MODEL_TRAINING_ENABLED` + `EDGE_IMPULSE_API_KEY` / `EDGE_IMPULSE_PROJECT_ID` (set on the **worker** too on Azure, in `/ww/<env>/` on AWS) |
@@ -74,22 +76,15 @@ Toggle behaviour without code changes (defined in `backend/app/config.py`):
 | Flag | Default | Controls |
 |------|---------|----------|
 | `FF_INAT_ENABLED` | `false` | iNaturalist endpoints |
-| `FF_ML_ENABLED` | `false` | ML-assisted classification — **must** be true or `build_pipeline_steps()` returns `[]` |
 | `FF_PUBLIC_API_ENABLED` | `false` | Public data API (`/api/v1/*`) |
-| `FF_CAMTRAPDP_IMPORT_ENABLED` | `true` | CamtrapDP package import |
-| `FF_CAMTRAPDP_EXPORT_ENABLED` | `true` | CamtrapDP export with the original photos; also needs an object store for its ZIPs. Storage, link and limits: [API reference](../resources/api-reference.md#camtrapdp-export) |
-| `FF_PIPELINE_ENABLED` | `false` | AI pipeline inference endpoints |
 | `FF_GBF_REPORT_ENABLED` | `false` | The GBF contribution report (`GET /api/reports/gbf`) |
 | `FF_SPECIESNET_ENABLED` | `false` | SpeciesNet detector+classifier step |
 | `FF_BIOCLIP_ENABLED` | `false` | BioCLIP secondary/zero-shot classifier step |
 | `FF_PER_CROP_CLASSIFY_ENABLED` | `false` | One AI observation per detection (not collapsed per image); requires the GPU (the ARQ worker on Azure, the REANNZ batch on AWS); see [04-AI-PIPELINE](./04-AI-PIPELINE.md) |
-| `FF_EDGE_REFLECT_ENABLED` | `false`¹ | Reflect the camera's on-device (Camera AI) EXIF predictions as `ai_origin='edge'` observations (¹ **on** for dev). See [dual-ai-production-rollout](../resources/dual-ai-production-rollout.md) |
 | `FF_MOTION_ROI_FALLBACK_ENABLED` | `false` | Motion-ROI crop fallback when SpeciesNet finds no bbox |
-| `FF_GEMINI_PRESENCE_ENABLED` | `false` | Gemini animal-presence step before SpeciesNet (one `animal`/`blank` row per frame, `source_model_version` = the Gemini model id, prompt v1 with its one-sentence description in `observation_comments`); needs `GEMINI_API_KEY`, tuned by `GEMINI_PRESENCE_MODEL` / `GEMINI_PRESENCE_VARIANT` / `GEMINI_PRESENCE_CONCURRENCY` (calls at once, 4). Set on the **worker** on Azure, in `/ww/<env>/` on AWS. See the [false-negatives report §6](../development%20reports/2026-09_false-negatives-and-vlm-audit/README.md) |
+| `FF_GEMINI_PRESENCE_ENABLED` | `false` | Gemini animal-presence step before SpeciesNet (one `animal`/`blank` row per frame, `source_model_version` = the Gemini model id, prompt v1 with its one-sentence description in `observation_comments`); needs `GEMINI_API_KEY`, tuned by `GEMINI_PRESENCE_MODEL` / `GEMINI_PRESENCE_VARIANT` / `GEMINI_PRESENCE_CONCURRENCY` (calls at once, 4) / `GEMINI_PRESENCE_RESERVE_SECONDS` (no call this close to a Lambda invocation's deadline, 120). Set on the **worker** on Azure, in `/ww/<env>/` on AWS. See the [false-negatives report §6](../development%20reports/2026-09_false-negatives-and-vlm-audit/README.md) |
 | `FF_EVIDENCE_FUSION_ENABLED` | `false` | Evidence-fusion step, last in the pipeline: one `source_type='consensus'` row per frame (`evidence_fusion_v1`) from the SpeciesNet, Gemini and edge rows plus burst motion; tuned by `EVIDENCE_FUSION_THRESHOLD` (0.5) and `BURST_GAP_SECONDS` (10, shared with motion ROI and the contact sheet). Set on the **worker** on Azure, in `/ww/<env>/` on AWS. Design: [evidence-pipeline architecture](../development%20reports/2026-09_evidence-pipeline-architecture/README.md); results: [false-negatives report §6](../development%20reports/2026-09_false-negatives-and-vlm-audit/README.md) |
-| `FF_WILDLIFE_BRAIN_ENABLED` | `true` | DINOv3 embedding / clustering / similarity. A process without the ML stack, `HF_TOKEN` or the GPU `EMBEDDING_DEVICE` names skips the embed step (#344) |
 | `FF_LABEL_CHECKS_ENABLED` | `false` | Label checks from DINOv3 fingerprints: `/api/label-checks`, the grid's *Needs a second look*, the recompute after each Brain run and nightly; also the crop file of a box a person draws, which the Brain then fingerprints in place of the AI's crop. Set on the ARQ worker as well; on AWS in `/ww/<env>/`. Needs ww-backend's `label_checks`, promoted to staging with dev on 2026-11-29 (ww-backend#411); the flag is off in production; tuned by `LABEL_CHECK_NEIGHBOURS`, `LABEL_CHECK_MIN_EXAMPLES`, `LABEL_CHECK_ODD_Z` and `LABEL_CHECK_NIGHTLY_HOUR_UTC`. See [label checks](../development%20reports/2026-11_label-checks.md) |
-| `FF_MEDIA_REGISTRY_ENABLED` | `false` | Thumbnail/crop generation + resolve endpoints |
 | `FF_ACTIVE_LEARNING_ENABLED` | `false` | Active-learning review queue + QA report |
 | `FF_INTELLIGENCE_ENABLED` | `false` | Conservation-intelligence endpoints (health, alerts, shift) |
 | `FF_MODEL_TRAINING_ENABLED` | `false` | Media → *Create species ID model…* (Edge Impulse training or dataset export). Set on the ARQ worker as well; off on AWS until [#463](https://github.com/wildlifeai/ww-website/issues/463); see [species-brain-training-spec](../development%20reports/species-brain-training-spec.md) |

@@ -50,6 +50,7 @@ def db(monkeypatch):
     monkeypatch.setattr("app.services.supabase_client.create_service_client", fake.client)
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 60)
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 240)
+    monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
     return fake
 
 

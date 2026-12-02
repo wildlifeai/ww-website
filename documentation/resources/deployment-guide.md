@@ -210,12 +210,10 @@ rollback's differences are [at the end](#on-the-azure-rollback).
 
 | Var | Enables |
 |-----|---------|
-| `FF_PIPELINE_ENABLED=true` | Inference endpoints. |
 | `FF_SPECIESNET_ENABLED=true` (+ `SPECIESNET_RUN_MODE`) | SpeciesNet detector+classifier. **Runs in the REANNZ batch, not the API image**; the batch also needs `WORKER_TOKEN_SHA256` and `GPU_IMAGE` ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). |
-| `FF_MEDIA_REGISTRY_ENABLED=true` | Thumbnails / animal crops (the **Labels** view is empty without crops). |
-| `FF_BIOCLIP_ENABLED`, `FF_WILDLIFE_BRAIN_ENABLED` (+ `HF_TOKEN` for the gated DINOv3 weights, `EMBEDDING_*`; the vector store is **pgvector** in Supabase — no `QDRANT_*` vars, Qdrant is removed) | BioCLIP + DINOv3 embeddings / clustering. See [Vector Store](#vector-store--pgvector-supabase) and [Wildlife Brain on a deployed worker](#wildlife-brain-on-a-deployed-worker). |
+| `FF_BIOCLIP_ENABLED`; the Wildlife Brain has no flag (`HF_TOKEN` for the gated DINOv3 weights, `EMBEDDING_*`; the vector store is **pgvector** in Supabase, no `QDRANT_*` vars, Qdrant is removed) | BioCLIP + DINOv3 embeddings / clustering. See [Vector Store](#vector-store--pgvector-supabase) and [Wildlife Brain on a deployed worker](#wildlife-brain-on-a-deployed-worker). |
 | `FF_MODEL_TRAINING_ENABLED` (+ `EDGE_IMPULSE_API_KEY`, `EDGE_IMPULSE_PROJECT_ID`) | Species Brain training from the Media page. The job runs on the **worker** when `REDIS_URL` is set, so set all three there as well as on the API; without the credentials the action only exports a dataset ZIP. Keep it off on AWS until training runs on the REANNZ cluster ([#463](https://github.com/wildlifeai/ww-website/issues/463)). |
-| `FF_GEMINI_PRESENCE_ENABLED` + `GEMINI_API_KEY` (+ `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `GEMINI_PRESENCE_CONCURRENCY`) | The Gemini presence step, wherever the pipeline runs (the worker on Azure, the `cpu` function's ingest on AWS). `GEMINI_PRESENCE_CONCURRENCY`, default 4, is the calls in flight at once in one step run, each with its own 429 and 5xx backoff; on AWS up to five `cpu` instances run at once, so 4 puts up to 20 calls in flight. 1 is one call at a time ([#531](https://github.com/wildlifeai/ww-website/issues/531)). |
+| `FF_GEMINI_PRESENCE_ENABLED` + `GEMINI_API_KEY` (+ `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `GEMINI_PRESENCE_CONCURRENCY`, `GEMINI_PRESENCE_RESERVE_SECONDS`) | The Gemini presence step, wherever the pipeline runs (the worker on Azure, the `cpu` function's ingest on AWS). `GEMINI_PRESENCE_CONCURRENCY`, default 4, is the calls in flight at once in one step run, each with its own 429 and 5xx backoff; on AWS up to five `cpu` instances run at once, so 4 puts up to 20 calls in flight. 1 is one call at a time. `GEMINI_PRESENCE_RESERVE_SECONDS`, default 120, applies only under a Lambda invocation's deadline: no call or retry starts within it and a call in flight ends by it, leaving the time to the steps after Gemini and the writes, which took about 0.3 s a photo in production's first ingest (29 Nov 2026, no Gemini), 12 s for a 40-photo part; raise it with `BATCH_PART_MAX_PHOTOS` ([#531](https://github.com/wildlifeai/ww-website/issues/531)). |
 | `FF_PER_CROP_CLASSIFY_ENABLED` | Per-detection (per-crop) species: one observation per animal, BioCLIP refines each crop. **Requires the GPU** (the REANNZ batch on AWS); default off (collapses per image when off). |
 | `BIOCLIP_MIN_SCORE` (default 0.5) | BioCLIP's own floor: a crop it scores below this gets no BioCLIP row, whatever the run's `confidence_threshold`, which is SpeciesNet's box cutoff (#433). A run's `config` can override it as `bioclip_min_score`, and `annotation_runs.config` records the value used. The code default needs no cloud change; to override it, set it on the ARQ worker on Azure, or as `/ww/<env>/BIOCLIP_MIN_SCORE` in SSM on AWS, where the `cpu` function's ingest writes the rows. 0.5 is SpeciesNet's species bar (`SPECIES_CONFIDENCE`), chosen on 27 Nov 2026 ([04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md#per-detection-classification-ff_per_crop_classify_enabled)). |
 
@@ -237,7 +235,7 @@ rollback's differences are [at the end](#on-the-azure-rollback).
 > ```bash
 > aws ssm get-parameters-by-path --path /ww/<env>/ --query "Parameters[].Name" --profile ww-<env>
 > ```
-> If `FF_PIPELINE_ENABLED`, `FF_SPECIESNET_ENABLED` or `FF_MEDIA_REGISTRY_ENABLED` is absent, that
+> If `FF_SPECIESNET_ENABLED` is absent, that
 > subsystem is off regardless of what the UI seems to show. A change reaches the functions at their
 > next cold start ([restart them](#aws-and-the-reannz-batch)).
 
@@ -279,10 +277,12 @@ which `backend/app/aws_params.py` loads at each cold start. Status and design:
 | `WORKER_TOKEN_SHA256` | empty, `/api/worker/*` answers 404 | SSM | Hex SHA-256 of the cluster's lease token |
 | `GPU_IMAGE` | empty | SSM, written by `deploy-aws.yml` | The GPU image (`ghcr.io/...:<sha>`) that `GET /api/worker/pending` tells the cluster to run |
 | `BATCH_MIN_PHOTOS`, `BATCH_MAX_WAIT_MINUTES` | 100, 60 | `BATCH_MAX_WAIT_MINUTES` 0 in SSM (dev and prod since 2026-11-29), so each check takes whatever waits | The submit gate: the cluster is asked to run once this many photos wait, or once the oldest batch job is this old |
-| `BATCH_CRON_INTERVAL_MINUTES` | 240 | 1140 in SSM, the 17:00 to 12:00 gap between the cluster's runs (2026-11-29) | The longest gap between the cluster's scheduled checks (its scrontab); must match it (`cluster/reannz/ww_cron.sh`). Added to the gate's wait for the wait the website states ([`batch_wait`](api-reference.md#jobs-async)) |
+| `BATCH_CRON_INTERVAL_MINUTES` | 240 | 1140 in SSM, the 17:00 to 12:00 gap between the cluster's runs (2026-11-29) | The longest gap between the cluster's scheduled checks (its scrontab); must match it (`cluster/reannz/ww_cron.sh`). Added to the gate's wait for the wait the website states with no schedule ([`batch_wait`](api-reference.md#jobs-async)) |
+| `BATCH_CRON_UTC_TIMES` | `04:00,23:00` | not set, the default is the scrontab's (12:00 and 17:00 NZ daylight time) | When the cluster's scheduled checks run, UTC; must match its scrontab. The website counts down to the next one a waiting job qualifies for (`next_run_at`); empty, it states the usual wait instead |
 | `BATCH_MAX_QUEUE_HOURS` | 24 | 48 in SSM, so one missed run fails no job | How long the reaper spares a queued batch job |
 | `BATCH_LEASE_MINUTES`, `BATCH_MAX_ATTEMPTS` | 30, 2 | | A lease with no heartbeat for this long is requeued; leases a job may lose before it fails, and tries each results part's ingest gets before the job fails ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)) |
-| `BATCH_LEASE_MAX_PHOTOS`, `BATCH_PART_MAX_PHOTOS` | 2,000, 40 | | Photos per lease and per results part. One `cpu` call of at most 15 minutes ingests a part; with Gemini presence a photo takes up to 12 s (26 Nov 2026 on dev), so 40 leaves room for its retry waits ([#531](https://github.com/wildlifeai/ww-website/issues/531)) |
+| `BATCH_LEASE_MAX_PHOTOS`, `BATCH_PART_MAX_PHOTOS` | 2,000, 40 | | Photos per lease and per results part. One `cpu` call of at most 15 minutes ingests a part; with Gemini presence a photo takes up to 12 s (26 Nov 2026 on dev), so 40 leaves room for its retry waits, and the Gemini step stops `GEMINI_PRESENCE_RESERVE_SECONDS` before the call's end ([#531](https://github.com/wildlifeai/ww-website/issues/531)) |
+| `CPU_FUNCTION_TIMEOUT_SECONDS`, `CPU_EVENT_MAX_AGE_SECONDS` | 900, 21,600 | set by the template from its `CpuTimeoutSeconds` and `CpuEventMaxAgeSeconds` parameters, which also set the `cpu` function's Timeout and `MaximumEventAgeInSeconds` | The tick queues a results part's ingest again only once its try is over for certain: started longer ago than the Timeout plus the part lock's TTL, or never started with an event older than the age the async queue keeps one ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)). Not SSM parameters: the template's environment value wins over one there |
 | `WW_LAMBDA_ROLE` | empty | `api` or `cpu`, set by the template | Which function this process is: mounts `/events` and the flush middleware, skips the lifespan reaper |
 | `WW_SSM_PREFIX`, `WW_ENV` | unset | `/ww/<env>/`, `<env>`, set by the template | Environment variables, not settings: the SSM path `aws_params.py` loads before `Settings()`, and the environment's name on the tick's metric line |
 | `SUPABASE_*` | empty | SSM | Empty defaults let the GPU image import the app; the API refuses to start without them (`Settings.require_supabase`) |
@@ -673,18 +673,14 @@ so **the worker must already be consuming the queue before you set it**, or jobs
 
 ### Wildlife Brain on a deployed worker
 
-`FF_WILDLIFE_BRAIN_ENABLED` defaults to `true` (#344), but an app that sets the variable keeps its
-value, so check the API and the worker
-(`az containerapp show -n <app> -g WW-AE --query "properties.template.containers[0].env"`). The
-embed step runs on the worker, after the pipeline, and needs:
+The Brain has no flag (#563). The embed step runs on the worker, after the pipeline, and needs
+(check with `az containerapp show -n <app> -g WW-AE --query "properties.template.containers[0].env"`):
 
 | Setting | Why |
 |---|---|
-| `FF_WILDLIFE_BRAIN_ENABLED=true` on the API and the worker | The API's `/api/brain` routes answer (off, `FEATURE_DISABLED`); the worker runs the embed after each annotation job |
 | `HF_TOKEN` (`secretref:hf-token`) | `dinov3-vith` weights are gated on HuggingFace. The token's account must have accepted access to `facebook/dinov3-vith16plus-pretrain-lvd1689m`. `deploy-backend.yml` syncs the secret from the `HF_TOKEN` GitHub secret and warns when it is missing |
 | `EMBEDDING_DEVICE=cuda` | The code default is `cpu`; the `gpu-t4` worker sets `cuda` |
 | `EMBEDDING_DEFAULT_MODEL` unset or `dinov3-vith` | 1280-d vectors; `dinov3-vits` is a different vector space |
-| `FF_MEDIA_REGISTRY_ENABLED=true` | The embed reads the animal crops the pipeline writes |
 | `--memory 16Gi` | ViT-H loads next to SpeciesNet and BioCLIP |
 
 A worker missing the ML stack, the token or the GPU logs `auto_embed_skipped` with the reason and

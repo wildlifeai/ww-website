@@ -466,7 +466,6 @@ def route(monkeypatch):
     enqueue = AsyncMock(return_value="local")
     monkeypatch.setattr(exports, "enqueue_job", enqueue)
     monkeypatch.setattr(exports, "create_job", AsyncMock(return_value="job-1"))
-    monkeypatch.setattr(exports.settings, "FF_CAMTRAPDP_EXPORT_ENABLED", True)
     monkeypatch.setattr(exports.settings, "AZURE_STORAGE_CONNECTION_STRING", "UseDevelopmentStorage=true")
     yield SimpleNamespace(module=exports, enqueue=enqueue)
     app.dependency_overrides.pop(get_current_user, None)
@@ -492,12 +491,6 @@ def test_route_starts_the_job_as_the_user(client, route, monkeypatch):
 def test_route_hides_another_organisations_project(client, route, monkeypatch):
     monkeypatch.setattr(route.module, "assert_access", AsyncMock(side_effect=HTTPException(status_code=404, detail="Not found")))
     assert _post(client).status_code == 404
-    route.enqueue.assert_not_awaited()
-
-
-def test_route_is_off_behind_its_flag(client, route, monkeypatch):
-    monkeypatch.setattr(route.module.settings, "FF_CAMTRAPDP_EXPORT_ENABLED", False)
-    assert _post(client).json()["error"]["code"] == "FEATURE_DISABLED"
     route.enqueue.assert_not_awaited()
 
 

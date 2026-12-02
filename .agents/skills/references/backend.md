@@ -138,6 +138,13 @@ Rules:
   original Lambda cannot answer into a redirect; a list that grows with the photos is paged or
   capped (the cluster's `items` pages, `clusters/multi`). The routes that break this today are in
   the migration report's "Left" table; don't add another.
+* A job on the `cpu` function runs under the invocation's deadline (`services/deadline.py`,
+  set by `lambda_events` from the adapter's `x-amzn-lambda-context` header; None elsewhere).
+  Work that can end early reads it and stops short of it, as the Gemini presence step does
+  (`GEMINI_PRESENCE_RESERVE_SECONDS`, #531), rather than be cut off at the Timeout with its
+  later steps unrun. A retry of a stopped `cpu` job is sent on a signal that its try is over
+  (`jobs/ingest.py`, `_try_of`), never after a guessed wait: an event can wait hours for a
+  free instance, and a second one only joins the same queue.
 * On Lambda a task left running in the process (`enqueue_local_job`, `asyncio.create_task`)
   stops when the invocation returns, so the job never finishes and the reaper fails it an hour
   later. Code that can run there dispatches through `enqueue_job`, which invokes the `cpu`

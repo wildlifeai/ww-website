@@ -10,9 +10,7 @@ import { useINat } from '../hooks/useINat'
 import { useJobHistory } from '../hooks/useJobs'
 import { SpeciesPicker, type SpeciesSelection } from '../components/data/SpeciesPicker'
 import { MixedMark, MixedWarning } from '../components/data/MixedCluster'
-import { FeatureOff } from '../components/common/FeatureOff'
 import { showUndoToast } from '../components/common/undoToastBus'
-import { isFeatureDisabled } from '../lib/featureFlags'
 import { CLUSTERS_PER_PAGE, MEMBERS_PER_STEP, confirmedText, orderClusters, pageOf } from '../lib/clusterReview'
 import { confirmWarning } from '../lib/clusterLabels'
 import { inatBlocker, inatErrorNotice, inatPublishNotice, type CardNotice } from '../lib/inatPublish'
@@ -572,7 +570,6 @@ export function ClusterReviewPage() {
   }
 
   if (clustersQ.isLoading) return <div style={{ padding: '2rem' }}>Loading clusters…</div>
-  if (isFeatureDisabled(clustersQ.error)) return <FeatureOff backTo={photosUrl} backLabel="Back to the photos" />
   if (clustersQ.error) {
     return <div style={{ padding: '2rem', color: 'var(--error)' }}>Could not load clusters: {errorText(clustersQ.error)}</div>
   }

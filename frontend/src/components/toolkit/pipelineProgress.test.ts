@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PipelineJob, PipelineState } from './PipelineStatusBox'
-import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, deriveAiStep, dockLabel, jobChanged, serverDone, uploadsStored } from './pipelineProgress'
+import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAiStep, dockLabel, jobChanged, serverDone, uploadsStored } from './pipelineProgress'
 
 const WAIT = { queued_at: '2026-11-22T01:00:00+00:00', usual_wait_minutes: 300 }
 
@@ -165,5 +165,13 @@ describe('uploadsStored', () => {
     expect(uploadsStored({ ...state([stored]), uploadError: 'staging unreachable' })).toBe(false)
     expect(uploadsStored(state([{ ...stored, serverStatus: 'failed', status: 'failed' }]))).toBe(false)
     expect(uploadsStored(state([{ ...stored, summary: { uploaded: 9, skipped: 0, failed: 1 } as PipelineJob['summary'] }]))).toBe(false)
+  })
+})
+
+describe('cardSafeText', () => {
+  it('says the card can come out, and counts the photos already in the library as stored', () => {
+    expect(cardSafeText(1439, 1230)).toBe('All 1439 photos are on the server (1230 were already in your library). You can remove the SD card.')
+    expect(cardSafeText(1, 1)).toBe('All 1 photo is on the server (1 was already in your library). You can remove the SD card.')
+    expect(cardSafeText(22, 0)).toBe('All 22 photos are on the server. You can remove the SD card.')
   })
 })

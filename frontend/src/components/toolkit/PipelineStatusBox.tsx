@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from 'react'
 import { CircleCheck, Info, TriangleAlert } from 'lucide-react'
 import type { BatchWait, ProgressPhase, ProgressSummary } from '../../types/job'
-import { aiAnalysisStatus, aiBatchWait, deriveAiStep, uploadsStored } from './pipelineProgress'
+import { aiAnalysisStatus, aiBatchWait, cardSafeText, deriveAiStep, uploadsStored } from './pipelineProgress'
 
 export type LogEntry = {
   ts: number
@@ -179,10 +179,11 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
     }
   } else if (aiFailed) {
     issue = { level: 'error', text: 'AI analysis hit an error on some deployments. Your photos are safe; you can retry from Processing history.' }
+  } else if (uploadsStored(state)) {
+    // Before the skipped note: photos already in the library are stored too, so the card is free.
+    issue = { level: 'ok', text: cardSafeText(total, dt.skipped) }
   } else if (dt.skipped > 0) {
     issue = { level: 'warn', text: `${dt.skipped} photo${dt.skipped !== 1 ? 's' : ''} skipped: already in your library. Nothing to do.` }
-  } else if (uploadsStored(state)) {
-    issue = { level: 'ok', text: `All ${total} photo${total !== 1 ? 's are' : ' is'} on the server. You can remove the SD card.` }
   }
 
   return { steps: [uploadStep, driveStep, aiStep], issue }

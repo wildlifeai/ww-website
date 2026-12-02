@@ -53,11 +53,10 @@ Rules:
   uses `insights_observation_counts` and `deployment_daily_counts` (`lib/insightsReads.ts`, #334).
 * A route whose feature flag is off answers HTTP 200 with `FEATURE_DISABLED`, which `apiClient`
   throws; read it with `isFeatureDisabled` (`lib/featureFlags.ts`), never a 404 or a message
-  (#559). Show a link to a flagged page (Dataset Health, UMAP, Cluster Review) only when
+  (#559). Show a link to a flagged page (Dataset Health) only when
   `useFeatureEnabled(feature, id)` is true: one cached probe per feature, not one per row
-  (`lib/featureFlags.ts`, UI audit decision 6). The probe can take seconds on Lambda, so a place
-  that should not jump when it answers (the grid's Review tab) reads `useFeatureState`, which
-  keeps "not known yet" apart, and shows a placeholder until it is true.
+  (`lib/featureFlags.ts`, UI audit decision 6). The probe can take seconds on Lambda. The
+  Wildlife Brain has no flag, so its pages (Cluster Review, UMAP) need no probe (#563).
 * A route that raises `HTTPException` reaches `apiClient` as code `UNKNOWN` with the `detail` as
   its message, and the status is lost, so match the message (`inatErrorNotice` in
   `lib/inatPublish.ts`).
@@ -66,15 +65,18 @@ Rules:
   `GuideDetailPage` loads the text. Don't import a guide's markdown anywhere eager, or every
   guide lands in the 175 kB first-load budget again (about 1.3 kB brotlied for a 4 KB guide).
 * On AWS a GPU job (AI analysis, grouping) stays `queued` until a REANNZ batch leases it, and
-  the job API sets `batch_wait` meanwhile, with the wait to state (`usual_wait_minutes`, from
-  `BATCH_MAX_WAIT_MINUTES` and `BATCH_CRON_INTERVAL_MINUTES`): word it with `batchWaitText`
+  the job API sets `batch_wait` meanwhile, with the run that takes it (`next_run_at`, from
+  `BATCH_CRON_UTC_TIMES`) and a fallback wait (`usual_wait_minutes`): word it with `batchWaitText`
   (`lib/batchWait.ts`), never as a run at 0% or a hard-coded hour (#460), and name what waits by
   the job's `kind` with `waitingWork`: AI analysis, the Wildlife Brain's grouping, or both
   (#574). The upload job's final message states the same wait with the backend's
-  `store.wait_in_words`, so change the two together (#432). A batch job (`gpu_batch`) reports every few minutes, so the dock's 15 s stall
+  `store.batch_wait_phrase`, so change the two together (#432). A batch job (`gpu_batch`) reports every few minutes, so the dock's 15 s stall
   rule skips it. The upload dock keeps a polled job only when `jobChanged`
   (`components/toolkit/pipelineProgress.ts`) counts a change, so a new job field the dock shows
-  must count there, or a job whose status stays `queued` never shows it.
+  must count there, or a job whose status stays `queued` never shows it. Read several jobs with
+  one `POST /api/jobs/status` (`lib/jobStatusPoll.ts`), never a request per job, and start the next
+  poll after the last one answered: the API runs at most 10 at once on Lambda, and a throttled
+  answer reaches the browser as "Could not reach the server".
 * A job's final `message` shows on the site only for a job with no events, or beside a
   `result_url`'s download link: the dock and Processing history show an upload's events. So a
   line the uploader must read is an event, and a fact the dock acts on is a field of the job's

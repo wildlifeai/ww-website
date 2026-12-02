@@ -15,7 +15,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import authz
-from app.config import settings
 from app.dependencies import get_current_user
 from app.domain.human_verdicts import ClusterStateError, Label, Reviewer, confirm_cluster, has_human_verdict, review_photos, unconfirm_cluster
 from app.routers import brain
@@ -363,13 +362,3 @@ def test_per_photo_review_updates_the_photos_human_row(api):
     assert r.json()["data"] == {"media_id": "m1", "decision": "reassign", "review_status": "human_reviewed"}
     [row] = _human_rows(db, "m1")
     assert row["id"] == "h1" and row["scientific_name"] == "Rattus rattus"
-
-
-def test_brain_writes_answer_feature_disabled_with_the_flag_off(api, monkeypatch):
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", False)
-    db = _db(roles=[MEMBER])
-    client = api(db)
-    assert client.post("/api/brain/clusters/c1/unconfirm").json()["error"]["code"] == "FEATURE_DISABLED"
-    batch = client.post("/api/brain/review/batch", json={"media_ids": ["m1"], "decision": "expert"})
-    assert batch.json()["error"]["code"] == "FEATURE_DISABLED"
-    assert db.writes == []

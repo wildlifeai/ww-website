@@ -24,6 +24,7 @@ from app.jobs import camtrapdp_import, dispatch, store
 from app.routers import camtrapdp as router
 from app.schemas.camtrapdp import CamtrapImportResult
 from app.schemas.job import JobStatus
+from app.schemas.pipeline import PipelineStepType
 from app.services import incoming, lambda_invoke, object_store
 
 USER = SimpleNamespace(id="u0000000-0000-4000-8000-000000000001", email="t@wildlife.ai", app_metadata={}, user_metadata={})
@@ -170,14 +171,14 @@ def jobs(monkeypatch):
 
 @pytest.fixture
 def importing(monkeypatch, local_store, jobs):
-    """A job's world: a database, an S3 archive, iNaturalist and the AI flag off."""
+    """A job's world: a database, an S3 archive, iNaturalist and no AI step to run."""
     db = _Db()
     archive = _Archive()
     monkeypatch.setattr(camtrapdp_import, "create_service_client", lambda: db)
     monkeypatch.setattr(object_store, "archive_service", lambda: archive)
     monkeypatch.setattr(settings, "ARCHIVE_BACKEND", "s3")
     monkeypatch.setattr(settings, "S3_BUCKET", "bucket")
-    monkeypatch.setattr(settings, "FF_ML_ENABLED", False)
+    monkeypatch.setattr("app.jobs.definitions.build_pipeline_steps", lambda: [])
     inat = AsyncMock(return_value={"scientific_name": "Rattus rattus", "inat_taxon_id": 44576})
     monkeypatch.setattr("app.domain.inaturalist.search_and_fetch_inat_taxon", inat)
     return SimpleNamespace(db=db, archive=archive, inat=inat)
@@ -295,7 +296,7 @@ async def test_a_database_error_fails_the_job_and_is_not_raised(importing):
 
 
 async def test_run_ai_queues_the_pipeline_for_the_images_in_the_zip_only(importing, monkeypatch):
-    monkeypatch.setattr(settings, "FF_ML_ENABLED", True)
+    monkeypatch.setattr("app.jobs.definitions.build_pipeline_steps", lambda: [PipelineStepType.SPECIESNET])
     enqueue = AsyncMock(return_value="local")
     monkeypatch.setattr(dispatch, "enqueue_job", enqueue)
     job_id, _key = await _run(_package(photos=3, public=2), run_ai=True)
@@ -307,6 +308,17 @@ async def test_run_ai_queues_the_pipeline_for_the_images_in_the_zip_only(importi
     assert (name, queued_job, user_id, force) == ("annotate_deployments_job", ai_job_id, USER.id, True)
     zip_media = {f["media_id"] for f in importing.archive.files}
     assert len(dep_ids) == 1 and set(media_ids) == zip_media and len(zip_media) == 3
+
+
+async def test_run_ai_queues_nothing_without_an_ai_step_to_run(importing, monkeypatch):
+    """A local backend or CI without the ML stack and with the other step flags off, as an upload."""
+    enqueue = AsyncMock(return_value="local")
+    monkeypatch.setattr(dispatch, "enqueue_job", enqueue)
+    job_id, _key = await _run(_package(photos=3, public=2), run_ai=True)
+
+    job = await store.get_job(job_id)
+    assert job is not None and job.status == JobStatus.COMPLETED and not (job.result or {}).get("ai_job_id")
+    enqueue.assert_not_awaited()
 
 
 def test_the_finished_job_keeps_a_hundred_warnings():

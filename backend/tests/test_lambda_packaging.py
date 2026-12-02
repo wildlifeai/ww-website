@@ -35,12 +35,12 @@ class FakeSsm:
 
 def test_ssm_parameters_fill_the_environment_once_without_overriding(monkeypatch):
     monkeypatch.setenv("WW_SSM_PREFIX", "/ww/dev")
-    monkeypatch.setenv("FF_ML_ENABLED", "pinned-by-template")
+    monkeypatch.setenv("WORKER_BACKEND", "pinned-by-template")
     monkeypatch.delenv("WW_TEST_SECRET", raising=False)
     monkeypatch.delenv("WW_TEST_OTHER", raising=False)
     ssm = FakeSsm(
         [
-            {"Parameters": [{"Name": "/ww/dev/WW_TEST_SECRET", "Value": "s1"}, {"Name": "/ww/dev/FF_ML_ENABLED", "Value": "x"}], "NextToken": "t"},
+            {"Parameters": [{"Name": "/ww/dev/WW_TEST_SECRET", "Value": "s1"}, {"Name": "/ww/dev/WORKER_BACKEND", "Value": "x"}], "NextToken": "t"},
             {"Parameters": [{"Name": "/ww/dev/WW_TEST_OTHER", "Value": "s2"}]},
         ]
     )
@@ -52,7 +52,7 @@ def test_ssm_parameters_fill_the_environment_once_without_overriding(monkeypatch
     finally:
         os.environ.pop("WW_TEST_SECRET", None)
         os.environ.pop("WW_TEST_OTHER", None)
-    assert os.environ["FF_ML_ENABLED"] == "pinned-by-template"
+    assert os.environ["WORKER_BACKEND"] == "pinned-by-template"
     assert ssm.calls[0] == {"Path": "/ww/dev/", "Recursive": True, "WithDecryption": True}
     assert ssm.calls[1]["NextToken"] == "t"
 
@@ -94,6 +94,26 @@ def test_the_cpu_function_runs_a_job_event(monkeypatch):
     resp = _client().post("/events", json={"ww-job": "embed_deployments_job", "args": ["job-1", []], "kwargs": {}})
     assert resp.status_code == 200 and resp.json() == {"ran": "embed_deployments_job"}
     assert update.await_args.args[0] == "job-1"
+
+
+def test_a_job_runs_under_the_invocations_deadline_from_the_adapters_header(monkeypatch):
+    from app.services import deadline
+
+    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "cpu")
+    seen: list = []
+
+    async def update(*args, **kwargs):
+        seen.append(deadline.at())
+
+    monkeypatch.setattr("app.jobs.definitions.update_job", update)
+    event = {"ww-job": "embed_deployments_job", "args": ["job-1", []], "kwargs": {}}
+    context = json.dumps({"request_id": "r1", "deadline": 1764585900123, "invoked_function_arn": "arn:aws:lambda:x"})
+    assert _client().post("/events", json=event, headers={"x-amzn-lambda-context": context}).status_code == 200
+    assert seen and set(seen) == {1764585900.123}
+    seen.clear()
+    assert _client().post("/events", json=event).status_code == 200  # no adapter, no deadline
+    assert seen and set(seen) == {None} and deadline.at() is None
+    assert lambda_events.invocation_deadline("not json") is None and lambda_events.invocation_deadline("[1]") is None
 
 
 def test_a_spilled_payload_is_read_then_dropped(monkeypatch, tmp_path):

@@ -56,7 +56,6 @@ def multi(monkeypatch):
     )
     monkeypatch.setattr(brain, "create_service_client", lambda: db)
     monkeypatch.setattr(brain, "accessible_deployment_ids", AsyncMock(side_effect=lambda user_id, ids: ids))
-    monkeypatch.setattr(settings, "FF_WILDLIFE_BRAIN_ENABLED", True)
     monkeypatch.setattr(brain, "MULTI_CLUSTER_MAX_PHOTOS", 5)
     app.dependency_overrides[get_current_user] = lambda: USER
     yield TestClient(app)

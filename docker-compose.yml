@@ -36,17 +36,10 @@ services:
       - INAT_REDIRECT_URI=${INAT_REDIRECT_URI:-http://localhost:8000/api/inat/callback}
       # Feature Flags
       - FF_INAT_ENABLED=${FF_INAT_ENABLED:-false}
-      - FF_ML_ENABLED=${FF_ML_ENABLED:-false}
       - FF_PUBLIC_API_ENABLED=${FF_PUBLIC_API_ENABLED:-false}
       - PUBLIC_API_RATE_LIMIT_PER_MINUTE=${PUBLIC_API_RATE_LIMIT_PER_MINUTE:-60}
-      - FF_PIPELINE_ENABLED=${FF_PIPELINE_ENABLED:-false}
       - FF_ACTIVE_LEARNING_ENABLED=${FF_ACTIVE_LEARNING_ENABLED:-false}
       - FF_GBF_REPORT_ENABLED=${FF_GBF_REPORT_ENABLED:-false}
-      # Dual AI: reflect the camera's own NN scores from EXIF as edge observations
-      # beside the cloud pipeline's. Defined in config.py and gating
-      # domain/edge_reflection.py, but never forwarded here, so the edge half of
-      # the report could not be switched on in a container.
-      - FF_EDGE_REFLECT_ENABLED=${FF_EDGE_REFLECT_ENABLED:-false}
       - FF_INTELLIGENCE_ENABLED=${FF_INTELLIGENCE_ENABLED:-false}
       # Label checks (#448): the routes, and the recompute after a Brain run and nightly.
       - FF_LABEL_CHECKS_ENABLED=${FF_LABEL_CHECKS_ENABLED:-false}
@@ -58,11 +51,9 @@ services:
       # Redis (future)
       - REDIS_URL=${REDIS_URL:-}
       # Wildlife Brain (vectors → Supabase pgvector) / Media Registry
-      - FF_WILDLIFE_BRAIN_ENABLED=${FF_WILDLIFE_BRAIN_ENABLED:-true}
       - FF_SPECIESNET_ENABLED=${FF_SPECIESNET_ENABLED:-false}
       - FF_BIOCLIP_ENABLED=${FF_BIOCLIP_ENABLED:-false}
       - BIOCLIP_DEVICE=${BIOCLIP_DEVICE:-cpu}
-      - FF_MEDIA_REGISTRY_ENABLED=${FF_MEDIA_REGISTRY_ENABLED:-false}
       # Species Brain training (Annotations → Actions → Create species ID model). The job
       # runs on the worker when REDIS_URL is set, so the worker carries the same values.
       - FF_MODEL_TRAINING_ENABLED=${FF_MODEL_TRAINING_ENABLED:-false}
@@ -100,8 +91,6 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       - SUPABASE_MEDIA_BUCKET=${SUPABASE_MEDIA_BUCKET:-media-renditions}
-      # The embed step after the pipeline runs here, so the worker reads the same flag.
-      - FF_WILDLIFE_BRAIN_ENABLED=${FF_WILDLIFE_BRAIN_ENABLED:-true}
       # A Brain run here queues its projects' label checks (#448).
       - FF_LABEL_CHECKS_ENABLED=${FF_LABEL_CHECKS_ENABLED:-false}
       - HF_TOKEN=${HF_TOKEN:-}

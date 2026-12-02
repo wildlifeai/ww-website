@@ -3,10 +3,10 @@
 //
 // What to say while AI or grouping waits for the GPU batch (#460). On AWS a GPU job waits in
 // the queue for the next run on the REANNZ cluster. The job API sets `batch_wait` only while a
-// job waits, with `usual_wait_minutes` worked out from the batch and cron settings
-// (`store.usual_batch_wait_minutes`), so on Azure, where the work runs at once, the wording stays
-// as it was. Every place that states the wait words it with `batchWaitText`; the upload job's final
-// message states it in the same words (`store.wait_in_words` in the backend, #432).
+// job waits, with `next_run_at`, the scheduled run that takes it (`store.next_batch_run_at`), and
+// `usual_wait_minutes` for a server with no schedule; on Azure, where the work runs at once, the
+// wording stays as it was. Every place that states the wait words it with `batchWaitText`; the
+// upload job's final message states it in the same words (`store.batch_wait_phrase`, #432).
 import type { BatchWait, JobSummary } from '../types/job'
 
 /** A wait in words: "an hour", "2 hours", "45 minutes". */
@@ -16,9 +16,22 @@ export function waitInWords(minutes: number): string {
   return minutes === 1 ? 'a minute' : `${minutes} minutes`
 }
 
-/** The one line shown while a job waits for the GPU batch. */
-export function batchWaitText(wait: BatchWait): string {
+/** Time left until a run: "about 4 hours", "about an hour", "about 40 minutes" (the backend's
+ *  `store.until_in_words`). */
+export function untilInWords(minutes: number): string {
+  if (minutes >= 90) return `about ${Math.floor(minutes / 60 + 0.5)} hours`
+  if (minutes >= 45) return 'about an hour'
+  return `about ${Math.max(5, Math.ceil(minutes / 5) * 5)} minutes`
+}
+
+/** The one line shown while a job waits for the GPU batch: a countdown to its run, worked out
+ *  again on each render, or the usual wait from a server with no schedule. */
+export function batchWaitText(wait: BatchWait, now = Date.now()): string {
   const text = 'Waiting for the next GPU run'
+  if (wait.next_run_at) {
+    const minutes = (Date.parse(wait.next_run_at) - now) / 60_000
+    return minutes > 0 ? `${text}, in ${untilInWords(minutes)}` : `${text}, starting now`
+  }
   return wait.usual_wait_minutes > 0 ? `${text}, usually within ${waitInWords(wait.usual_wait_minutes)}` : text
 }
 

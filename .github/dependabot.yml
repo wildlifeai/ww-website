@@ -74,11 +74,26 @@ updates:
       interval: monthly
     target-branch: dev
     open-pull-requests-limit: 5
-    # The requirements are floors (>=) with no lockfile, so a PR that only
+    # Most requirements are floors (>=) with no lockfile, so a PR that only
     # raises a floor changes nothing that gets installed. Only move a
     # requirement when the new release falls outside it, such as a == pin.
     versioning-strategy: increase-if-necessary
     groups:
+      # The model packages are == pins (requirements-ml.txt and
+      # requirements-lambda.txt, #438). A bump changes model code, so it comes
+      # alone and needs a run on the labelled set as well as green CI. A
+      # dependency joins the first group it matches, so this one is first.
+      ml-models:
+        patterns:
+          - torch
+          - transformers
+          - huggingface-hub
+          - huggingface_hub
+          - speciesnet
+          - pybioclip
+          - hdbscan
+          - scikit-learn
+          - umap-learn
       backend-minor-and-patch:
         update-types:
           - minor

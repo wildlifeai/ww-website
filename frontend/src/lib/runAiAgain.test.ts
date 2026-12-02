@@ -40,8 +40,7 @@ describe('messages', () => {
     expect(aiRunQueued(12)).toMatch(/^AI queued for 12 photos\./)
   })
 
-  it('names the feature switch when the pipeline is off', () => {
-    expect(aiRunRefusal({ code: 'FEATURE_DISABLED' })).toMatch(/turned off/)
+  it('says the run was not queued when the refusal carries no message', () => {
     expect(aiRunRefusal(null)).toBe(AI_NOT_QUEUED)
   })
 })

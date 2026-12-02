@@ -182,14 +182,14 @@ async def _start_ai(result: CamtrapImportResult, user_id: str) -> None:
 
     Not the fileless CSV references: media prep cannot resolve them, and hundreds of them once
     blocked the event loop. ``force``: imported labels must not make the pipeline skip these
-    media. A no-op unless ``FF_ML_ENABLED``.
+    media. A no-op when there is no AI step to run (``build_pipeline_steps``), as for an upload.
     """
-    from app.config import settings
+    from app.jobs.definitions import build_pipeline_steps
 
     pending = result.pending_drive_uploads
     dep_ids = sorted({p.deployment_id for p in pending if p.deployment_id})
     media_ids = sorted({p.media_id for p in pending if p.media_id})
-    if not settings.FF_ML_ENABLED or not dep_ids:
+    if not dep_ids or not build_pipeline_steps():
         return
     from app.jobs.dispatch import enqueue_job
 
