@@ -12,8 +12,10 @@ part's photos just before it fetches them (``domain/batch_lease.items_page``); a
 before paging answers with the photos inline, and those are used as they are. It leases again
 until the API answers that nothing more can come, then exits 0; while an annotate job it ran is
 still being ingested, the API says when to ask again, so the grouping that job queues runs in
-this job too (``domain/batch_lease.lease_answer``, #572). A crash leaves the lease to expire;
-the reaper requeues the jobs.
+this job too (``domain/batch_lease.lease_answer``, #572). Each lease request carries the job's
+deadline, the Slurm end time ``ww_infer.sl`` passes as ``WW_JOB_DEADLINE``, and the API leases
+only the work that fits before it (#619). A crash leaves the lease to expire; the reaper requeues
+the jobs.
 
 Per photo the job records the SpeciesNet prediction, a BioCLIP label for every crop the
 pipeline will make (the boxes ``build_speciesnet_observations`` keeps, or the whole frame
@@ -308,16 +310,36 @@ async def run_lease(api: Api, manifest: dict, work: Path, models: Models) -> Non
         await api.post(f"/api/worker/lease/{lease_id}/done", {"jobs": reports})
 
 
+def job_deadline() -> Optional[datetime]:
+    """When Slurm stops this job, from ``WW_JOB_DEADLINE`` (ISO 8601 with an offset); None when not known."""
+    raw = os.environ.get("WW_JOB_DEADLINE", "").strip()
+    if not raw:
+        return None
+    try:
+        deadline = datetime.fromisoformat(raw)
+    except ValueError:
+        deadline = None
+    if deadline is None or deadline.tzinfo is None:
+        logger.warning("batch_deadline_unreadable", value=raw)
+        return None
+    return deadline
+
+
 async def run(api: Api, work: Path, models: Optional[Models] = None, max_leases: int = 0) -> int:
     """Lease and run until the API has nothing left (or ``max_leases``); returns the leases run."""
     models = models or default_models()
     work.mkdir(parents=True, exist_ok=True)
+    request: dict[str, Any] = {"slurm_job_id": os.environ.get("SLURM_JOB_ID", ""), "paged": True}
+    deadline = job_deadline()
+    if deadline is not None:
+        request["deadline"] = deadline.isoformat()  # an older API ignores it
     leases = 0
     while not max_leases or leases < max_leases:
-        manifest = await api.post("/api/worker/lease", {"slurm_job_id": os.environ.get("SLURM_JOB_ID", ""), "paged": True})
+        manifest = await api.post("/api/worker/lease", request)
         if not manifest.get("lease_id"):
             # A job this one ran is still being ingested, and queues its grouping once finalised
-            # (#572): ask again when the API says. A bare null means nothing more can come.
+            # (#572): ask again when the API says. A bare null means nothing more can come before
+            # the deadline.
             if not manifest.get("retry_after_seconds"):
                 break
             logger.info("batch_awaiting_grouping", jobs=manifest.get("awaiting"), retry_after_seconds=manifest["retry_after_seconds"])

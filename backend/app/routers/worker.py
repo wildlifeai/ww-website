@@ -17,7 +17,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from app.config import settings
 from app.domain import batch_lease
@@ -45,6 +45,9 @@ class LeaseRequest(BaseModel):
     slurm_job_id: str = ""
     # The photos come a part at a time from GET /lease/{id}/items/{job}; false (an older image) keeps them inline.
     paged: bool = False
+    # When Slurm stops the job, ISO 8601 with an offset: the lease takes only the jobs that fit before it (#619).
+    # None (an older image) sizes the lease by photos alone.
+    deadline: Optional[AwareDatetime] = None
 
 
 class HeartbeatRequest(BaseModel):
@@ -80,7 +83,7 @@ async def pending():
 @router.post("/lease")
 async def lease(body: LeaseRequest):
     """Take queued work. ``{"lease_id": null}`` when there is none, with ``retry_after_seconds`` while more is to come."""
-    return await batch_lease.lease_answer(body.max_photos, body.slurm_job_id, paged=body.paged)
+    return await batch_lease.lease_answer(body.max_photos, body.slurm_job_id, paged=body.paged, deadline=body.deadline)
 
 
 @router.get("/lease/{lease_id}/items/{job_id}")
