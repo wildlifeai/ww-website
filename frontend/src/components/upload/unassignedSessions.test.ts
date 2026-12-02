@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BREAKDOWN_SHOWN, buildSessions, defaultDeploymentName, fileIndicesWithStatus, foldBreakdown, liveSessions,
-  planBulkCreate, resolutionBreakdown, selectForUpload, SESSION_GAP_MS, unresolvedFileIndices, uploadButtonState,
-  withoutTestPhotos,
+  accessNote, BREAKDOWN_SHOWN, buildSessions, defaultDeploymentName, fileIndicesWithStatus, foldBreakdown, liveSessions,
+  photoCountsByKey, planBulkCreate, resolutionBreakdown, selectForUpload, SESSION_GAP_MS, unresolvedFileIndices,
+  uploadButtonState, withoutTestPhotos,
 } from './unassignedSessions'
 import type { ResolutionRow, TriageSession } from './unassignedSessions'
 
@@ -342,6 +342,43 @@ describe('read-only claims', () => {
     expect(fileIndicesWithStatus(files, paths, ids, rows, ['read_only', 'no_access'])).toEqual([0, 1])
     expect(fileIndicesWithStatus(files, paths, ids, rows, ['no_access'])).toEqual([])
     expect(fileIndicesWithStatus(files, paths, ids, rows, ['matched'])).toEqual([2])
+  })
+})
+
+describe('photos skipped for access (#621)', () => {
+  const OTHER = '51cc8fba-0000-4000-8000-000000000002'
+  const OWN = 'aabbccdd-0000-4000-8000-000000000000'
+  const deployments = [{ id: OWN, project_id: 'p1', location_name: 'North Ridge' }]
+  const { files, paths } = fixture([
+    { path: 'MEDIA/51CC8FBA/A0001.JPG', ms: T0 },
+    { path: 'MEDIA/51CC8FBA/A0002.BMP', ms: T0 + 1 },
+    { path: 'MEDIA/AABBCCDD/B0001.JPG', ms: T0 },
+    { path: 'IMG_0001.JPG', ms: T0 },
+  ])
+  const ids = [OTHER, null, OWN, null]
+
+  it.each(['no_access', 'read_only'] as const)('leaves the %s frames out and names the signed-in account', (verdict) => {
+    const rows = resolutionBreakdown(files, paths, ids, deployments, { [OTHER]: verdict })
+    expect(fileIndicesWithStatus(files, paths, ids, rows, ['read_only', 'no_access'])).toEqual([0, 1])
+    expect(accessNote(rows, 'helper@example.org')).toBe(
+      'Signed in as helper@example.org. Switch account, or ask a project admin to make you a member.',
+    )
+  })
+
+  it('says nothing when no photo is skipped for access', () => {
+    const rows = resolutionBreakdown(files, paths, ids, deployments, { [OTHER]: 'not_found' })
+    expect(rows.map((r) => r.status)).toEqual(['not_found', 'unknown', 'matched'])
+    expect(accessNote(rows, 'helper@example.org')).toBeNull()
+    expect(accessNote([], 'helper@example.org')).toBeNull()
+  })
+
+  it('keeps the next step when the account has no email', () => {
+    const rows = resolutionBreakdown(files, paths, ids, deployments, { [OTHER]: 'no_access' })
+    expect(accessNote(rows, undefined)).toBe('Switch account, or ask a project admin to make you a member.')
+  })
+
+  it('counts photos per claim key for the server log, an id and its card folder as one', () => {
+    expect(photoCountsByKey(files, paths, ids)).toEqual({ '51CC8FBA': 2, AABBCCDD: 1 })
   })
 })
 

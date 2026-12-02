@@ -3,7 +3,7 @@ title: Uploading photos from a camera
 description: How the Upload page matches photos to deployments, and what capture sessions are
 category: Analysis
 order: 5
-updated: 2026-11-29
+updated: 2026-12-03
 ---
 
 Open **Upload** and drop in the `MEDIA` folder from a Wildlife Watcher SD card, or a CamtrapDP package (`.zip`) from another camera-trap tool. You can upload to projects where you are a member or an admin; viewers can look but not add.
@@ -16,7 +16,9 @@ Before you upload, **Where these photos will go** lists each deployment the phot
 
 - **matched**: uploads as it is.
 - **not in the database** or **no deployment info**: you choose where the photos go.
-- **in a project you cannot access** or **can't upload to**: these photos are left out.
+- **in a project you cannot access** or **can't upload to**: these photos are left out, because the account you are signed in with, named under the list, is not a member or admin of that project.
+
+To upload photos that were left out, either **Log out** from the account menu and sign in with an account that is a member of the project, such as the one that deployed the camera, or ask an admin of the project to make you a member, then select the folder again.
 
 ## Capture sessions
 
