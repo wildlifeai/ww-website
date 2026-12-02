@@ -101,6 +101,8 @@ def test_parse_endpoint_drops_test_photos_and_counts_them(client, drive_upload):
     exif = [img["exif"] for img in body["images"]]
     assert [e.get("test_photo", False) for e in exif] == [True, True, False, False, False]
     assert [e.get("deployment_id") for e in exif] == [None, None, REAL, None, "7785FABB"]
+    # The name each stored frame was sent with survives the capture-time rename (#620).
+    assert [e.get("original_file_name") for e in exif] == [None, None, "A0000030.JPG", "IMG_0001.JPG", "A0000040.JPG"]
 
     # The zero id never reaches the deployment lookup or auto-create, and the count rides to the job.
     assert drive_upload["deployment_ids"] == [REAL]

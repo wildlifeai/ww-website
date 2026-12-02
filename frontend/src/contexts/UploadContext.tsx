@@ -18,7 +18,7 @@ import React, {
   useState,
 } from 'react'
 import { apiClient } from '../lib/apiClient'
-import { registerLocalPreviews } from '../lib/localPreviewStore'
+import { MAX_PREVIEWS, registerLocalPreviews } from '../lib/localPreviewStore'
 import { derivePhase, type UploadPhase } from '../lib/uploadPhase'
 import { orderFilesBySession, planBatches } from '../lib/uploadPlanning'
 import type { PipelineState, PipelineJob, LogEntry } from '../components/toolkit/PipelineStatusBox'
@@ -342,8 +342,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       setPendingSince(Date.now())
 
       // Instant thumbnails: mint object URLs from the user's own files now, so the
-      // Annotations grid can show them within ~1s (before any server rendition).
-      registerLocalPreviews(files)
+      // Annotations grid can show them within ~1s (before any server rendition). Only the
+      // first files to be sent: the store's cap would evict the first of a large upload (#620).
+      registerLocalPreviews(files.slice(0, MAX_PREVIEWS))
 
       // Batch boundaries must never span two deployments — see lib/uploadPlanning.
       const batchPlan = planBatches(files.length, perFileDeployment, BATCH_SIZE)
@@ -388,6 +389,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             ],
             lastUpdateTs: Date.now(),
           }))
+
+          // Each batch's previews as it is sent, so the photos landing next have theirs.
+          registerLocalPreviews(chunk)
 
           const formData = new FormData()
           for (const f of chunk) formData.append('files', f)
