@@ -173,7 +173,7 @@ async def enqueue_thumbnail_backfill(
     from app.jobs.definitions import start_thumbnail_backfill
 
     # The job shows in the user's processing history and drives the grid's "Processing…" for
-    # that deployment; a thumbnails job still waiting there (an upload's) is reused.
+    # that deployment.
     job_id = await start_thumbnail_backfill(deployment_id, user.id)
     return ApiResponse(
         data={"job_id": job_id, "status": "queued", "deployment_id": deployment_id},

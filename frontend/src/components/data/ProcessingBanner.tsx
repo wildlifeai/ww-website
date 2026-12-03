@@ -4,8 +4,8 @@
 // ProcessingBanner: explains blank thumbnails and missing labels on the review grid. When an
 // upload or AI run is still processing a deployment the user is looking at, the grid would
 // otherwise show empty cards with no reason. Driven by the user's active jobs (GET /api/jobs),
-// intersected with the deployments currently in view. A run that only makes thumbnails (an
-// upload without the AI, or a Retry) says so, not that the AI is analysing, and work that
+// intersected with the deployments currently in view. A run that only makes thumbnails (Retry,
+// or the grid's own retry) says so, not that the AI is analysing, and work that
 // waits for the next GPU run (AWS, `batch_wait`) says that, not "Analysing 0%", naming it by
 // kind: AI analysis, the Wildlife Brain's grouping, or both (#574).
 import { Link } from 'react-router-dom'
