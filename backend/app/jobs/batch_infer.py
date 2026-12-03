@@ -14,7 +14,9 @@ until the API answers that nothing more can come, then exits 0; while an annotat
 still being ingested, the API says when to ask again, so the grouping that job queues runs in
 this job too (``domain/batch_lease.lease_answer``, #572). Each lease request carries the job's
 deadline, the Slurm end time ``ww_infer.sl`` passes as ``WW_JOB_DEADLINE``, and the API leases
-only the work that fits before it (#619). An API that does not answer is asked again at its own
+only the work that fits before it (#619), and waits for a grouping only while it can still run
+before then: otherwise the job exits, freeing the GPU, and the grouping goes to the next run
+(#629). An API that does not answer is asked again at its own
 pace, never past the deadline (:class:`Asking`, #628). A crash, or a deadline reached while a lease
 is held, leaves the lease to expire; the reaper requeues the jobs.
 
@@ -431,8 +433,12 @@ async def run(api: Api, work: Path, models: Optional[Models] = None, max_leases:
             if not manifest.get("lease_id"):
                 # A job this one ran is still being ingested, and queues its grouping once finalised
                 # (#572), or the API's database did not answer (#628): ask again when the API says.
-                # A bare null means nothing more can come before the deadline.
+                # A null without it means nothing more can come before the deadline, naming any
+                # grouping left to the next run as it could not end before then (#629).
                 if not manifest.get("retry_after_seconds"):
+                    if manifest.get("grouping_at_next_run"):
+                        deadline_text = deadline.isoformat() if deadline else None
+                        logger.info("batch_grouping_at_next_run", jobs=manifest["grouping_at_next_run"], deadline=deadline_text)
                     break
                 event = "batch_awaiting_grouping" if manifest.get("awaiting") else "batch_lease_ask_again"
                 logger.info(event, jobs=manifest.get("awaiting"), retry_after_seconds=manifest["retry_after_seconds"])
