@@ -334,7 +334,7 @@ Zealand daylight time (`0 4,23` UTC); the login nodes allow no crontab ([setup](
 The first production GPU run, 2026-11-29: 42 photos, SpeciesNet and crops, about 0.3 s a photo in
 ingest. The grouping (Wildlife Brain embed) that an AI run queues waited for the following run
 until [#572](https://github.com/wildlifeai/ww-website/issues/572): the GPU job now asks again until it is
-queued and runs it too ([contract](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)).
+queued and runs it too, as long as it can still run before the job's deadline ([#629](https://github.com/wildlifeai/ww-website/issues/629), [contract](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)).
 
 ### How to keep REANNZ clean
 - `ww_pull.sl` keeps the two newest SIFs and deletes older ones, and empties the Apptainer cache

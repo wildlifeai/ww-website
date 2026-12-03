@@ -278,6 +278,20 @@ async def test_the_cluster_job_asks_again_while_the_api_says_a_grouping_may_foll
     assert len([p for p, _ in api.calls if p.endswith("/done")]) == 1 + len(then)
 
 
+async def test_the_cluster_job_exits_when_the_api_leaves_the_grouping_to_the_next_run(tmp_path):
+    """#629: the ingest and grouping cannot end before the deadline, so the GPU is freed, with the reason logged."""
+    from structlog.testing import capture_logs
+
+    photos = [{"media_id": m, "deployment_id": DEP, "path": f"/media/{m}"} for m in PHOTOS]
+    wait = {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": 0.01}
+    api = ScriptedApi([_manifest(photos), wait, {"lease_id": None, "grouping_at_next_run": [JOB]}])
+
+    with capture_logs() as logs:
+        assert await batch_infer.run(api, tmp_path / "work", FAKES) == 1  # pyright: ignore[reportArgumentType]
+    assert not api.answers
+    assert [e["jobs"] for e in logs if e["event"] == "batch_grouping_at_next_run"] == [[JOB]]
+
+
 def _in_an_hour_nz() -> str:
     """An end time as ``date -Is`` writes it on a node in New Zealand daylight time, an hour from now."""
     return (datetime.now(timezone.utc) + timedelta(hours=1)).astimezone(timezone(timedelta(hours=13))).isoformat(timespec="seconds")

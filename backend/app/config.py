@@ -360,6 +360,15 @@ class Settings(BaseSettings):
             "so the tick reads a part's try started longer ago, plus its lock's TTL, as stopped (#531)"
         ),
     )
+    CPU_FUNCTION_CONCURRENCY: int = Field(
+        5,
+        ge=1,
+        description=(
+            "The cpu function's reserved concurrency, set by the SAM template from the parameter that sets it: how many "
+            "results parts ingest at once, from which the lease judges whether a grouping can still run before the "
+            "GPU job's deadline (#629)"
+        ),
+    )
     CPU_EVENT_MAX_AGE_SECONDS: int = Field(
         21600,
         ge=60,
