@@ -32,7 +32,7 @@ The two repos promote **differently**, and that asymmetry is why this is safe:
 | Repo | dev | staging / production |
 |---|---|---|
 | **ww-backend** (schema) | **destructive reset + full reseed** (`db reset --no-seed` then `seed.sql` + `dev/data.sql` + fixtures), which is why the demo Rat model + deployment exist only on dev | **schema-only `supabase db push`**: additive migrations, **no reset, no reseed** ([deploy_cloud_projects.yml](https://github.com/wildlifeai/ww-backend/blob/main/.github/workflows/deploy_cloud_projects.yml)) |
-| **ww-website** (app) | merge to `dev`, then `deploy-aws.yml` on `dev` with target `dev` ([deployment guide](deployment-guide.md#aws-deploy-awsyml)) | a `dev` to `main` release, then `deploy-aws.yml` on `main` with target `prod` (there is no staging branch) |
+| **ww-website** (app) | merge to `dev`, which `deploy-aws.yml` deploys to `ww-dev` ([deployment guide](deployment-guide.md#aws-deploy-awsyml)) | a `dev` to `main` release, which `deploy-aws.yml` deploys to `ww-prod` (there is no staging branch) |
 
 **Consequences:**
 - The `dual_ai_v0` migration (`observations.ai_origin` + `device_alert_rules`) is

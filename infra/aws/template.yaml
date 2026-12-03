@@ -5,7 +5,7 @@
 # GPU work on the REANNZ cluster, which pulls it through the API's /api/worker routes.
 # Design and status: documentation/development reports/2026-10_aws-reannz-migration/README.md
 #
-# Deployed by .github/workflows/deploy-aws.yml (dispatched per environment; prod from main), or by hand:
+# Deployed by .github/workflows/deploy-aws.yml (a push to dev deploys dev, a push to main prod), or by hand:
 #   sam deploy --template-file infra/aws/template.yaml --stack-name ww-dev \
 #     --parameter-overrides Env=dev ImageUri=<account>.dkr.ecr.<region>.amazonaws.com/ww-backend:dev-<sha> \
 #       BucketName=wildlifewatcher-dev-media AlarmEmail=<address> --capabilities CAPABILITY_IAM

@@ -1,20 +1,39 @@
 # Deploy the backend to AWS: ww-dev (GitHub environment dev) or ww-prod, the live site
 # (environment staging, which deploys only from main). Approach B of the AWS + REANNZ migration.
 #
-# Manual only, and inert until the repository variable AWS_DEPLOY_ENABLED is "true". Each
-# environment is its own AWS account. AWS_DEPLOY_ROLE_ARN (infra/aws/shared.yaml's output) and
+# A push to dev deploys ww-dev, and a push to main (a release) deploys ww-prod, when the push
+# changes what the deploy is built from: backend/, infra/aws/ or this file. GitHub matches those
+# paths against at most 300 of a push's changed files (release #553 changed 314), so a release
+# that starts no run is deployed by hand. A push that changes cluster/reannz/ is held: the
+# cluster runs its own copy of those scripts, one for both environments, copied by hand, and a new
+# image can need them (ww_infer.sl's deadline did, #619). The held run fails with the command
+# that copies them; once they are on the cluster, a run by hand deploys. By hand
+# (workflow_dispatch) a run names its target and is never held.
+#
+# Inert until the repository variable AWS_DEPLOY_ENABLED is "true". Each environment is its own
+# AWS account. AWS_DEPLOY_ROLE_ARN (infra/aws/shared.yaml's output) and
 # ECR_REGISTRY (<account>.dkr.ecr.<region>.amazonaws.com) are SECRETS of the environments dev and
 # staging, and AWS_ALARM_EMAIL a repository secret: this repository's Actions logs are public,
 # variables are printed unmasked, and account IDs stay out of public view. AWS_REGION is an
 # environment variable; AWS_BUCKET_DEV and AWS_BUCKET_PROD are repository variables. GitHub OIDC
 # assumes the deploy role, with the account ID masked, and GITHUB_TOKEN pushes the GPU image.
-# GitHub dispatches it only once this file is on main, the default branch.
-# Actions are pinned to commit SHAs, the tag in the comment, because this workflow holds AWS
-# deploy rights and package write; Dependabot bumps the SHA and the comment together.
+# A push runs the pushed branch's copy of this file; a run by hand needs it on main, the default
+# branch, for GitHub to dispatch it. Actions are pinned to commit SHAs, the tag in the comment,
+# because this workflow holds AWS deploy rights and package write; Dependabot bumps the SHA and
+# the comment together.
 # Design: documentation/development reports/2026-10_aws-reannz-migration/README.md
 name: Deploy Backend to AWS
 
 on:
+  push:
+    branches: [dev, main]
+    paths:
+      - "backend/**"
+      - "infra/aws/**"
+      - ".github/workflows/deploy-aws.yml"
+      # Never deployed: listed so that a change to the cluster scripts alone is held too, and its
+      # run gives the command that copies them.
+      - "cluster/reannz/**"
   workflow_dispatch:
     inputs:
       target:
@@ -28,8 +47,15 @@ permissions:
   contents: read
   id-token: write
 
+# The target, everywhere below: the one a run by hand names, else prod from main and dev from dev.
+# A job's environment cannot read env, so it spells the same expression out.
+env:
+  TARGET: ${{ inputs.target || (github.ref_name == 'main' && 'prod' || 'dev') }}
+
+# One deploy per environment at a time; a newer push replaces a run still waiting, never one
+# that has started.
 concurrency:
-  group: deploy-aws-${{ github.event.inputs.target }}
+  group: deploy-aws-${{ inputs.target || (github.ref_name == 'main' && 'prod' || 'dev') }}
   cancel-in-progress: false
 
 jobs:
@@ -38,7 +64,7 @@ jobs:
   gpu-image:
     if: vars.AWS_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
-    environment: ${{ github.event.inputs.target == 'prod' && 'staging' || 'dev' }}
+    environment: ${{ (inputs.target || (github.ref_name == 'main' && 'prod' || 'dev')) == 'prod' && 'staging' || 'dev' }}
     # Only this job pushes to GHCR, so only it may write packages.
     permissions:
       contents: read
@@ -48,6 +74,33 @@ jobs:
       image: ${{ steps.tag.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Before anything is built or announced. Both commits are fetched one deep, which is all a
+      # diff of their trees needs.
+      - name: Hold a push that changes the cluster scripts
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+          RAW: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}/cluster/reannz
+        run: |
+          if ! git fetch --quiet --depth=1 origin "$BEFORE"; then
+            echo "::error::Could not read $BEFORE, the commit before this push, to check cluster/reannz/: run this workflow by hand with target $TARGET"
+            exit 1
+          fi
+          FILES="$(git diff --name-only "$BEFORE" HEAD -- cluster/reannz/ | xargs -r -n1 basename | tr '\n' ' ')"
+          [ -z "$FILES" ] && exit 0
+          {
+            echo "### Held: this push changes the cluster scripts"
+            echo
+            echo "Copy them to the cluster's bin:"
+            echo
+            echo '```bash'
+            echo "cd /nesi/project/wildlife04955/ww/bin && for f in ${FILES% }; do curl -fsSL \"$RAW/\$f\" -o \"\$f\"; done && chmod u+x ww_*.sh"
+            echo '```'
+            echo
+            echo "Then run this workflow by hand on \`${GITHUB_REF_NAME}\` with target \`$TARGET\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Held: copy ${FILES% } to the cluster (the command is in this run's summary), then run this workflow by hand with target $TARGET"
+          exit 1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -91,7 +144,7 @@ jobs:
       # type, and the API loads the whole path at cold start.
       - name: Tell the API which GPU image the cluster runs
         run: |
-          aws ssm put-parameter --name "/ww/${{ github.event.inputs.target }}/GPU_IMAGE" \
+          aws ssm put-parameter --name "/ww/$TARGET/GPU_IMAGE" \
             --value "${{ steps.tag.outputs.image }}" --type SecureString --overwrite
 
   deploy:
@@ -99,10 +152,9 @@ jobs:
     if: vars.AWS_DEPLOY_ENABLED == 'true'
     # arm64, as the functions run (Architectures: [arm64] in the template).
     runs-on: ubuntu-24.04-arm
-    environment: ${{ github.event.inputs.target == 'prod' && 'staging' || 'dev' }}
+    environment: ${{ (inputs.target || (github.ref_name == 'main' && 'prod' || 'dev')) == 'prod' && 'staging' || 'dev' }}
     env:
-      TARGET: ${{ github.event.inputs.target }}
-      IMAGE: ${{ secrets.ECR_REGISTRY }}/ww-backend:${{ github.event.inputs.target }}-${{ github.sha }}
+      IMAGE: ${{ secrets.ECR_REGISTRY }}/ww-backend:${{ inputs.target || (github.ref_name == 'main' && 'prod' || 'dev') }}-${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
