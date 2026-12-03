@@ -9,7 +9,9 @@ GPU jobs dispatched under ``WORKER_BACKEND=lambda`` wait in ``api_jobs`` with a
 announces each (:func:`part_complete`, which starts ingest) and ends with :func:`finish`.
 It asks for more until :func:`lease_answer` says nothing more can come, which waits for the
 groupings its own annotate jobs queue once ingested (#572). Each request carries the Slurm job's
-deadline, and :func:`claim` leases only the jobs that fit before it (:class:`TimeLeft`, #619).
+deadline, and :func:`claim` leases only the jobs that fit before it (:class:`TimeLeft`, #619);
+the wait for a grouping lasts only while the job's ingest and its grouping can both end before
+it (:func:`awaiting_grouping`, #629).
 
 State lives where no stale copy can overwrite it:
 
@@ -44,10 +46,11 @@ a part is still cut at the part size.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import json
 import math
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -524,27 +527,125 @@ def _slurm_job_rows(slurm_job_id: str) -> list[dict]:
     return rows_of(resp)
 
 
-async def awaiting_grouping(slurm_job_id: str) -> list[str]:
+def _time_of(value: Any) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(str(value)) if value else None
+    except ValueError:
+        return None
+
+
+async def _marker(key: str) -> Optional[dict]:
+    """The JSON marker at ``key``: None when there is none, ``{}`` when it cannot be read."""
+    found = await object_store.get_object(key)
+    if found is None:
+        return None
+    try:
+        body = json.loads(found[0])
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+async def ingest_seconds_left(lease_id: str, job_id: str, now: datetime) -> float:
+    """Seconds until the last part the cluster reported for the job is ingested, from the part markers (#629).
+
+    A part takes the mean time of the job's parts ingested so far (``.attempt`` ``started_at`` to
+    ``.ingested`` ``at``), or, before any is, ``BATCH_PART_MAX_PHOTOS`` at
+    :data:`INGEST_SECONDS_PER_PHOTO_BUDGET`, as the --time budgets one. A part whose ingest runs
+    holds a ``cpu`` instance for the rest of that time; each other part not yet ingested takes the
+    first of the ``CPU_FUNCTION_CONCURRENCY`` instances to come free. Other work on the function is
+    not counted, so this is the soonest the job can be in.
+    """
+    done = await _marker(done_key(lease_id, job_id)) or {}
+    parts = range(1, int(done.get("parts_total") or 0) + 1)
+    ingested = await asyncio.gather(*(_marker(ingested_key(lease_id, job_id, p)) for p in parts))
+    tries = await asyncio.gather(*(_marker(attempt_key(lease_id, job_id, p)) for p in parts))
+    measured: list[float] = []
+    running: list[float] = []  # seconds each running ingest has run
+    waiting = 0
+    for marker, attempt in zip(ingested, tries):
+        attempt = attempt or {}
+        started = _time_of(attempt.get("started_at"))
+        if marker is not None:
+            finished = _time_of(marker.get("at"))
+            if started and finished and finished > started:
+                measured.append((finished - started).total_seconds())
+            continue
+        ran = (now - started).total_seconds() if started and not attempt.get("stopped_at") and not attempt.get("queued") else None
+        if ran is not None and ran < settings.CPU_FUNCTION_TIMEOUT_SECONDS:
+            running.append(ran)
+        else:  # queued, stopped (the tick sends it again), timed out, or not started
+            waiting += 1
+    per_part = sum(measured) / len(measured) if measured else settings.BATCH_PART_MAX_PHOTOS * INGEST_SECONDS_PER_PHOTO_BUDGET
+    free_at = [max(per_part - ran, 0.0) for ran in running]
+    free_at += [0.0] * max(settings.CPU_FUNCTION_CONCURRENCY - len(free_at), 0)
+    heapq.heapify(free_at)
+    for _ in range(waiting):
+        heapq.heappush(free_at, heapq.heappop(free_at) + per_part)
+    return max(free_at) if running or waiting else 0.0
+
+
+async def _grouping_fits(lease_id: str, job_id: str, dispatch: dict, deadline: datetime, now: datetime) -> bool:
+    """The job's parts can be ingested, then its grouping leased and run, before ``deadline`` (#629).
+
+    The grouping counts as :func:`claim` will count it (:class:`TimeLeft`, DINOv3 on the job's
+    photos), so a wait this allows ends in a lease that takes the grouping.
+    """
+    left = TimeLeft.until(deadline, now)
+    ingest = await ingest_seconds_left(lease_id, job_id, now)
+    grouping = left.need(await asyncio.to_thread(_grouping_photos, dispatch) * EMBED_SECONDS_PER_PHOTO_BUDGET, 0)
+    if ingest + grouping <= left.seconds:
+        return True
+    logger.info(
+        "batch_grouping_after_deadline",
+        job_id=job_id,
+        ingest_seconds=round(ingest),
+        grouping_seconds=round(grouping),
+        seconds_left=round(left.seconds),
+    )
+    return False
+
+
+@dataclass
+class GroupingWait:
+    """The Slurm job's annotate jobs reported done and not finalised yet, whose groupings are still to be queued (#572)."""
+
+    # Their ingest and grouping can end before the deadline: the Slurm job waits for them.
+    awaiting: list[str] = field(default_factory=list)
+    # Theirs cannot (#629): the grouping waits in the queue for the next run.
+    next_run: list[str] = field(default_factory=list)
+
+
+async def awaiting_grouping(slurm_job_id: str, deadline: Optional[datetime] = None) -> GroupingWait:
     """Jobs the Slurm job reported done whose grouping is still to be queued: not finalised yet (#572).
 
     Finalising queues the grouping before it marks the job complete (``jobs/ingest._finalize_annotate``),
-    so a job that has left this list has its grouping in the queue already.
+    so a job that has left these lists has its grouping in the queue already. With a ``deadline``,
+    a job is waited for only while its ingest and grouping can both end before it (#629); without
+    one (an older GPU image) every such job is, as before.
     """
+    wait = GroupingWait()
     if not slurm_job_id:
-        return []
-    awaiting: list[str] = []
+        return wait
+    now = _now()
     for row in await asyncio.to_thread(_slurm_job_rows, slurm_job_id):
         jd = row.get("job_data") or {}
+        dispatch = jd.get("dispatch") or {}
         lease_id = str((jd.get("lease") or {}).get("id") or "")
-        if queues_grouping(jd.get("dispatch") or {}) and lease_id and await object_store.object_exists(done_key(lease_id, row["id"])):
-            awaiting.append(row["id"])
-    return awaiting
+        if not (queues_grouping(dispatch) and lease_id and await object_store.object_exists(done_key(lease_id, row["id"]))):
+            continue
+        if deadline is None or await _grouping_fits(lease_id, row["id"], dispatch, deadline, now):
+            wait.awaiting.append(row["id"])
+        else:
+            wait.next_run.append(row["id"])
+    return wait
 
 
 async def lease_answer(max_photos: Optional[int] = None, slurm_job_id: str = "", paged: bool = False, deadline: Optional[datetime] = None) -> dict:
     """``POST /api/worker/lease``: a manifest (:func:`claim`, of the jobs that fit before ``deadline``);
     ``lease_id`` null with ``awaiting`` and ``retry_after_seconds`` while a job this Slurm job ran is
-    still to queue its grouping; else ``{"lease_id": None}``, nothing more can come.
+    still to queue a grouping that can run before ``deadline``; else ``lease_id`` null, nothing more
+    can come, with ``grouping_at_next_run`` naming the jobs whose grouping cannot (#629).
 
     The jobs are read before the queue: a job finalised in between has queued its grouping
     already, so :func:`claim` finds it, and a bare null never leaves a grouping behind.
@@ -554,7 +655,7 @@ async def lease_answer(max_photos: Optional[int] = None, slurm_job_id: str = "",
     to its lease, which no heartbeat renews: the reaper requeues them once it expires.
     """
     try:
-        awaiting = await awaiting_grouping(slurm_job_id)
+        wait = await awaiting_grouping(slurm_job_id, deadline)
         manifest = await claim(max_photos, slurm_job_id, paged=paged, deadline=deadline)
     except Exception as exc:
         if not did_not_answer(exc):
@@ -563,9 +664,12 @@ async def lease_answer(max_photos: Optional[int] = None, slurm_job_id: str = "",
         return {"lease_id": None, "retry_after_seconds": RETRY_AFTER_SECONDS}
     if manifest:
         return manifest
-    if awaiting:
-        logger.info("batch_lease_awaits_grouping", slurm_job_id=slurm_job_id, jobs=awaiting)
-        return {"lease_id": None, "awaiting": awaiting, "retry_after_seconds": RETRY_AFTER_SECONDS}
+    if wait.awaiting:
+        logger.info("batch_lease_awaits_grouping", slurm_job_id=slurm_job_id, jobs=wait.awaiting)
+        return {"lease_id": None, "awaiting": wait.awaiting, "retry_after_seconds": RETRY_AFTER_SECONDS}
+    if wait.next_run:
+        logger.info("batch_lease_grouping_at_next_run", slurm_job_id=slurm_job_id, jobs=wait.next_run)
+        return {"lease_id": None, "grouping_at_next_run": wait.next_run}
     return {"lease_id": None}
 
 

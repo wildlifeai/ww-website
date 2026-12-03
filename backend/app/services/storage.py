@@ -12,7 +12,7 @@ import structlog
 
 from app.config import settings
 from app.services.http_client import DownloadError, download_url_content
-from app.services.supabase_client import create_service_client
+from app.services.supabase_client import create_service_client, is_dropped_connection, reset_service_client
 
 logger = structlog.get_logger()
 
@@ -88,18 +88,26 @@ async def upload_rendition(path: str, content: bytes, content_type: str = "image
     overwrite the existing object. Originals stay in the archive (S3, or Google Drive for
     photos uploaded before the move to AWS and for a local backend); only these small
     derivatives live here.
+
+    A dropped connection is sent once more on a fresh service client (#641): the shared client's
+    connection stays closed, so a retry on it fails the same way (``jobs/store.py`` does the same).
     """
     import asyncio
 
     bucket = bucket or settings.SUPABASE_MEDIA_BUCKET
-    client = create_service_client()
+
+    def _upload() -> None:
+        create_service_client().storage.from_(bucket).upload(path, content, file_options={"content-type": content_type, "upsert": "true"})
+
     try:
-        await asyncio.to_thread(
-            client.storage.from_(bucket).upload,
-            path,
-            content,
-            file_options={"content-type": content_type, "upsert": "true"},
-        )
+        try:
+            await asyncio.to_thread(_upload)
+        except Exception as exc:
+            if not is_dropped_connection(exc):
+                raise
+            logger.info("rendition_upload_retry", bucket=bucket, path=path, error=str(exc))
+            reset_service_client()
+            await asyncio.to_thread(_upload)
     except Exception as e:
         logger.error("rendition_upload_failed", bucket=bucket, path=path, error=str(e))
         return None
