@@ -44,7 +44,7 @@ describe('busyDeployments', () => {
 })
 
 describe('onlyMakingThumbnails', () => {
-  it('is true when every running job only makes thumbnails, as an upload without the AI does', () => {
+  it('is true when every running job only makes thumbnails, as a Retry does', () => {
     expect(onlyMakingThumbnails([{ kind: 'media_prep' }, { kind: 'media_prep' }])).toBe(true)
   })
 

@@ -20,7 +20,7 @@ import React, {
 import { apiClient } from '../lib/apiClient'
 import { MAX_PREVIEWS, registerLocalPreviews } from '../lib/localPreviewStore'
 import { derivePhase, type UploadPhase } from '../lib/uploadPhase'
-import { orderFilesBySession, planBatches } from '../lib/uploadPlanning'
+import { assignedPerFile, planBatches } from '../lib/uploadPlanning'
 import type { PipelineState, PipelineJob, LogEntry } from '../components/toolkit/PipelineStatusBox'
 import { jobChanged, serverDone, uploadsStored } from '../components/toolkit/pipelineProgress'
 import { fetchJobStatuses, mergeJobStatus, POLL_MS } from '../lib/jobStatusPoll'
@@ -62,11 +62,13 @@ function warnWhileSending(e: BeforeUnloadEvent) {
 export interface StartUploadOptions {
   /** Precise deployment ids the images belong to (for the annotations filter/redirect). */
   resolvedDeploymentIds?: string[]
-  /** Per-file → deployment mapping, for the optimistic Annotations grid before DB rows exist. */
+  /** Per-file → deployment mapping, for the optimistic Annotations grid before DB rows exist,
+   *  in send order: each row that lands retires the first card of its deployment. */
   pending?: PendingUpload[]
-  /** Capture-session bindings from the triage step, one deployment per group of files. Files
-   *  are ordered so each batch carries a single deployment, because assigned_deployment_id is
-   *  one value per request. This is the only source of a deployment assignment. */
+  /** Capture-session bindings from the triage step, one deployment per group of files, by place
+   *  in `files`. A batch ends where the assigned deployment changes, because
+   *  assigned_deployment_id is one value per request. This is the only source of a deployment
+   *  assignment. */
   sessionAssignments?: { deploymentId: string; indices: number[] }[]
   /** Run the AI pipeline + Wildlife Brain after upload (the server's default is true). */
   runAi?: boolean
@@ -80,7 +82,7 @@ interface UploadContextValue {
   isActive: boolean
 
   // ── Actions ────────────────────────────────────────────────────────────────
-  /** Kick off a multi-batch image upload and show the dock. */
+  /** Kick off a multi-batch image upload, sending `files` in the order given, and show the dock. */
   startUpload: (
     files: File[],
     paths: string[],
@@ -325,13 +327,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       // carries on without the tab, so it is not guarded.
       window.addEventListener('beforeunload', warnWhileSending)
 
-      // Order files by session so a batch never mixes deployments, and remember
-      // which deployment each position belongs to.
-      const { order, perFileDeployment } = orderFilesBySession(files.length, sessionAssignments)
-      if (order) {
-        files = order.map((i) => files[i])
-        paths = order.map((i) => paths[i] ?? '')
-      }
+      // Files arrive in the grid's order (selectForUpload). Remember which deployment each
+      // position was assigned in triage, so a batch never mixes two.
+      const perFileDeployment = assignedPerFile(files.length, sessionAssignments)
 
       // Deployment IDs for the post-upload annotations filter/redirect: prefer the precise set
       // the page resolved (folder-prefix matches ∪ manual assignment); fall back to all.

@@ -39,8 +39,8 @@ export function busyDeployments(
 }
 
 /**
- * The running jobs only make thumbnails (kind `media_prep`: an upload without the AI, or a
- * Retry), so the grid's banner must not say the AI is analysing these photos.
+ * The running jobs only make thumbnails (kind `media_prep`: Retry, or the grid's own retry), so
+ * the grid's banner must not say the AI is analysing these photos.
  */
 export function onlyMakingThumbnails(jobs: ReadonlyArray<{ kind?: string | null }>): boolean {
   return jobs.length > 0 && jobs.every(j => j.kind === 'media_prep')

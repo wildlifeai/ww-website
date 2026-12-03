@@ -6,7 +6,8 @@
 job runs it, with the wait for the next GPU run when that job is on the REANNZ batch, worded as
 the upload dock words it; "AI not run" with the reason otherwise. The outcome is also the job's
 ``result``, which the dock reads, and an upload that did not run the AI says why in its log.
-Errors keep their wording.
+Errors keep their wording. An upload whose AI does not run soon makes the thumbnails of the rows
+it registered itself (#620).
 """
 
 from types import SimpleNamespace
@@ -81,16 +82,18 @@ def test_a_batch_with_a_schedule_counts_down_to_the_next_run(monkeypatch):
 
 
 class _Archive:
-    """The archive's ``upload_analysis_images``: reports each file, optionally failing the first."""
+    """The archive's ``upload_analysis_images``: reports each file, optionally failing the first,
+    and returns ``stored`` as the files it archived."""
 
-    def __init__(self, fail_first: bool = False):
+    def __init__(self, fail_first: bool = False, stored: list[dict] | None = None):
         self.fail_first = fail_first
+        self.stored = stored or []
 
     async def upload_analysis_images(self, files, file_callback):
         for i, f in enumerate(files, 1):
             action = "failed" if self.fail_first and i == 1 else "uploaded"
             await file_callback(action, filename=f["filename"], index=i, total=len(files), error="quota")
-        return {"files": []}
+        return {"files": self.stored}
 
 
 @pytest.fixture
@@ -110,7 +113,7 @@ def upload(monkeypatch):
 
     monkeypatch.setattr(object_store, "retrieve_blob", retrieve)
     monkeypatch.setattr(object_store, "delete_blob", noop)
-    monkeypatch.setattr(definitions, "start_thumbnail_backfill", noop)
+    monkeypatch.setattr(definitions, "make_batch_thumbnails", noop)
     monkeypatch.setattr(definitions, "emit_detection_notifications", noop)
     monkeypatch.setattr(definitions, "build_pipeline_steps", lambda: STEPS)
     monkeypatch.setattr(definitions, "auto_embed_deployment", noop)
@@ -120,8 +123,8 @@ def upload(monkeypatch):
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 240)
     monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
 
-    async def run(dep: str = DEP, run_ai: bool = True, fail_first: bool = False):
-        monkeypatch.setattr(object_store, "archive_service", lambda: _Archive(fail_first))
+    async def run(dep: str = DEP, run_ai: bool = True, fail_first: bool = False, stored: list[dict] | None = None):
+        monkeypatch.setattr(object_store, "archive_service", lambda: _Archive(fail_first, stored))
         job_id = await store.create_job(user_id="u1", kind="upload", label="Upload")
         files = [{"blob_id": f"b{i}", "filename": f"{i}.jpg", "deployment": {"id": dep}, "project": None} for i in range(2)]
         await definitions.upload_drive_images_job(job_id, {"files": files, "user_id": "u1", "run_ai": run_ai})
@@ -236,3 +239,50 @@ async def test_a_drive_error_keeps_its_wording(upload, monkeypatch):
     assert job.status == JobStatus.COMPLETED_WITH_ERRORS
     assert job.message == "⚠️ Done with issues — 1 uploaded, 0 skipped, 1 Drive error(s)"
     assert job.result == {"ai": "not_run", "ai_reason": "turned off for this upload"}
+
+
+# ── The batch's own thumbnails (#620) ──
+
+
+@pytest.fixture
+def stored(monkeypatch):
+    """Two archived photos that get media rows; returns (files, batches handed to make_batch_thumbnails)."""
+    files = [{"deployment_id": DEP, "file_id": f"f{i}", "filename": f"{i}.jpg", "timestamp": f"2026:12:0{i + 1} 12:00:00"} for i in range(2)]
+    batches: list[list[dict]] = []
+
+    async def make(_job_id, rows):
+        batches.append(rows)
+        return len(rows)
+
+    async def none_reflected(_dep_id):
+        return 0
+
+    monkeypatch.setattr(definitions, "unregistered_uploads", lambda _svc, candidates: candidates)
+    monkeypatch.setattr("app.domain.edge_reflection.reflect_edge_deployment", none_reflected)
+    monkeypatch.setattr(definitions, "make_batch_thumbnails", make)
+    return files, batches
+
+
+async def test_a_batch_left_for_the_gpu_run_makes_the_thumbnails_of_its_own_rows(upload, stored, monkeypatch):
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
+
+    async def reserve(dep_ids, user_id):
+        return None, [], {d: AI_JOB for d in dep_ids}, {}
+
+    monkeypatch.setattr(definitions, "reserve_ai_job", reserve)
+    files, batches = stored
+    await upload(stored=files)
+    assert [[(r["file_path"], r["timestamp"]) for r in rows] for rows in batches] == [
+        [("gdrive://f0", "2026-12-01T12:00:00"), ("gdrive://f1", "2026-12-02T12:00:00")]
+    ]
+
+
+async def test_a_batch_whose_ai_ran_leaves_the_thumbnails_to_it(upload, stored, monkeypatch):
+    async def run_pipeline(**_k):
+        return SimpleNamespace(total_observations=0)
+
+    monkeypatch.setattr(pipeline, "run_pipeline", run_pipeline)
+    files, batches = stored
+    job = await upload(stored=files)
+    assert job.result == {"ai": "ran"}
+    assert batches == []
