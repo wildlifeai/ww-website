@@ -14,13 +14,20 @@
  *
  * The same walk reads Make, so a WW500 test photo (one taken before a
  * deployment was set on the camera) can be told apart from a photo that simply
- * has no EXIF (a BMP frame, another camera); see isTestPhoto.
+ * has no EXIF (a BMP frame, another camera); see isTestPhoto. It also reads the
+ * capture time, so the upload can send photos in the grid's order (#620).
  */
 
 const MAKE_TAG = 0x010f
 const DEPLOYMENT_ID_TAG = 0xf200
 const USER_COMMENT_TAG = 0x9286
 const EXIF_IFD_POINTER = 0x8769
+/** DateTime, DateTimeOriginal, DateTimeDigitized: the server takes the first present (domain/exif.py). */
+const DATE_TAGS = [0x0132, 0x9003, 0x9004]
+const EXIF_DATE_RE = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/
+/** The server's hex-name fallback ignores a name that decodes to before 2000 (routers/exif.py). */
+const HEX_NAME_MIN_SECONDS = 946684800
+const LATEST_ISO_MS = Date.UTC(9999, 11, 31, 23, 59, 59)
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/
 
 /** Bytes to read from the head of each file; APP1 is capped at 64 KB by the format. */
@@ -32,15 +39,38 @@ export const WW500_MAKE = 'Wildlife.ai'
 /** The id a camera with no deployment set could carry; treated as no id. */
 export const ZERO_DEPLOYMENT_ID = '00000000-0000-0000-0000-000000000000'
 
-/** What the upload needs from a frame's EXIF; both null when the file has none. */
+/** What the upload needs from a frame's EXIF; all null when the file has none. */
 export interface CameraExif {
   /** Deployment UUID, lower-case: Deployment_ID (0xF200), else one found in UserComment. */
   deploymentId: string | null
   /** EXIF Make, trimmed of NULs and spaces. */
   make: string | null
+  /** EXIF capture time as "YYYY-MM-DDTHH:MM:SS", the form media.timestamp is stored in. */
+  captureTime: string | null
 }
 
-const NO_EXIF: CameraExif = { deploymentId: null, make: null }
+const NO_EXIF: CameraExif = { deploymentId: null, make: null, captureTime: null }
+
+/** An EXIF "YYYY:MM:DD HH:MM:SS" as ISO, or null when it is not one (as _normalize_exif_timestamp). */
+function isoFromExifDate(text: string): string | null {
+  const m = EXIF_DATE_RE.exec(text.replace(/\0/g, '').trim())
+  return m ? `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}` : null
+}
+
+/**
+ * The capture time the server will store for this file: the EXIF time, else the time a WW500
+ * hex file name encodes ((unix seconds * 16 + sub-second) in hex, as routers/exif.py
+ * decodes it), else null.
+ */
+export function captureTimeOf(fileName: string, exif: CameraExif): string | null {
+  if (exif.captureTime) return exif.captureTime
+  const dot = fileName.lastIndexOf('.')
+  const stem = dot >= 0 ? fileName.slice(0, dot) : fileName
+  if (!/^[0-9a-f]+$/i.test(stem)) return null
+  const seconds = Math.floor(parseInt(stem, 16) / 16)
+  if (!(seconds >= HEX_NAME_MIN_SECONDS) || seconds * 1000 > LATEST_ISO_MS) return null
+  return new Date(seconds * 1000).toISOString().slice(0, 19)
+}
 
 /**
  * A WW500 photo with no deployment id, or the all-zero one: taken on the bench
@@ -79,7 +109,12 @@ function walkIfds(view: DataView, tiffStart: number, firstIfd: number, little: b
   let fromTag: string | null = null
   let fromUserComment: string | null = null
   let make: string | null = null
-  const result = (): CameraExif => ({ deploymentId: fromTag ?? fromUserComment, make })
+  const dates = new Map<number, string>()
+  const result = (): CameraExif => {
+    const date = DATE_TAGS.find((t) => dates.has(t))
+    const captureTime = date === undefined ? null : isoFromExifDate(dates.get(date) as string)
+    return { deploymentId: fromTag ?? fromUserComment, make, captureTime }
+  }
 
   while (queue.length) {
     const rel = queue.shift() as number
@@ -99,10 +134,11 @@ function walkIfds(view: DataView, tiffStart: number, firstIfd: number, little: b
         queue.push(u32(valueField))
         continue
       }
-      if (tag !== DEPLOYMENT_ID_TAG && tag !== USER_COMMENT_TAG && tag !== MAKE_TAG) continue
+      const isDate = DATE_TAGS.includes(tag)
+      if (tag !== DEPLOYMENT_ID_TAG && tag !== USER_COMMENT_TAG && tag !== MAKE_TAG && !isDate) continue
 
       // ASCII (2) and UNDEFINED (7) are one byte per count; anything else is not
-      // a string and cannot hold a uuid or a maker name.
+      // a string and cannot hold a uuid, a maker name or a date.
       const type = u16(e + 2)
       if (type !== 2 && type !== 7) continue
       const at = count <= 4 ? valueField : tiffStart + u32(valueField)
@@ -110,6 +146,10 @@ function walkIfds(view: DataView, tiffStart: number, firstIfd: number, little: b
       const text = ascii(view, at, count)
       if (tag === MAKE_TAG) {
         make = make ?? (text.replace(/\0/g, '').trim() || null)
+        continue
+      }
+      if (isDate) {
+        if (!dates.has(tag)) dates.set(tag, text)
         continue
       }
       const found = uuidIn(text)
@@ -129,7 +169,7 @@ export function findDeploymentIdInJpeg(buf: ArrayBuffer): string | null {
   return findCameraExifInJpeg(buf).deploymentId
 }
 
-/** The deployment id and Make in a JPEG's EXIF; both null for a non-JPEG or a JPEG without EXIF. */
+/** The deployment id, Make and capture time in a JPEG's EXIF; all null for a non-JPEG or a JPEG without EXIF. */
 export function findCameraExifInJpeg(buf: ArrayBuffer): CameraExif {
   const view = new DataView(buf)
   if (view.byteLength < 4 || view.getUint16(0) !== 0xffd8) return NO_EXIF
@@ -162,8 +202,8 @@ export function findCameraExifInJpeg(buf: ArrayBuffer): CameraExif {
 }
 
 /**
- * Deployment id and Make for a batch of files, aligned by index (both null where
- * absent or unreadable). Reads the file heads a few at a time so a whole card
+ * Deployment id, Make and capture time for a batch of files, aligned by index (null
+ * where absent or unreadable). Reads the file heads a few at a time so a whole card
  * does not open every file at once. `onProgress` is called after each file with
  * the number read so far, so a page can show how far through a large card it is.
  */

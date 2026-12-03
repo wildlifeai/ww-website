@@ -2188,6 +2188,13 @@
             },
             "title": "Deployment Ids",
             "type": "array"
+          },
+          "photo_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Photo Counts",
+            "type": "object"
           }
         },
         "required": [

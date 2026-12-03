@@ -8,10 +8,13 @@ Three flavours:
 - service: service-role key, bypasses RLS (admin ops only)
 """
 
-from typing import Optional
+import contextlib
+from contextvars import ContextVar
+from typing import Iterator, Optional
 
 import httpx
-from supabase import Client, create_client
+from postgrest.exceptions import APIError
+from supabase import Client, ClientOptions, create_client
 
 from app.config import settings
 
@@ -20,6 +23,10 @@ from app.config import settings
 # get_user_client), so one shared instance is reused instead of rebuilding an httpx
 # session at every one of its ~80 call sites.
 _service_client: Optional[Client] = None
+# While set (bounded_calls), the service client gives up a call after this many seconds, one
+# cached client per value.
+_call_timeout: ContextVar[Optional[float]] = ContextVar("supabase_call_timeout", default=None)
+_bounded_clients: dict[float, Client] = {}
 
 
 def create_anon_client() -> Client:
@@ -42,16 +49,34 @@ def create_service_client() -> Client:
     the module-level ``_service_client`` to ``None`` first.
     """
     global _service_client
+    url = settings.SUPABASE_URL
+    if not url.endswith("/"):
+        url += "/"
+    timeout = _call_timeout.get()
+    if timeout is not None:
+        if timeout not in _bounded_clients:
+            # An httpx.Timeout, as postgrest truncates a number to whole seconds.
+            options = ClientOptions(postgrest_client_timeout=httpx.Timeout(timeout), postgrest_client_retry=False)
+            _bounded_clients[timeout] = create_client(url, settings.SUPABASE_SERVICE_ROLE_KEY, options=options)
+        return _bounded_clients[timeout]
     if _service_client is None:
-        url = settings.SUPABASE_URL
-        if not url.endswith("/"):
-            url += "/"
         _service_client = create_client(url, settings.SUPABASE_SERVICE_ROLE_KEY)
     return _service_client
 
 
+@contextlib.contextmanager
+def bounded_calls(seconds: float) -> Iterator[None]:
+    """Within the block, and the threads and tasks it starts, a service-client call gives up after
+    ``seconds`` and PostgREST does not retry it: for a caller that asks again itself (#628)."""
+    token = _call_timeout.set(seconds)
+    try:
+        yield
+    finally:
+        _call_timeout.reset(token)
+
+
 def reset_service_client() -> None:
-    """Drop the cached service client so the next call builds a fresh one.
+    """Drop the cached service clients so the next call builds a fresh one.
 
     The shared client keeps one HTTP/2 connection. When Supabase (or a proxy in
     between) closes it, every caller sees ``ConnectionTerminated`` until a new
@@ -59,6 +84,7 @@ def reset_service_client() -> None:
     """
     global _service_client
     _service_client = None
+    _bounded_clients.clear()
 
 
 def is_dropped_connection(exc: BaseException) -> bool:
@@ -73,3 +99,19 @@ def is_dropped_connection(exc: BaseException) -> bool:
     if isinstance(exc, (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError, httpx.ConnectError)):
         return True
     return "ConnectionTerminated" in repr(exc)
+
+
+# PostgREST's own answers when it cannot reach the database or take a pooled connection.
+_NO_DATABASE_CODES = frozenset({"PGRST000", "PGRST001", "PGRST002", "PGRST003"})
+
+
+def did_not_answer(exc: BaseException) -> bool:
+    """Supabase did not answer: a timeout or a dropped connection, a proxy's 5xx in front of
+    PostgREST, or PostgREST without its database. Worth asking again later, never a reason to
+    fail the work (#628)."""
+    if isinstance(exc, httpx.TransportError) or is_dropped_connection(exc):
+        return True
+    if not isinstance(exc, APIError):
+        return False
+    code = str(exc.code or "")
+    return code in _NO_DATABASE_CODES or (len(code) == 3 and code.startswith("5"))

@@ -2,31 +2,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // LiveViewPicture: the live view's left column (#400). The latest frame with the HM0360's motion
-// grid over it, in 16 or 15 rows, and under it the WAKE lamp and the motion status lines, as
+// grid over it, 16 columns by 15 rows, and under it the WAKE lamp and the motion status lines, as
 // live_view.py shows them. With the grid off it is the plain picture. Until the first picture,
 // the steps to it stand over the picture, or a warning when the camera does not answer (#528).
 import type { ReactNode } from 'react'
 import { Circle, CircleCheck, CircleDot, TriangleAlert } from 'lucide-react'
-import { MD_COLS, OP_MD_INTERVAL, gridCells, type GridRows } from '../../lib/liveView'
+import { GRID_ROWS, MD_COLS, OP_MD_INTERVAL, gridCells } from '../../lib/liveView'
 import { LIVE_VIEW_STALLED, LIVE_VIEW_WARNINGS, type LiveViewFrame, type LiveViewSnapshot } from '../../lib/liveViewSession'
 import { MONO } from './liveViewStyles'
 
 const STEP_ICON = { done: CircleCheck, now: CircleDot, todo: Circle }
 
-function gridLines(rows: GridRows): string {
-  return [
-    ...Array.from({ length: MD_COLS - 1 }, (_, i) => `M${i + 1} 0V${rows}`),
-    ...Array.from({ length: rows - 1 }, (_, i) => `M0 ${i + 1}H${MD_COLS}`),
-  ].join('')
-}
+const GRID_LINES = [
+  ...Array.from({ length: MD_COLS - 1 }, (_, i) => `M${i + 1} 0V${GRID_ROWS}`),
+  ...Array.from({ length: GRID_ROWS - 1 }, (_, i) => `M0 ${i + 1}H${MD_COLS}`),
+].join('')
 
-export function LiveViewPicture({ view, rows }: { view: LiveViewSnapshot; rows: GridRows }) {
+export function LiveViewPicture({ view }: { view: LiveViewSnapshot }) {
   return (
     <div style={{ flex: '1 1 360px', maxWidth: 640, display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-      <Picture frame={view.frame} rows={rows} showGrid={view.motionDetection}>
+      <Picture frame={view.frame} showGrid={view.motionDetection}>
         <Overlay view={view} />
       </Picture>
-      {view.motionDetection ? <MotionStatus view={view} rows={rows} /> : (
+      {view.motionDetection ? <MotionStatus view={view} /> : (
         <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
           No motion grid: plain live picture, a frame every {view.intervalMs} ms.
         </p>
@@ -80,9 +78,9 @@ function Overlay({ view }: { view: LiveViewSnapshot }) {
   )
 }
 
-function Picture({ frame, rows, showGrid, children }: { frame: LiveViewFrame | null; rows: GridRows; showGrid: boolean; children: ReactNode }) {
+function Picture({ frame, showGrid, children }: { frame: LiveViewFrame | null; showGrid: boolean; children: ReactNode }) {
   const ratio = frame && frame.width > 0 && frame.height > 0 ? `${frame.width} / ${frame.height}` : '4 / 3'
-  const grid = showGrid && frame?.cells ? gridCells(frame.cells, rows) : null
+  const grid = showGrid && frame?.cells ? gridCells(frame.cells) : null
   return (
     <div style={{ position: 'relative', width: '100%', aspectRatio: ratio, backgroundColor: '#000', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
       {frame && (
@@ -95,8 +93,8 @@ function Picture({ frame, rows, showGrid, children }: { frame: LiveViewFrame | n
         />
       )}
       {grid && (
-        <svg viewBox={`0 0 ${MD_COLS} ${rows}`} preserveAspectRatio="none" aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}>
-          <path d={gridLines(rows)} fill="none" stroke="rgba(0, 170, 255, 0.6)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+        <svg viewBox={`0 0 ${MD_COLS} ${GRID_ROWS}`} preserveAspectRatio="none" aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}>
+          <path d={GRID_LINES} fill="none" stroke="rgba(0, 170, 255, 0.6)" strokeWidth={1} vectorEffect="non-scaling-stroke" />
           {grid.cells.map(c => (
             <rect
               key={`${c.row}-${c.col}`}
@@ -117,10 +115,10 @@ function Picture({ frame, rows, showGrid, children }: { frame: LiveViewFrame | n
   )
 }
 
-function MotionStatus({ view, rows }: { view: LiveViewSnapshot; rows: GridRows }) {
+function MotionStatus({ view }: { view: LiveViewSnapshot }) {
   const { frame, ops, md } = view
   const wake = frame?.wake ?? null
-  const outside = frame?.cells ? gridCells(frame.cells, rows).outside : 0
+  const outside = frame?.cells ? gridCells(frame.cells).outside : 0
   const notes = [
     ops[10] === 0 ? 'The camera is switched off (op 10 is 0), so motion will not wake it.' : null,
     ops[OP_MD_INTERVAL] === 0 ? 'Motion detection is off on the camera (MD interval 0), so motion will not wake it.' : null,
@@ -128,7 +126,7 @@ function MotionStatus({ view, rows }: { view: LiveViewSnapshot; rows: GridRows }
   ].filter(n => n !== null)
   const lines = frame?.cells
     ? [
-        ['motion', `${frame.cells.length} ${frame.cells.length === 1 ? 'cell' : 'cells'}${outside ? ` (+${outside} beyond row ${rows})` : ''}`],
+        ['motion', `${frame.cells.length} ${frame.cells.length === 1 ? 'cell' : 'cells'}${outside ? ` (+${outside} beyond row ${GRID_ROWS})` : ''}`],
         ['threshold', `${frame.threshold ?? '-'} (B ${frame.thresholdB ?? '-'})`],
         ['wake', wake === null ? '-' : wake ? 'YES' : 'no'],
         ['wakes', `${md.wakes} of ${md.frames} frames`],

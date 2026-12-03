@@ -23,6 +23,30 @@ router = APIRouter(prefix="/api/deployments", tags=["deployments"])
 
 class ValidateDeploymentsRequest(BaseModel):
     deployment_ids: List[str]
+    # Photos per claim key (the 8-hex prefix an EXIF id and its card folder share), counted in the
+    # log line of photos skipped for access (#621). Optional: the response does not use it.
+    photo_counts: Dict[str, int] = Field(default_factory=dict)
+
+
+# What a /validate verdict means to the upload page, which sends only the claims outside the
+# projects it can upload to: `no_access` is a project the user is not in, and `valid` one they
+# only view. The page leaves both out of the upload.
+_SKIPPED_FOR_ACCESS = {"no_access": "no_access", "valid": "view_only"}
+
+
+def skipped_for_access(results: Dict[str, str], photo_counts: Dict[str, int]) -> Dict[str, Dict[str, Optional[int]]]:
+    """The claims the upload page leaves out for access, by claim key with their photo counts (#621).
+
+    An EXIF id and its card folder share a key, so each deployment counts once. Empty buckets
+    mean nothing is skipped."""
+    counts = {key.upper(): n for key, n in photo_counts.items()}
+    skipped: Dict[str, Dict[str, Optional[int]]] = {"no_access": {}, "view_only": {}}
+    for claim, status in results.items():
+        bucket = _SKIPPED_FOR_ACCESS.get(status)
+        if bucket:
+            key = claim[:8].upper()
+            skipped[bucket][key] = counts.get(key)
+    return skipped
 
 
 class CreateDeploymentRequest(BaseModel):
@@ -352,6 +376,11 @@ async def validate_deployments(
             results[dep_id] = "no_access"
         else:
             results[dep_id] = "not_found"
+
+    # One line per selection that leaves photos out for access, so it can be counted (#621).
+    skipped = skipped_for_access(results, request.photo_counts)
+    if skipped["no_access"] or skipped["view_only"]:
+        logger.info("upload_skipped_for_access", user_id=user.id, **skipped)
 
     return ApiResponse(data=results)
 

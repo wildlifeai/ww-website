@@ -49,6 +49,17 @@ export APPTAINERENV_BIOCLIP_DEVICE=cuda
 export APPTAINERENV_WW_GPU_IMAGE="${WW_GPU_IMAGE:-}"
 export APPTAINERENV_SLURM_JOB_ID="$SLURM_JOB_ID"
 
+# When Slurm stops this job, sent with each lease so the API leases only the work that fits
+# before it (#619). squeue prints the end time in this node's zone with no offset; date reads it
+# in the same zone and adds one. Empty when either cannot answer: the job then leases as before.
+END_TIME="$(SLURM_TIME_FORMAT=standard squeue -h -j "$SLURM_JOB_ID" -o %e 2>/dev/null || true)"
+DEADLINE=""
+if [ -n "$END_TIME" ]; then
+  DEADLINE="$(date -d "$END_TIME" -Is 2>/dev/null || true)"
+fi
+export APPTAINERENV_WW_JOB_DEADLINE="$DEADLINE"
+echo "$(date -Is) [$WW_ENV] job $SLURM_JOB_ID ends at ${DEADLINE:-an unknown time}"
+
 run() {
   # --pwd /app: Apptainer starts in the caller's directory, where `python -m app...` finds nothing.
   apptainer exec --nv --pwd /app --bind "$WORK:/work,$MODELS:/models,$HOME/.config/ww:/conf:ro" "$SIF" "$@"

@@ -9,7 +9,8 @@
  * Only projects the user can write to take uploads (decision 1 of the 2026-10
  * UI audit: viewers are read-only). The deployment read is scoped to those
  * projects and paged; a frame whose deployment the user can only view is
- * named in "Where these photos will go" and left out of the upload.
+ * named in "Where these photos will go" and left out of the upload, with the
+ * signed-in account and the way out under the list (#621).
  *
  * Clicking "Upload" hands the files to UploadContext.startUpload, which owns
  * the batch loop and the ProgressDock, then lands the user on Annotations
@@ -32,14 +33,15 @@ import { useDragAndDrop } from '../../hooks/useDragAndDrop'
 import { apiClient } from '../../lib/apiClient'
 import { UnassignedTriage } from './UnassignedTriage'
 import {
-  BREAKDOWN_SHOWN, buildSessions, cardFolderOf, fileIndicesWithStatus, foldBreakdown, resolutionBreakdown,
-  selectForUpload, unresolvedFileIndices, uploadButtonState, withoutTestPhotos,
+  accessNote, BREAKDOWN_SHOWN, buildSessions, cardFolderOf, fileIndicesWithStatus, foldBreakdown, photoCountsByKey,
+  resolutionBreakdown, selectForUpload, unresolvedFileIndices, uploadButtonState, withoutTestPhotos,
 } from './unassignedSessions'
 import type { ClaimVerdict, ResolutionStatus } from './unassignedSessions'
 import { readCameraExif } from '../../lib/exifDeploymentId'
 import { supabase } from '../../config/supabase'
 import { fetchDeploymentsInProjects } from '../../lib/uploadTargets'
 import { useUploadStore, type UploadDeployment, type PendingUpload } from '../../contexts/UploadContext'
+import { useAuth } from '../../hooks/useAuth'
 import { useProjectSelection } from '../../hooks/useProjectSelection'
 import { PROJECT_ROLES_KEY, useProjectRoles } from '../../hooks/useProjectRoles'
 import { useCamtrapImport } from '../../hooks/useCamtrapImport'
@@ -78,6 +80,7 @@ function isUploadableImage(f: File): boolean {
 
 export function UploadFlow() {
   const { startUpload, phase } = useUploadStore()
+  const { user } = useAuth()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
 
@@ -88,6 +91,9 @@ export function UploadFlow() {
   // Authoritative over the card folder, which only holds a prefix and can lag the
   // configured id (ww-website#140). Filled asynchronously after selection.
   const [exifIds, setExifIds] = useState<(string | null)[]>([])
+  // Each frame's capture time (EXIF, else its hex name), aligned to `files`: the send order (#620).
+  // Read only when the upload starts, so a ref, not state.
+  const captureTimesRef = useRef<(string | null)[]>([])
   // Progress of that read, or null once it has landed (or nothing is staged).
   const [exifRead, setExifRead] = useState<{ done: number; total: number } | null>(null)
   // WW500 test photos (no deployment set on the camera) dropped from the selection (#287).
@@ -168,6 +174,7 @@ export function UploadFlow() {
     setFiles([])
     setFilePaths([])
     setExifIds([])
+    captureTimesRef.current = []
     setExifRead(null)
     setTestPhotosSkipped(0)
     setZipFile(null)
@@ -213,11 +220,12 @@ export function UploadFlow() {
 
     // WW500 test photos, taken before a deployment was set on the camera, are
     // left out here, before anything is uploaded or offered for assignment (#287).
-    const { files: kept, paths: keptPaths, exifIds: ids, skipped } = withoutTestPhotos(images, paths, exif)
+    const { files: kept, paths: keptPaths, exifIds: ids, captureTimes: times, skipped } = withoutTestPhotos(images, paths, exif)
     setFiles(kept)
     setFilePaths(keptPaths)
     setTestPhotosSkipped(skipped)
     setExifIds(ids)
+    captureTimesRef.current = times
     setExifRead(null)
 
     // Validate what the files claim: full EXIF ids and card-folder prefixes that
@@ -246,6 +254,7 @@ export function UploadFlow() {
       try {
         const res = await apiClient.post('/api/deployments/validate', {
           deployment_ids: unknown,
+          photo_counts: photoCountsByKey(kept, keptPaths, ids),
         })
         if (selectionRef.current !== token) return
         // /validate returns the {prefix: status} map inside the standard {data,...}
@@ -328,22 +337,22 @@ export function UploadFlow() {
     // triage, even where the list has since resolved them.
     const assigned = new Set((sessionAssignments ?? []).flatMap((g) => g.indices))
     const excluded = new Set([...blockedIndices, ...skippedIndices, ...unresolvedIndices.filter((i) => !assigned.has(i))])
-    const send = selectForUpload(files, filePaths, excluded, sessionAssignments)
+    const send = selectForUpload(files, filePaths, excluded, sessionAssignments, captureTimesRef.current)
     if (send.files.length === 0) return
 
     // Resolve which deployment each file belongs to: its triage session, else the
     // EXIF id, else the folder prefix. Powers the annotations redirect + optimistic
     // grid; triaged photos must be in it or the redirect filters to the wrong
     // deployments. A deployment made in triage can also resolve by id once the list
-    // refreshes, so each file is counted once.
+    // refreshes, so each file is counted once. In send order, because each row that
+    // lands retires the first card of its deployment (lib/pendingCards).
     const byIndex = new Map<number, string>()
     for (const g of sessionAssignments ?? []) for (const i of g.indices) byIndex.set(i, g.deploymentId)
     const allPending: PendingUpload[] = []
-    files.forEach((f, i) => {
-      if (excluded.has(i)) return
+    for (const i of send.indices) {
       const deploymentId = byIndex.get(i) ?? resolveDeploymentId(i)
-      if (deploymentId) allPending.push({ fileName: f.name, deploymentId })
-    })
+      if (deploymentId) allPending.push({ fileName: files[i].name, deploymentId })
+    }
     const resolvedDeploymentIds = [...new Set(allPending.map((p) => p.deploymentId))]
 
     // Images always go to long-term storage (Google Drive on Azure, the S3 bucket on AWS).
@@ -399,6 +408,7 @@ export function UploadFlow() {
   const sendable = files.length - blockedIndices.length
   const { disabled: uploadDisabled, label: uploadLabel } = uploadButtonState({ reading, listSettled, sending, sendable })
   const shownRows = showAllRows ? breakdown : foldBreakdown(breakdown)
+  const signedInNote = accessNote(breakdown, user?.email)
 
   const testPhotosNote = testPhotosSkipped > 0 && (
     <div className="upload-note" role="status">
@@ -534,6 +544,7 @@ export function UploadFlow() {
                   {showAllRows ? 'Show fewer' : `Show all ${breakdown.length}`}
                 </button>
               )}
+              {signedInNote && <p className="upload-breakdown-note">{signedInNote}</p>}
             </div>
           )}
 

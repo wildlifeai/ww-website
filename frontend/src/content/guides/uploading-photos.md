@@ -3,7 +3,7 @@ title: Uploading photos from a camera
 description: How the Upload page matches photos to deployments, and what capture sessions are
 category: Analysis
 order: 5
-updated: 2026-11-29
+updated: 2026-12-03
 ---
 
 Open **Upload** and drop in the `MEDIA` folder from a Wildlife Watcher SD card, or a CamtrapDP package (`.zip`) from another camera-trap tool. You can upload to projects where you are a member or an admin; viewers can look but not add.
@@ -16,7 +16,9 @@ Before you upload, **Where these photos will go** lists each deployment the phot
 
 - **matched**: uploads as it is.
 - **not in the database** or **no deployment info**: you choose where the photos go.
-- **in a project you cannot access** or **can't upload to**: these photos are left out.
+- **in a project you cannot access** or **can't upload to**: these photos are left out, because the account you are signed in with, named under the list, is not a member or admin of that project.
+
+To upload photos that were left out, either **Log out** from the account menu and sign in with an account that is a member of the project, such as the one that deployed the camera, or ask an admin of the project to make you a member, then select the folder again.
 
 ## Capture sessions
 
@@ -26,4 +28,4 @@ With many sessions, **Assign all** puts every undecided session into one deploym
 
 ## After you press Upload
 
-Your original photos are kept in long-term storage, and **Run AI analysis after upload** (on by default, off for CamtrapDP) runs species detection and identification, which usually takes less than a day, since the AI runs in batches twice a day. The thumbnails come within minutes either way, also while the AI waits for the next GPU run. With it off, the photos get no labels; run the AI on them later from Media: select them, then **Actions**, **Run AI again**. The site opens **Media** on the uploaded deployments while a panel in the corner tracks the upload. **Uploaded** counts the photos the website has received, and **Saved to storage** the ones it has filed for good. Keep the tab open, and the SD card, until the panel says every photo is on the server and you can remove the card: a photo that arrived but failed to save is not kept, so the card may hold its only copy until then. Photos already in your library are skipped and count as saved. The panel also says where the AI is: running, waiting for the next GPU run (and how long until it), or not run, with the reason, such as being switched off for this upload. **Processing history**, in the account menu, keeps each job's log for 90 days after the job finishes.
+Your original photos are kept in long-term storage, and **Run AI analysis after upload** (on by default, off for CamtrapDP) runs species detection and identification, which usually takes less than a day, since the AI runs in batches twice a day. Photos are sent newest first, the order Media shows them in, so its first page fills first, and their thumbnails follow as each batch is saved, also while the AI waits for the next GPU run. With it off, the photos get no labels; run the AI on them later from Media: select them, then **Actions**, **Run AI again**. The site opens **Media** on the uploaded deployments while a panel in the corner tracks the upload. **Uploaded** counts the photos the website has received, and **Saved to storage** the ones it has filed for good. Keep the tab open, and the SD card, until the panel says every photo is on the server and you can remove the card: a photo that arrived but failed to save is not kept, so the card may hold its only copy until then. Photos already in your library are skipped and count as saved. The panel also says where the AI is: running, waiting for the next GPU run (and how long until it), or not run, with the reason, such as being switched off for this upload. **Processing history**, in the account menu, keeps each job's log for 90 days after the job finishes.

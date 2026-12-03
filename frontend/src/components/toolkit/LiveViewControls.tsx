@@ -3,12 +3,12 @@
 //
 // LiveViewControls: the live view's Controls tab (#400), as live_view.py lays them out. Free run,
 // Stop and One image; Save frame; the frame interval; the motion grid switch with the three
-// motion op params, written to the camera and shown once it confirms them, and the grid rows;
-// Keep awake, whose untick stops Free run.
+// motion op params, written to the camera and shown once it confirms them; Keep awake, whose
+// untick stops Free run.
 import { useState } from 'react'
 import {
   MAX_FRAME_INTERVAL_MS, MIN_FRAME_INTERVAL_MS, OP_MD_INTERVAL, OP_RANGE, OP_SENSITIVITY, OP_THRESHOLD,
-  type GridRows, type MotionOp,
+  type MotionOp,
 } from '../../lib/liveView'
 import type { LiveViewSnapshot, RunMode } from '../../lib/liveViewSession'
 import { saveFrame } from './liveViewSave'
@@ -29,10 +29,8 @@ export interface ControlActions {
   setKeepAwake: (on: boolean) => void
 }
 
-export function LiveViewControls({ view, rows, onRows, actions }: {
+export function LiveViewControls({ view, actions }: {
   view: LiveViewSnapshot
-  rows: GridRows
-  onRows: (rows: GridRows) => void
   actions: ControlActions
 }) {
   const [withGrid, setWithGrid] = useState(false)
@@ -61,7 +59,7 @@ export function LiveViewControls({ view, rows, onRows, actions }: {
           ))}
         </div>
         <div style={ROW}>
-          <button type="button" className="btn btn-outline" disabled={!view.frame} onClick={() => view.frame && void saveFrame(view.frame, rows, withGrid)}>
+          <button type="button" className="btn btn-outline" disabled={!view.frame} onClick={() => view.frame && void saveFrame(view.frame, withGrid)}>
             Save frame
           </button>
           <label style={CHECK}>
@@ -109,17 +107,6 @@ export function LiveViewControls({ view, rows, onRows, actions }: {
             {view.device.sd === 'failed' && (
               <p style={{ margin: 0, color: 'var(--text-muted)' }}>No SD card: a change here is lost when the camera restarts.</p>
             )}
-            <fieldset style={{ border: 'none', margin: 0, padding: 0 }}>
-              <legend style={{ fontWeight: 500, marginBottom: '0.25rem', padding: 0 }}>Grid rows</legend>
-              <div style={ROW}>
-                {([16, 15] as const).map(n => (
-                  <label key={n} style={CHECK}>
-                    <input type="radio" name="md-rows" checked={rows === n} onChange={() => onRows(n)} />
-                    {n}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
           </>
         )}
       </section>

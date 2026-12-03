@@ -197,8 +197,10 @@ drifted, and the modal was too small for the triage step, so both were folded in
 **Images are always archived**, the old "Sync to Google Drive" toggle was removed: to Google Drive by
 default, or to S3 under `ARCHIVE_BACKEND=s3`, as dev and production on AWS do. AI analysis runs after upload by default and can be switched off per
 upload (`run_ai`); for CamtrapDP imports it is opt-in. Thumbnails are the AI pipeline's first step,
-so an upload whose AI does not run (switched off, or no AI configured) starts the thumbnails job
-itself, one per deployment, which the upload's chunks share (`start_thumbnail_backfill`).
+so an upload whose AI does not run soon (switched off, no AI configured, or waiting for the next GPU
+run on AWS) makes them in each upload job, for that batch's own photos, newest first
+(`make_batch_thumbnails`, ww-website#620). The deployment-wide backfill (`start_thumbnail_backfill`)
+is the grid's Retry and automatic retry.
 
 > [!IMPORTANT]
 > Media rows are created **inside the upload job, only for files bound to a deployment**. Two
@@ -235,7 +237,9 @@ where creating its deployment collided with the row the list was about to show.
    1,000-row cap (`lib/uploadTargets.ts`). A claim that matches none of them and that
    `/api/deployments/validate` calls `valid` is in a project the user only views (`read_only`); those
    frames and the `no_access` ones are named in "Where these photos will go" as skipped, never
-   offered in triage and never sent.
+   offered in triage and never sent. A line under the list names the signed-in account and the way
+   out (`accessNote`, ww-website#621), and `/validate` logs the skipped photo counts
+   (`upload_skipped_for_access`, see the [API reference](../resources/api-reference.md)).
 2. **Triage of unassigned photos** (`UnassignedTriage`). Files that resolve to no deployment are
    grouped into **capture sessions** — same EXIF id, else same card folder, gaps under 6 h
    (`unassignedSessions.ts`) — and shown with sample thumbnails, time-span stats and, when the
@@ -257,8 +261,12 @@ where creating its deployment collided with the row the list was about to show.
    (`MEDIA/00000000/`) matched nothing. Answering it created a real, orphaned deployment row that
    no photo then used. Whether a photo needs assigning is now one question, asked in one place:
    `unresolvedFileIndices` in `unassignedSessions.ts`.
-3. **Batch planning** (`UploadContext.startUpload`). Files are ordered by deployment and cut into
-   batches of ≤ 10 that **never span two deployments**, so a batch's `assigned_deployment_id`
+3. **Batch planning** (`selectForUpload`, `UploadContext.startUpload`). Files are sent in the review
+   grid's order, newest capture time first and undated last (`compareNewest` in
+   `lib/gridFilters.ts`), so the grid's first page fills first (ww-website#620). The browser reads
+   the capture time as the server will store it: EXIF `DateTime`, else the time a hex file name
+   encodes (`captureTimeOf`). Ties keep the selection order. Files are cut into batches of ≤ 10
+   that **never span two triage-assigned deployments**, so a batch's `assigned_deployment_id`
    cannot mislabel a mixed batch. Triaged photos join the optimistic Annotations grid and the
    post-upload redirect filter like folder-resolved ones. The redirect carries every deployment
    the upload touched (`?deployment=a,b,c`), so the deployment pill reads "N deployments" rather
@@ -271,7 +279,11 @@ where creating its deployment collided with the row the list was about to show.
    uploaded file until its media row exists. The server renames frames on the way in
    (`A9BC8A30.JPG` becomes `20260905194608_01.jpg`), so a name match never retires a card;
    instead each real row created since the upload started retires one card of the same
-   deployment. Cards are not counted as media or as "no image" in the header stats.
+   deployment, the first sent first. Cards are not counted as media or as "no image" in the header stats. The previews
+   themselves (`lib/localPreviewStore.ts`) are held for at most 200 files: the first files to be
+   sent when the upload starts, then each batch as it is sent, and a preview goes once its photo's
+   own thumbnail exists. A real row finds its preview by the name the file was sent with, which
+   `/api/exif/parse` keeps in `exif_metadata.original_file_name` (ww-website#620).
 
 ### Failure surfacing (no false success)
 

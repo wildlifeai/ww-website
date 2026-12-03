@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { orderFilesBySession, planBatches } from './uploadPlanning'
+import { assignedPerFile, planBatches } from './uploadPlanning'
 import type { SessionAssignment } from './uploadPlanning'
 
 describe('planBatches', () => {
@@ -54,36 +54,29 @@ describe('planBatches', () => {
   })
 })
 
-describe('orderFilesBySession', () => {
-  it('returns null order when there is nothing to reorder', () => {
-    expect(orderFilesBySession(5, undefined)).toEqual({ order: null, perFileDeployment: [] })
-    expect(orderFilesBySession(5, [])).toEqual({ order: null, perFileDeployment: [] })
+describe('assignedPerFile', () => {
+  it('is empty when nothing was assigned in triage', () => {
+    expect(assignedPerFile(5, undefined)).toEqual([])
+    expect(assignedPerFile(5, [])).toEqual([])
   })
 
-  it('groups files of one deployment contiguously, unassigned first', () => {
-    // files: 0,3 → B; 1 → A; 2,4 unassigned
+  it('reads each file by its place, undefined where none', () => {
     const sessions: SessionAssignment[] = [
       { deploymentId: 'B', indices: [0, 3] },
       { deploymentId: 'A', indices: [1] },
     ]
-    const { order, perFileDeployment } = orderFilesBySession(5, sessions)
-    expect(order).toEqual([2, 4, 1, 0, 3])
-    expect(perFileDeployment).toEqual([undefined, undefined, 'A', 'B', 'B'])
+    expect(assignedPerFile(5, sessions)).toEqual(['B', 'A', undefined, 'B', undefined])
   })
 
-  it('keeps original order within a group (stable)', () => {
-    const sessions: SessionAssignment[] = [{ deploymentId: 'A', indices: [4, 1, 3] }]
-    const { order } = orderFilesBySession(5, sessions)
-    expect(order).toEqual([0, 2, 1, 3, 4])
-  })
-
-  it('composes with planBatches so no batch mixes deployments', () => {
+  it('composes with planBatches so no batch mixes deployments, in any order', () => {
+    // Send order interleaves deployments when their capture times do (#620).
     const sessions: SessionAssignment[] = [
-      { deploymentId: 'B', indices: [0, 1, 2] },
-      { deploymentId: 'A', indices: [3, 4] },
+      { deploymentId: 'B', indices: [0, 2, 3] },
+      { deploymentId: 'A', indices: [1, 4] },
     ]
-    const { perFileDeployment } = orderFilesBySession(5, sessions)
+    const perFileDeployment = assignedPerFile(5, sessions)
     const plan = planBatches(5, perFileDeployment, 2)
+    expect(plan.map((b) => b.assigned)).toEqual(['B', 'A', 'B', 'A'])
     for (const batch of plan) {
       const inBatch = new Set(perFileDeployment.slice(batch.start, batch.end))
       expect(inBatch.size).toBe(1)

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  BREAKDOWN_SHOWN, buildSessions, defaultDeploymentName, fileIndicesWithStatus, foldBreakdown, liveSessions,
-  planBulkCreate, resolutionBreakdown, selectForUpload, SESSION_GAP_MS, unresolvedFileIndices, uploadButtonState,
-  withoutTestPhotos,
+  accessNote, BREAKDOWN_SHOWN, buildSessions, defaultDeploymentName, fileIndicesWithStatus, foldBreakdown, liveSessions,
+  photoCountsByKey, planBulkCreate, resolutionBreakdown, selectForUpload, SESSION_GAP_MS, unresolvedFileIndices,
+  uploadButtonState, withoutTestPhotos,
 } from './unassignedSessions'
 import type { ResolutionRow, TriageSession } from './unassignedSessions'
 
@@ -245,11 +245,11 @@ describe('withoutTestPhotos (ww-website#287)', () => {
       { path: 'DCIM/IMG_0005.JPG', ms: T0 }, // another camera
     ])
     const out = withoutTestPhotos(files, paths, [
-      { deploymentId: null, make: WW500 },
-      { deploymentId: ZERO, make: WW500 },
-      { deploymentId: REAL, make: WW500 },
-      { deploymentId: null, make: null },
-      { deploymentId: null, make: 'Canon' },
+      { deploymentId: null, make: WW500, captureTime: null },
+      { deploymentId: ZERO, make: WW500, captureTime: null },
+      { deploymentId: REAL, make: WW500, captureTime: '2026-12-03T12:00:05' },
+      { deploymentId: null, make: null, captureTime: null },
+      { deploymentId: null, make: 'Canon', captureTime: null },
     ])
     expect(out.skipped).toBe(2)
     expect(out.paths).toEqual([
@@ -259,11 +259,12 @@ describe('withoutTestPhotos (ww-website#287)', () => {
     ])
     expect(out.files.map((f) => f.name)).toEqual(['A0003.JPG', 'A0004.BMP', 'IMG_0005.JPG'])
     expect(out.exifIds).toEqual([REAL, null, null])
+    expect(out.captureTimes).toEqual(['2026-12-03T12:00:05', null, null])
   })
 
   it('keeps everything when nothing is a test photo, and tolerates a short exif array', () => {
     const { files, paths } = fixture([{ path: 'MEDIA/00000000/A0001.BMP', ms: T0 }])
-    expect(withoutTestPhotos(files, paths, [])).toEqual({ files, paths, exifIds: [null], skipped: 0 })
+    expect(withoutTestPhotos(files, paths, [])).toEqual({ files, paths, exifIds: [null], captureTimes: [null], skipped: 0 })
   })
 })
 
@@ -345,6 +346,43 @@ describe('read-only claims', () => {
   })
 })
 
+describe('photos skipped for access (#621)', () => {
+  const OTHER = '51cc8fba-0000-4000-8000-000000000002'
+  const OWN = 'aabbccdd-0000-4000-8000-000000000000'
+  const deployments = [{ id: OWN, project_id: 'p1', location_name: 'North Ridge' }]
+  const { files, paths } = fixture([
+    { path: 'MEDIA/51CC8FBA/A0001.JPG', ms: T0 },
+    { path: 'MEDIA/51CC8FBA/A0002.BMP', ms: T0 + 1 },
+    { path: 'MEDIA/AABBCCDD/B0001.JPG', ms: T0 },
+    { path: 'IMG_0001.JPG', ms: T0 },
+  ])
+  const ids = [OTHER, null, OWN, null]
+
+  it.each(['no_access', 'read_only'] as const)('leaves the %s frames out and names the signed-in account', (verdict) => {
+    const rows = resolutionBreakdown(files, paths, ids, deployments, { [OTHER]: verdict })
+    expect(fileIndicesWithStatus(files, paths, ids, rows, ['read_only', 'no_access'])).toEqual([0, 1])
+    expect(accessNote(rows, 'helper@example.org')).toBe(
+      'Signed in as helper@example.org. Switch account, or ask a project admin to make you a member.',
+    )
+  })
+
+  it('says nothing when no photo is skipped for access', () => {
+    const rows = resolutionBreakdown(files, paths, ids, deployments, { [OTHER]: 'not_found' })
+    expect(rows.map((r) => r.status)).toEqual(['not_found', 'unknown', 'matched'])
+    expect(accessNote(rows, 'helper@example.org')).toBeNull()
+    expect(accessNote([], 'helper@example.org')).toBeNull()
+  })
+
+  it('keeps the next step when the account has no email', () => {
+    const rows = resolutionBreakdown(files, paths, ids, deployments, { [OTHER]: 'no_access' })
+    expect(accessNote(rows, undefined)).toBe('Switch account, or ask a project admin to make you a member.')
+  })
+
+  it('counts photos per claim key for the server log, an id and its card folder as one', () => {
+    expect(photoCountsByKey(files, paths, ids)).toEqual({ '51CC8FBA': 2, AABBCCDD: 1 })
+  })
+})
+
 function session(over: Partial<TriageSession>): TriageSession {
   return {
     key: 'k', indices: [0], firstMs: T0, lastMs: T0, cardFolder: null, folderCount: 0,
@@ -394,6 +432,7 @@ describe('selectForUpload', () => {
     ])
     expect(out.files).toEqual(['f0', 'f2', 'f4'])
     expect(out.paths).toEqual(['p0', 'p2', 'p4'])
+    expect(out.indices).toEqual([0, 2, 4])
     expect(out.assignments).toEqual([
       { deploymentId: 'd1', indices: [1] },
       { deploymentId: 'd3', indices: [2] },
@@ -402,7 +441,22 @@ describe('selectForUpload', () => {
 
   it('keeps everything when nothing is excluded', () => {
     const out = selectForUpload(['a', 'b'], ['pa', 'pb'], [])
-    expect(out).toEqual({ files: ['a', 'b'], paths: ['pa', 'pb'], assignments: [] })
+    expect(out).toEqual({ files: ['a', 'b'], paths: ['pa', 'pb'], indices: [0, 1], assignments: [] })
+  })
+
+  it('sends in the grid order: newest capture time first, undated last, ties as selected (#620)', () => {
+    const times = ['2026-12-01T08:00:00', null, '2026-12-03T12:00:00', '2026-12-01T08:00:00', '2026-12-02T09:30:00']
+    const out = selectForUpload(['f0', 'f1', 'f2', 'f3', 'f4'], ['p0', 'p1', 'p2', 'p3', 'p4'], [], [
+      { deploymentId: 'd1', indices: [0, 2] },
+      { deploymentId: 'd2', indices: [1] },
+    ], times)
+    expect(out.files).toEqual(['f2', 'f4', 'f0', 'f3', 'f1'])
+    expect(out.paths).toEqual(['p2', 'p4', 'p0', 'p3', 'p1'])
+    expect(out.indices).toEqual([2, 4, 0, 3, 1])
+    expect(out.assignments).toEqual([
+      { deploymentId: 'd1', indices: [2, 0] },
+      { deploymentId: 'd2', indices: [4] },
+    ])
   })
 })
 

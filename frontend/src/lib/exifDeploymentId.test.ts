@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { findCameraExifInJpeg, findDeploymentIdInJpeg, isTestPhoto, readCameraExif } from './exifDeploymentId'
+import {
+  captureTimeOf, findCameraExifInJpeg, findDeploymentIdInJpeg, isTestPhoto, readCameraExif, type CameraExif,
+} from './exifDeploymentId'
 
 const UUID = 'e10f7c43-9b90-4f59-bef5-f35b8e698517'
 
@@ -120,7 +122,7 @@ describe('test photos (ww-website#287)', () => {
   const exifOf = (entries: { tag: number; value: string }[]) => findCameraExifInJpeg(jpegWith(entries))
 
   it('reads Make alongside the deployment id', () => {
-    expect(exifOf([MAKE, { tag: 0xf200, value: UUID }])).toEqual({ deploymentId: UUID, make: 'Wildlife.ai' })
+    expect(exifOf([MAKE, { tag: 0xf200, value: UUID }])).toEqual({ deploymentId: UUID, make: 'Wildlife.ai', captureTime: null })
   })
 
   it('flags a WW500 frame with no Deployment_ID tag', () => {
@@ -142,6 +144,35 @@ describe('test photos (ww-website#287)', () => {
   it('keeps a file with no EXIF at all (BMP, bare JPEG)', () => {
     expect(isTestPhoto(findCameraExifInJpeg(new Uint8Array([0x42, 0x4d, 0x00, 0x00]).buffer))).toBe(false)
     expect(isTestPhoto(findCameraExifInJpeg(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer))).toBe(false)
+  })
+})
+
+describe('capture time (#620)', () => {
+  const NONE: CameraExif = { deploymentId: null, make: null, captureTime: null }
+
+  it('reads DateTime as the ISO form media.timestamp is stored in', () => {
+    const got = findCameraExifInJpeg(jpegWith([{ tag: 0x0132, value: '2026:12:03 12:00:05' }]))
+    expect(got.captureTime).toBe('2026-12-03T12:00:05')
+  })
+
+  it('prefers DateTime over DateTimeOriginal, as the server does', () => {
+    const both = jpegWith([{ tag: 0x0132, value: '2026:12:03 12:00:05' }], {
+      exifIfd: [{ tag: 0x9003, value: '2026:01:01 00:00:00' }],
+    })
+    expect(findCameraExifInJpeg(both).captureTime).toBe('2026-12-03T12:00:05')
+    const originalOnly = jpegWith([], { exifIfd: [{ tag: 0x9003, value: '2026:01:01 00:00:00' }] })
+    expect(findCameraExifInJpeg(originalOnly).captureTime).toBe('2026-01-01T00:00:00')
+  })
+
+  it('reads no time from a date that is not one', () => {
+    expect(findCameraExifInJpeg(jpegWith([{ tag: 0x0132, value: '    :  :     :  :  ' }])).captureTime).toBeNull()
+  })
+
+  it('falls back to the time a hex file name encodes, from 2000 on', () => {
+    expect(captureTimeOf('6B1159C05.JPG', NONE)).toBe('2026-12-03T12:00:00')
+    expect(captureTimeOf('386D437F0.BMP', NONE)).toBeNull()
+    expect(captureTimeOf('IMG_0005.JPG', NONE)).toBeNull()
+    expect(captureTimeOf('6B1159C05.JPG', { ...NONE, captureTime: '2026-01-01T00:00:00' })).toBe('2026-01-01T00:00:00')
   })
 })
 

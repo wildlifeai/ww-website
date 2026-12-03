@@ -187,6 +187,19 @@ export interface SortPlan {
 }
 
 const NEWEST: OrderSpec = { column: 'timestamp', ascending: false, nullsFirst: false }
+
+/**
+ * NEWEST for a list in the browser: later capture time first, none last. The upload sends
+ * photos in this order so the grid's first page fills first (#620). Times are ISO strings of
+ * one form ("2026-12-03T12:00:00"), so they compare as text.
+ */
+export function compareNewest(a: string | null, b: string | null): number {
+  if (a === b) return 0
+  if (a === null) return 1
+  if (b === null) return -1
+  return a < b ? 1 : -1
+}
+
 /** Last, so photos that tie keep one order and no page repeats or skips one. */
 const BY_ID: OrderSpec = { column: 'id', ascending: true }
 

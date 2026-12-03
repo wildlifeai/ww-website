@@ -4,11 +4,12 @@
 // useGridThumbnails: which of the review grid's cards have no thumbnail and are stuck rather than
 // still on their way (#208), the backfill that makes them (Retry, and once by itself per
 // deployment, #175), and the refreshes that show what a job made (#286).
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../lib/apiClient'
 import type { MediaRecord } from '../lib/gridMedia'
-import { displayImageUrl } from '../lib/mediaImageUrl'
+import { releaseLocalPreviews } from '../lib/localPreviewStore'
+import { displayImageUrl, hasRendition, previewName } from '../lib/mediaImageUrl'
 import { createLimiter } from '../lib/limiter'
 import { THUMBNAIL_RETRY_CONCURRENCY, isThumbnailStuck } from '../lib/thumbnailRetry'
 import { useAutoRetryThumbnails } from './useAutoRetryThumbnails'
@@ -30,6 +31,11 @@ interface Args {
 
 export function useGridThumbnails({ media, failedThumbs, loadedAt, shownDeploymentIds, reload, refreshQuietly, onError }: Args) {
   const qc = useQueryClient()
+  // A photo whose own thumbnail has arrived no longer needs the browser's copy: free its place in
+  // the capped store for one still waiting (#620).
+  useEffect(() => {
+    releaseLocalPreviews(media.flatMap(m => (hasRendition(m) ? [previewName(m)] : [])))
+  }, [media])
   // Deployments whose thumbnail backfill this page started, until the job list shows it.
   const [retryRequested, setRetryRequested] = useState<ReadonlySet<string>>(new Set())
 
