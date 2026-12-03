@@ -5,7 +5,6 @@
 // live_view.py. Connect, Reconnect and Disconnect; the picture with the motion grid and status on
 // the left; Controls, Console and Device tabs on the right. How to read it is in the guide.
 import { useState } from 'react'
-import type { GridRows } from '../../lib/liveView'
 import { liveViewStatus } from '../../lib/liveViewSession'
 import { serialSupported, useLiveView } from '../../hooks/useLiveView'
 import { LiveViewConsole } from './LiveViewConsole'
@@ -22,7 +21,6 @@ type Tab = (typeof TABS)[number]['id']
 
 export function MotionLiveView() {
   const lv = useLiveView()
-  const [rows, setRows] = useState<GridRows>(16)
   const [tab, setTab] = useState<Tab>('controls')
 
   if (!serialSupported()) {
@@ -55,7 +53,7 @@ export function MotionLiveView() {
       {lv.error && <p role="alert" style={{ margin: 0, fontSize: '0.8125rem', color: '#ef4444' }}>{lv.error}</p>}
       {view && (
         <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <LiveViewPicture view={view} rows={rows} />
+          <LiveViewPicture view={view} />
           <div style={{ flex: '1 1 300px', maxWidth: 440, display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
             <div role="tablist" aria-label="Live view" style={{ display: 'flex', gap: '0.25rem', borderBottom: '1px solid var(--border)' }}>
               {TABS.map(t => (
@@ -78,7 +76,7 @@ export function MotionLiveView() {
               ))}
             </div>
             <div role="tabpanel" id={`live-view-panel-${tab}`} aria-labelledby={`live-view-tab-${tab}`}>
-              {tab === 'controls' && <LiveViewControls view={view} rows={rows} onRows={setRows} actions={lv} />}
+              {tab === 'controls' && <LiveViewControls view={view} actions={lv} />}
               {tab === 'console' && <LiveViewConsole view={view} onCommand={lv.sendCommand} onSaveLog={lv.saveLog} />}
               {tab === 'device' && <LiveViewDevice view={view} />}
             </div>

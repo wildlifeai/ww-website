@@ -3,7 +3,7 @@ title: Tuning motion detection with the live view
 description: Watch a camera's live picture over its USB cable, see where it detects motion and whether that would wake it, set its motion settings and type console commands
 category: Setup
 order: 15
-updated: 2026-11-27
+updated: 2026-12-03
 ---
 
 The **Motion live view** in the Toolkit is a bench tool for a Wildlife Watcher camera on its USB
@@ -60,9 +60,8 @@ camera is switched off, or its cable is loose.
 
 ## Reading the motion grid
 
-- The picture is split into 16 by 16 cells. A cell outlined in red has motion. **Grid rows**
-  switches to 15 rows, what the sensor's datasheet gives, to compare; motion beyond row 15 is
-  counted separately.
+- The picture is split into 16 columns by 15 rows, what the sensor's datasheet gives. A cell
+  outlined in red has motion; motion the camera reports beyond row 15 is counted separately.
 - The **WAKE** lamp turns red when **more** cells have motion than the wake threshold: in the
   field, that picture would have woken the camera.
 - Beside it: `motion` (cells with motion), `threshold` (for the preview pictures, and in brackets
