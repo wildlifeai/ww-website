@@ -14,8 +14,9 @@ until the API answers that nothing more can come, then exits 0; while an annotat
 still being ingested, the API says when to ask again, so the grouping that job queues runs in
 this job too (``domain/batch_lease.lease_answer``, #572). Each lease request carries the job's
 deadline, the Slurm end time ``ww_infer.sl`` passes as ``WW_JOB_DEADLINE``, and the API leases
-only the work that fits before it (#619). A crash leaves the lease to expire; the reaper requeues
-the jobs.
+only the work that fits before it (#619). An API that does not answer is asked again at its own
+pace, never past the deadline (:class:`Asking`, #628). A crash, or a deadline reached while a lease
+is held, leaves the lease to expire; the reaper requeues the jobs.
 
 Per photo the job records the SpeciesNet prediction, a BioCLIP label for every crop the
 pipeline will make (the boxes ``build_speciesnet_observations`` keeps, or the whole frame
@@ -29,9 +30,9 @@ import asyncio
 import os
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Awaitable, Callable, Optional, TypeVar
 
 import structlog
 
@@ -41,6 +42,11 @@ logger = structlog.get_logger()
 
 DOWNLOAD_CONCURRENCY = 8
 HTTP_TIMEOUT_SECONDS = 120
+# API Gateway's answers when the API did not answer in time or could not run, and the API's own
+# when its database did not answer (routers/worker.py): the call is sent again.
+UNANSWERED_STATUSES = frozenset({502, 503, 504})
+
+T = TypeVar("T")
 
 
 @dataclass
@@ -109,6 +115,73 @@ class Api:
     async def aclose(self) -> None:
         await self.authed.aclose()
         await self.plain.aclose()
+
+
+class OutOfTime(Exception):
+    """The API's next answer would come after the job's deadline."""
+
+
+def unanswered(exc: BaseException) -> bool:
+    """A 502, 503 or 504, or no answer at all (a dropped connection, a timeout)."""
+    import httpx
+
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code in UNANSWERED_STATUSES
+    return isinstance(exc, httpx.TransportError)
+
+
+def _stated_retry_after(exc: BaseException) -> Optional[float]:
+    """The ``retry_after_seconds`` of the API's own 503; None for a gateway's, which has none."""
+    import httpx
+
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return None
+    try:
+        body = exc.response.json()
+    except ValueError:
+        return None
+    value = body.get("retry_after_seconds") if isinstance(body, dict) else None
+    return float(value) if isinstance(value, (int, float)) and value > 0 else None
+
+
+@dataclass
+class Asking:
+    """When the job asks the API again: after the API's own ``retry_after_seconds``, never past the
+    job's deadline (#628).
+
+    The API states the pace when it says to wait (a grouping to come, #572, or its database not
+    answering). A 502, 503 or 504, or a dropped connection, is taken as that same answer at the
+    pace the API last stated, and the call is sent again: every call the job makes is safe to
+    repeat. Without a deadline (an older ``ww_infer.sl``), Slurm's time limit is the bound.
+    """
+
+    deadline: Optional[datetime] = None
+    retry_after: Optional[float] = None
+
+    async def wait(self, retry_after: Optional[float] = None) -> None:
+        """Sleep until the API's next answer, or raise :class:`OutOfTime` when it would come after the deadline."""
+        from app.domain.batch_lease import RETRY_AFTER_SECONDS
+
+        self.retry_after = float(retry_after or self.retry_after or RETRY_AFTER_SECONDS)
+        if self.deadline is not None and datetime.now(timezone.utc) + timedelta(seconds=self.retry_after) >= self.deadline:
+            raise OutOfTime()
+        await asyncio.sleep(self.retry_after)
+
+    async def call(self, what: str, send: Callable[[], Awaitable[T]]) -> T:
+        """``send()``, sent again while the API does not answer."""
+        import httpx
+
+        while True:
+            try:
+                return await send()
+            except Exception as exc:
+                if not unanswered(exc):
+                    raise
+                # The status alone: a presigned URL in the message would put its signature in the log.
+                error = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else f"{type(exc).__name__}: {exc}"
+                retry_after = _stated_retry_after(exc)
+                logger.warning("batch_api_unanswered", call=what, error=error, retry_after_seconds=retry_after or self.retry_after)
+                await self.wait(retry_after)
 
 
 # ── inference ────────────────────────────────────────────────────────
@@ -255,16 +328,33 @@ def job_size(job: dict) -> int:
     return len(job["items"]) if "items" in job else int(job.get("items_total") or 0)
 
 
-async def part_items(api: Api, lease_id: str, job: dict, start: int, size: int) -> list[dict]:
+async def part_items(api: Api, lease_id: str, job: dict, start: int, size: int, asking: Asking) -> list[dict]:
     """The photos of the part that starts at ``start``: inline, or a page signed by the API now."""
     if "items" in job:
         return list(job["items"][start : start + size])
-    page = await api.get(f"/api/worker/lease/{lease_id}/items/{job['job_id']}", {"offset": start, "limit": size})
+    path = f"/api/worker/lease/{lease_id}/items/{job['job_id']}"
+    page = await asking.call("items", lambda: api.get(path, {"offset": start, "limit": size}))
     return list(page.get("items") or [])
 
 
-async def run_job(api: Api, lease_id: str, job: dict, work: Path, models: Models, part_size: int, progress: Progress) -> dict:
+async def upload_part(api: Api, lease_id: str, job_id: str, part: int, data: bytes, asking: Asking) -> None:
+    """PUT one results part, then start its ingest. Each step is sent again while unanswered: the
+    target is asked for again with its PUT, as a presigned URL can expire during a long wait, and
+    ingest skips a part already ingested (``jobs/ingest.py``)."""
+
+    async def put() -> None:
+        target = await api.post(f"/api/worker/lease/{lease_id}/part", {"job_id": job_id, "part": part})
+        await api.put(target, data)
+
+    await asking.call("part", put)
+    await asking.call("part complete", lambda: api.post(f"/api/worker/lease/{lease_id}/part/complete", {"job_id": job_id, "part": part}))
+
+
+async def run_job(
+    api: Api, lease_id: str, job: dict, work: Path, models: Models, part_size: int, progress: Progress, asking: Optional[Asking] = None
+) -> dict:
     """All parts of one leased job; returns its report for ``done``."""
+    asking = asking or Asking()
     total = job_size(job)
     failed_media: list[str] = []
     parts = 0
@@ -272,7 +362,7 @@ async def run_job(api: Api, lease_id: str, job: dict, work: Path, models: Models
     while start < total:
         if progress.cancelled:
             break
-        chunk = await part_items(api, lease_id, job, start, part_size)
+        chunk = await part_items(api, lease_id, job, start, part_size, asking)
         if not chunk:
             break
         # A paged part can be shorter than part_size: the API ends it between two bursts (#531).
@@ -284,9 +374,7 @@ async def run_job(api: Api, lease_id: str, job: dict, work: Path, models: Models
         from app.services.inference_cache import encode_part
 
         data = encode_part(part_header(lease_id, job, parts), records + failed)
-        target = await api.post(f"/api/worker/lease/{lease_id}/part", {"job_id": job["job_id"], "part": parts})
-        await api.put(target, data)
-        await api.post(f"/api/worker/lease/{lease_id}/part/complete", {"job_id": job["job_id"], "part": parts})
+        await upload_part(api, lease_id, job["job_id"], parts, data, asking)
         progress.done += len(chunk)
         for f in fetched:
             for p in work.glob(f"{f['media_id']}*"):
@@ -295,19 +383,20 @@ async def run_job(api: Api, lease_id: str, job: dict, work: Path, models: Models
     return {"job_id": job["job_id"], "parts_total": parts, "failed_media": failed_media}
 
 
-async def run_lease(api: Api, manifest: dict, work: Path, models: Models) -> None:
+async def run_lease(api: Api, manifest: dict, work: Path, models: Models, asking: Asking) -> None:
     lease_id = manifest["lease_id"]
     progress = Progress(total=sum(job_size(j) for j in manifest.get("jobs") or []))
     beat = asyncio.create_task(_heartbeats(api, lease_id, float(manifest.get("heartbeat_seconds") or 300), progress))
     try:
         reports = [
-            await run_job(api, lease_id, job, work, models, int(manifest.get("part_max_photos") or 40), progress)
+            await run_job(api, lease_id, job, work, models, int(manifest.get("part_max_photos") or 40), progress, asking)
             for job in manifest.get("jobs") or []
         ]
+        # A done sent again finds its jobs recorded (domain/batch_lease.finish).
+        if not progress.cancelled:
+            await asking.call("done", lambda: api.post(f"/api/worker/lease/{lease_id}/done", {"jobs": reports}))
     finally:
         beat.cancel()
-    if not progress.cancelled:
-        await api.post(f"/api/worker/lease/{lease_id}/done", {"jobs": reports})
 
 
 def job_deadline() -> Optional[datetime]:
@@ -333,20 +422,29 @@ async def run(api: Api, work: Path, models: Optional[Models] = None, max_leases:
     deadline = job_deadline()
     if deadline is not None:
         request["deadline"] = deadline.isoformat()  # an older API ignores it
+    asking = Asking(deadline)
     leases = 0
     while not max_leases or leases < max_leases:
-        manifest = await api.post("/api/worker/lease", request)
-        if not manifest.get("lease_id"):
-            # A job this one ran is still being ingested, and queues its grouping once finalised
-            # (#572): ask again when the API says. A bare null means nothing more can come before
-            # the deadline.
-            if not manifest.get("retry_after_seconds"):
-                break
-            logger.info("batch_awaiting_grouping", jobs=manifest.get("awaiting"), retry_after_seconds=manifest["retry_after_seconds"])
-            await asyncio.sleep(float(manifest["retry_after_seconds"]))
-            continue
-        logger.info("batch_lease_taken", lease_id=manifest["lease_id"], jobs=len(manifest.get("jobs") or []))
-        await run_lease(api, manifest, work, models)
+        lease_id = None
+        try:
+            manifest = await asking.call("lease", lambda: api.post("/api/worker/lease", request))
+            if not manifest.get("lease_id"):
+                # A job this one ran is still being ingested, and queues its grouping once finalised
+                # (#572), or the API's database did not answer (#628): ask again when the API says.
+                # A bare null means nothing more can come before the deadline.
+                if not manifest.get("retry_after_seconds"):
+                    break
+                event = "batch_awaiting_grouping" if manifest.get("awaiting") else "batch_lease_ask_again"
+                logger.info(event, jobs=manifest.get("awaiting"), retry_after_seconds=manifest["retry_after_seconds"])
+                await asking.wait(manifest["retry_after_seconds"])
+                continue
+            lease_id = manifest["lease_id"]
+            logger.info("batch_lease_taken", lease_id=lease_id, jobs=len(manifest.get("jobs") or []))
+            await run_lease(api, manifest, work, models, asking)
+        except OutOfTime:
+            # A lease still held expires with no heartbeat, and the reaper requeues its jobs.
+            logger.warning("batch_out_of_time", deadline=deadline.isoformat() if deadline else None, lease_left_to_expire=lease_id)
+            break
         leases += 1
     logger.info("batch_infer_done", leases=leases)
     return leases

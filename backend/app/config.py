@@ -320,6 +320,15 @@ class Settings(BaseSettings):
     )
     CPU_FUNCTION_NAME: str = Field("", description="Lambda function that runs CPU jobs under WORKER_BACKEND=lambda; empty = run them in-process")
     WORKER_TOKEN_SHA256: str = Field("", description="Hex SHA-256 of the cluster's lease token; empty disables /api/worker/*")
+    WORKER_DB_TIMEOUT_SECONDS: float = Field(
+        10,
+        gt=0,
+        le=14,
+        description=(
+            "A Supabase call made for /api/worker/* gives up after this, so the route answers 'ask again' within "
+            "API Gateway's 30 s even through two stalled calls, the lease's claim lock and its queue read (#628)"
+        ),
+    )
     GPU_IMAGE: str = Field("", description="GPU image the cluster should run (ghcr.io/...:tree-<12 hex>), returned by /api/worker/pending")
     BATCH_MIN_PHOTOS: int = Field(100, ge=1, description="Submit a cluster job once this many photos are queued...")
     BATCH_MAX_WAIT_MINUTES: int = Field(60, ge=0, description="...or once the oldest queued batch job is this old")

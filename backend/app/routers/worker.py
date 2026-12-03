@@ -7,20 +7,27 @@ environment's lease token as a bearer token. The API keeps only its SHA-256
 (``WORKER_TOKEN_SHA256``); with that unset every route answers 404, so the router is
 inert by default. Not in the OpenAPI document: this is not a public API.
 Contract and flow: ``domain/batch_lease.py`` and the migration report.
+
+Every route answers within API Gateway's 30 s when Supabase stalls (:class:`AnswersInTime`, #628).
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
-from typing import Optional
+from typing import Any, Callable, Coroutine, Optional
 
+import structlog
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.routing import APIRoute
 from pydantic import AwareDatetime, BaseModel, Field
 
 from app.config import settings
 from app.domain import batch_lease
+from app.services.supabase_client import bounded_calls, did_not_answer
+
+logger = structlog.get_logger()
 
 # The largest results part the API accepts on the azure and local backends.
 MAX_PART_BYTES = 50 * 1024 * 1024
@@ -37,7 +44,37 @@ def require_worker_token(authorization: Optional[str] = Header(None)) -> None:
         raise HTTPException(status_code=401, detail="Invalid worker token")
 
 
-router = APIRouter(prefix="/api/worker", tags=["worker"], include_in_schema=False, dependencies=[Depends(require_worker_token)])
+class AnswersInTime(APIRoute):
+    """A worker route whose Supabase calls give up after ``WORKER_DB_TIMEOUT_SECONDS``, and which
+    answers 503 with ``retry_after_seconds`` when the database does not answer: the cluster sends the
+    call again, as it does on the gateway's own 502, 503 or 504 (#628). The lease answers its
+    explicit wait instead (``batch_lease.lease_answer``)."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handler = super().get_route_handler()
+
+        async def answer_in_time(request: Request) -> Response:
+            with bounded_calls(settings.WORKER_DB_TIMEOUT_SECONDS):
+                try:
+                    return await handler(request)
+                except Exception as exc:
+                    if not did_not_answer(exc):
+                        raise
+                    logger.warning("worker_database_unanswered", path=request.url.path, error=str(exc))
+            retry = batch_lease.RETRY_AFTER_SECONDS
+            body = {"detail": "The database did not answer", "retry_after_seconds": retry}
+            return JSONResponse(body, status_code=503, headers={"Retry-After": str(retry)})
+
+        return answer_in_time
+
+
+router = APIRouter(
+    prefix="/api/worker",
+    tags=["worker"],
+    include_in_schema=False,
+    dependencies=[Depends(require_worker_token)],
+    route_class=AnswersInTime,
+)
 
 
 class LeaseRequest(BaseModel):
