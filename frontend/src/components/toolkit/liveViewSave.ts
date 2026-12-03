@@ -1,10 +1,11 @@
 // Save frame (#400): the JPEG as the camera sent it, and on request a PNG with the motion grid and
 // the wake verdict drawn on it, for A/B records.
-import { MD_COLS, gridCells, type GridRows } from '../../lib/liveView'
+import { GRID_ROWS, MD_COLS, gridCells } from '../../lib/liveView'
 import type { LiveViewFrame } from '../../lib/liveViewSession'
 import { downloadBlob, frameFileName, jpegBytes } from '../../lib/liveViewFiles'
 
-async function griddedPng(frame: LiveViewFrame, rows: GridRows): Promise<Blob | null> {
+async function griddedPng(frame: LiveViewFrame): Promise<Blob | null> {
+  const rows = GRID_ROWS
   const img = new Image()
   img.src = `data:image/jpeg;base64,${frame.image}`
   await img.decode()
@@ -22,7 +23,7 @@ async function griddedPng(frame: LiveViewFrame, rows: GridRows): Promise<Blob | 
   for (let c = 1; c < MD_COLS; c++) { ctx.moveTo(c * w, 0); ctx.lineTo(c * w, canvas.height) }
   for (let r = 1; r < rows; r++) { ctx.moveTo(0, r * h); ctx.lineTo(canvas.width, r * h) }
   ctx.stroke()
-  const grid = frame.cells ? gridCells(frame.cells, rows) : null
+  const grid = frame.cells ? gridCells(frame.cells) : null
   ctx.strokeStyle = 'rgb(255, 40, 40)'
   ctx.lineWidth = 2
   for (const cell of grid?.cells ?? []) ctx.strokeRect(cell.col * w + 1, cell.row * h + 1, w - 2, h - 2)
@@ -38,10 +39,10 @@ async function griddedPng(frame: LiveViewFrame, rows: GridRows): Promise<Blob | 
 }
 
 /** Downloads the frame, and the gridded copy when asked. */
-export async function saveFrame(frame: LiveViewFrame, rows: GridRows, withGrid: boolean): Promise<void> {
+export async function saveFrame(frame: LiveViewFrame, withGrid: boolean): Promise<void> {
   const at = new Date()
   downloadBlob(new Blob([jpegBytes(frame.image)], { type: 'image/jpeg' }), frameFileName(at, frame.count, false))
   if (!withGrid) return
-  const png = await griddedPng(frame, rows)
+  const png = await griddedPng(frame)
   if (png) downloadBlob(png, frameFileName(at, frame.count, true))
 }

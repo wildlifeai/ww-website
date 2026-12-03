@@ -216,15 +216,17 @@ export function validFrameInterval(ms: number): boolean {
   return Number.isInteger(ms) && ms >= MIN_FRAME_INTERVAL_MS && ms <= MAX_FRAME_INTERVAL_MS
 }
 
-/** Grid rows: 16 is what the bench shows; 15 is what the datasheet gives for VGA (live_preview.md). */
-export type GridRows = 15 | 16
+/** The motion grid's rows: 15, what the HM0360 datasheet gives for VGA (live_preview.md). The console
+ *  sends 16; set bits in its row 15 count as beyond the grid. */
+export const GRID_ROWS = 15
 
 /**
- * The cells to draw for a grid of `rows` rows, from the 16-row cells motionCells() returns, and
- * how many set bits fall beyond the last row. With 15 rows the console's row 15 is left out and
- * the 180 degree turn is within 15 rows, as live_view.py's md_cells() does.
+ * The cells to draw on the grid of GRID_ROWS rows, from the 16-row cells motionCells() returns, and
+ * how many set bits fall beyond its last row. The console's row 15 is left out and the 180 degree
+ * turn is within 15 rows, as live_view.py's md_cells() does.
  */
-export function gridCells(cells16: readonly number[], rows: GridRows): { cells: { row: number; col: number }[]; outside: number } {
+export function gridCells(cells16: readonly number[]): { cells: { row: number; col: number }[]; outside: number } {
+  const rows = GRID_ROWS
   const last = MD_COLS * MD_ROWS - 1
   const cells: { row: number; col: number }[] = []
   let outside = 0

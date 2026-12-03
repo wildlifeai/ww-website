@@ -142,14 +142,10 @@ describe('captureIntervalMs with motion detection off', () => {
 })
 
 describe('gridCells', () => {
-  it('keeps 16 rows as motionCells gives them', () => {
-    // Console bit 0 (row 0, column 0) is the picture's bottom-right cell.
-    expect(gridCells([255], 16)).toEqual({ cells: [{ row: 15, col: 15 }], outside: 0 })
-  })
-
-  it('with 15 rows turns within 15 rows and counts the console row 15 as outside', () => {
-    // Console bit 0 is picture cell 255; console bit 240 (row 15, column 0) is picture cell 15.
-    expect(gridCells([255, 15], 15)).toEqual({ cells: [{ row: 14, col: 15 }], outside: 1 })
+  it('turns within 15 rows and counts the console row 15 as outside', () => {
+    // Console bit 0 is picture cell 255, the bottom-right cell; console bit 240 (row 15, column 0)
+    // is picture cell 15.
+    expect(gridCells([255, 15])).toEqual({ cells: [{ row: 14, col: 15 }], outside: 1 })
   })
 })
 
