@@ -273,7 +273,11 @@ where creating its deployment collided with the row the list was about to show.
    uploaded file until its media row exists. The server renames frames on the way in
    (`A9BC8A30.JPG` becomes `20260905194608_01.jpg`), so a name match never retires a card;
    instead each real row created since the upload started retires one card of the same
-   deployment. Cards are not counted as media or as "no image" in the header stats.
+   deployment. Cards are not counted as media or as "no image" in the header stats. The previews
+   themselves (`lib/localPreviewStore.ts`) are held for at most 200 files: the first files to be
+   sent when the upload starts, then each batch as it is sent, and a preview goes once its photo's
+   own thumbnail exists. A real row finds its preview by the name the file was sent with, which
+   `/api/exif/parse` keeps in `exif_metadata.original_file_name` (ww-website#620).
 
 ### Failure surfacing (no false success)
 

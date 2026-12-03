@@ -281,6 +281,11 @@ async def parse_exif(
                 parsed["date"] = hex_ts
                 parsed["date_source"] = "hex_filename"
 
+        # The name the browser sent, which the stored photo loses to the capture-time rename: the
+        # grid finds the browser's own copy by it until the thumbnail exists (#620).
+        if upload.filename:
+            parsed["original_file_name"] = upload.filename
+
         results.append(
             {
                 "filename": filename,
