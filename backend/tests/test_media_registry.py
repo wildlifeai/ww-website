@@ -5,6 +5,7 @@
 from io import BytesIO
 from unittest.mock import MagicMock
 
+import httpx
 import numpy as np
 from PIL import Image
 
@@ -460,6 +461,55 @@ async def test_prepare_does_not_retry_a_permission_error(monkeypatch):
     except _Refused:
         pass
     assert calls["upload"] == 1
+
+
+def _storage_client(monkeypatch, errors: list):
+    """The cached service client, kept until reset as the real one is; its upload raises the next of ``errors``."""
+    from app.services import storage
+
+    state: dict = {"client": None, "made": 0, "uploads": []}
+
+    def create():
+        if state["client"] is None:
+            client = MagicMock()
+            state["made"] += 1
+            n = state["made"]
+
+            def upload(path, content, file_options):
+                state["uploads"].append((n, path))
+                if errors:
+                    raise errors.pop(0)
+
+            client.storage.from_.return_value.upload.side_effect = upload
+            state["client"] = client
+        return state["client"]
+
+    monkeypatch.setattr(storage, "create_service_client", create)
+    monkeypatch.setattr(storage, "reset_service_client", lambda: state.update(client=None))
+    return state
+
+
+async def test_a_rendition_upload_whose_connection_drops_is_sent_again_on_a_fresh_client(monkeypatch):
+    from app.services.storage import upload_rendition
+
+    state = _storage_client(monkeypatch, [httpx.RemoteProtocolError("Server disconnected")])
+
+    url = await upload_rendition("thumbnails/dep1/m1.jpg", b"jpeg")
+
+    assert url is not None and url.endswith("/thumbnails/dep1/m1.jpg")
+    assert state["uploads"] == [(1, "thumbnails/dep1/m1.jpg"), (2, "thumbnails/dep1/m1.jpg")]  # the second on client 2
+
+
+async def test_a_rendition_upload_is_sent_again_only_on_a_dropped_connection_and_only_once(monkeypatch):
+    from app.services.storage import upload_rendition
+
+    state = _storage_client(monkeypatch, [RuntimeError("Payload too large")])
+    assert await upload_rendition("thumbnails/dep1/m1.jpg", b"jpeg") is None
+    assert [n for n, _ in state["uploads"]] == [1]
+
+    state = _storage_client(monkeypatch, [httpx.RemoteProtocolError("Server disconnected"), httpx.ReadError("reset")])
+    assert await upload_rendition("thumbnails/dep1/m1.jpg", b"jpeg") is None
+    assert [n for n, _ in state["uploads"]] == [1, 2]
 
 
 def test_is_permission_error():
