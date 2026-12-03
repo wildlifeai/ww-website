@@ -153,8 +153,8 @@ request still returned 200. On Lambda the server closes it while the environment
 the first request after a pause fails with `Server disconnected` (AWS dev, 2026-11-20: 17 job
 status writes skipped in one upload test). Callers that can safely repeat a call catch
 `is_dropped_connection(exc)` (`services/supabase_client.py`), call `reset_service_client()` and
-retry once, as the Drive job enqueue (`routers/exif.py`) and the job store's reads and writes
-(`jobs/store.py`) do. Do the same for any new call that runs beside a background job or on
+retry once, as the Drive job enqueue (`routers/exif.py`), the job store's reads and writes
+(`jobs/store.py`) and the rendition uploads (`services/storage.py`, #641) do. Do the same for any new call that runs beside a background job or on
 Lambda, and never let a transport error surface as a silent success. A call waits up to
 postgrest's 120 s, so a stalled Supabase holds a request until API Gateway cuts it at 30 s: a caller that
 asks again itself wraps its calls in `bounded_calls(seconds)` and treats `did_not_answer(exc)` as

@@ -81,10 +81,9 @@ async def test_lambda_thumbnail_backfill_goes_to_the_cpu_function(monkeypatch):
     local = []
     monkeypatch.setattr("app.jobs.runner.enqueue_local_job", lambda coro: local.append(coro.close()))
     dep = "d0000000-0000-0000-0000-000000000001"
-    assert await definitions.start_thumbnail_backfill(dep, "u1", delay_s=20) == JOB
+    assert await definitions.start_thumbnail_backfill(dep, "u1") == JOB
     invoke.assert_awaited_once_with("backfill_thumbnails_job", (JOB, dep), {})
     assert local == []
-    assert dep not in definitions._pending_thumbnails
 
 
 async def test_in_process_jobs_stay_in_process_even_with_redis(monkeypatch):
@@ -587,6 +586,100 @@ async def test_the_jobs_are_read_before_the_queue(slurm_job, monkeypatch):
     assert slurm_job.log == ["jobs", "queue"]
 
 
+# ── waiting for a grouping only while it can end before the deadline (#629) ──
+
+
+def _seconds_ago(seconds: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+
+
+@pytest.fixture
+def ingesting(slurm_job, monkeypatch):
+    """The slurm_job's annotate job, 1,461 photos reported in 37 parts, as on dev on 1 Dec 2026.
+
+    ``part(n, ...)`` writes part n's markers as ``jobs/ingest.py`` does: ingested after ``took``
+    seconds, started ``ran`` seconds ago and still running, queued, or stopped.
+    """
+    root = slurm_job.done.parent
+    slurm_job.done.write_text(json.dumps({"parts_total": 37, "finished_at": _iso()}))
+    monkeypatch.setattr(batch_lease, "_count_media", lambda deps: 1461)
+    monkeypatch.setattr(settings, "CPU_FUNCTION_CONCURRENCY", 5)
+    monkeypatch.setattr(settings, "CPU_FUNCTION_TIMEOUT_SECONDS", 900)
+    monkeypatch.setattr(settings, "BATCH_PART_MAX_PHOTOS", 40)
+
+    def part(n: int, took: float = 0, ran: float = 0, queued: bool = False, stopped: bool = False) -> None:
+        stem = f"part-{n:04d}"
+        if queued:
+            attempt = {"attempt": 2, "queued": True, "queued_at": _iso()}
+        else:
+            attempt = {"attempt": 1, "started_at": _seconds_ago(ran + took + 60 * bool(took))}
+            if stopped:
+                attempt["stopped_at"] = _iso()
+        (root / f"{stem}.attempt").write_text(json.dumps(attempt))
+        if took:
+            (root / f"{stem}.ingested").write_text(json.dumps({"at": _seconds_ago(60), "photos": 40, "misses": {}}))
+
+    return SimpleNamespace(part=part, rows=slurm_job.rows)
+
+
+def _dev_on_1_dec(ingesting) -> None:
+    """10 parts in at 600 s each, 5 running for 5 minutes, 22 waiting for a cpu instance."""
+    for n in range(1, 11):
+        ingesting.part(n, took=600)
+    for n in range(11, 16):
+        ingesting.part(n, ran=300)
+
+
+async def test_the_ingest_left_runs_on_the_free_cpu_instances_at_the_measured_pace(ingesting):
+    now = datetime.now(timezone.utc)
+    # Nothing measured or started: 37 parts at 40 photos x 12 s, five at a time.
+    assert await batch_lease.ingest_seconds_left("L1", JOB, now) == pytest.approx(8 * 480)
+    _dev_on_1_dec(ingesting)
+    # The running five end in 300 s, then 22 parts take five more rounds of 600 s.
+    assert await batch_lease.ingest_seconds_left("L1", JOB, now) == pytest.approx(300 + 5 * 600, abs=5)
+    for n in range(11, 38):
+        ingesting.part(n, took=600)
+    assert await batch_lease.ingest_seconds_left("L1", JOB, now) == 0
+
+
+async def test_a_stopped_or_timed_out_try_waits_for_an_instance_again(ingesting):
+    now = datetime.now(timezone.utc)
+    for n in range(1, 36):
+        ingesting.part(n, took=600)
+    ingesting.part(36, stopped=True)
+    ingesting.part(37, ran=901)  # longer than the cpu function's Timeout: the tick sends it again
+    assert await batch_lease.ingest_seconds_left("L1", JOB, now) == pytest.approx(600, abs=5)
+
+
+@pytest.mark.parametrize(
+    ("minutes_left", "answer"),
+    [
+        (60, {"lease_id": None, "grouping_at_next_run": [JOB]}),
+        (120, {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": batch_lease.RETRY_AFTER_SECONDS}),
+        (None, {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": batch_lease.RETRY_AFTER_SECONDS}),
+    ],
+)
+async def test_the_lease_waits_for_a_grouping_only_while_it_can_end_before_the_deadline(ingesting, minutes_left, answer):
+    """1 Dec 2026 on dev: 55 minutes of ingest left, then 29 of DINOv3 on 1,461 photos, plus the lease's margin.
+
+    An hour left: the job exits and frees the GPU, and the grouping runs at the next run. Two: it
+    waits. No deadline (an older image): it waits, as before #629.
+    """
+    _dev_on_1_dec(ingesting)
+    deadline = _deadline(minutes_left * 60) if minutes_left else None
+    assert await batch_lease.lease_answer(slurm_job_id="77", paged=True, deadline=deadline) == answer
+
+
+async def test_a_grouping_too_long_for_the_time_left_is_not_waited_for_even_with_the_ingest_done(ingesting):
+    for n in range(1, 38):
+        ingesting.part(n, took=600)
+    deadline = _deadline(20 * 60)  # 1,461 photos at 1.2 s is 29 minutes
+    assert await batch_lease.lease_answer(slurm_job_id="77", paged=True, deadline=deadline) == {
+        "lease_id": None,
+        "grouping_at_next_run": [JOB],
+    }
+
+
 # A Lambda role's session token, about as long as AWS issues, goes into every presigned GET.
 SESSION_TOKEN = "IQoJb3JpZ2luX2VjE" + "A" * 1100
 LAMBDA_ANSWER_MAX = 6 * 1024 * 1024
@@ -923,7 +1016,7 @@ def test_lease_route_asks_for_pages_only_when_the_cluster_does(monkeypatch):
     monkeypatch.setattr(settings, "WORKER_TOKEN_SHA256", TOKEN_SHA)
     claim = AsyncMock(return_value=None)
     monkeypatch.setattr(batch_lease, "claim", claim)
-    monkeypatch.setattr(batch_lease, "awaiting_grouping", AsyncMock(return_value=[]))
+    monkeypatch.setattr(batch_lease, "awaiting_grouping", AsyncMock(return_value=batch_lease.GroupingWait()))
     client = TestClient(app)
     auth = {"Authorization": f"Bearer {TOKEN}"}
     client.post("/api/worker/lease", json={"slurm_job_id": "7"}, headers=auth)  # an image from before paging
@@ -938,7 +1031,7 @@ def test_lease_route_passes_the_deadline_and_serves_an_image_from_before_it(monk
     monkeypatch.setattr(settings, "WORKER_TOKEN_SHA256", TOKEN_SHA)
     claim = AsyncMock(return_value=None)
     monkeypatch.setattr(batch_lease, "claim", claim)
-    monkeypatch.setattr(batch_lease, "awaiting_grouping", AsyncMock(return_value=[]))
+    monkeypatch.setattr(batch_lease, "awaiting_grouping", AsyncMock(return_value=batch_lease.GroupingWait()))
     client = TestClient(app)
     auth = {"Authorization": f"Bearer {TOKEN}"}
     body = {"slurm_job_id": "8", "paged": True}

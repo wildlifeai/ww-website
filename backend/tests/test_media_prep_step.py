@@ -1,8 +1,10 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""MediaPreparationStep: newest first, a few at a time, progress as it goes (#286)."""
+"""MediaPreparationStep: newest first, a few at a time, progress as it goes (#286), and it keeps
+the renditions a photo has (#641)."""
 
 import asyncio
+from unittest.mock import MagicMock
 
 import app.domain.pipeline as pipeline
 from app.domain import media_registry
@@ -159,3 +161,36 @@ async def test_auto_annotate_reports_thumbnail_progress(monkeypatch):
     # Half the thumbnails of the first of two steps: a quarter of the way.
     assert updates[0]["progress"] == 0.25
     assert updates[0]["message"] == "🔬 Preparing thumbnails, 2 of 4, deployment 1/1"
+
+
+def _with_renditions(m: dict, preview: str | None = "cdn/p.jpg") -> dict:
+    return {**m, "media_assets": {"thumbnail_url": "cdn/t.jpg", "preview_url": preview}}
+
+
+async def test_keeps_the_renditions_a_photo_has_unless_the_run_is_forced(monkeypatch):
+    # A results part's ingest runs the step on photos whose upload made both renditions (#641).
+    started, _state = _fake_prepare(monkeypatch)
+    m0, m1, m2, m3 = _media(4)
+    media = [_with_renditions(m0), _with_renditions(m1, preview=None), m2, {**m3, "media_assets": []}]
+
+    result = await MediaPreparationStep().run(media, DEP, {})
+
+    assert started == ["m3", "m2", "m1"]  # m1 has no preview yet
+    assert (result.media_processed, result.errors, result.counts) == (3, 0, {"skipped_existing": 1})
+
+    started.clear()
+    result = await MediaPreparationStep().run(media, DEP, {"force": True})
+
+    assert started == ["m3", "m2", "m1", "m0"]
+    assert (result.media_processed, result.counts) == (4, {})
+
+
+def test_the_pipeline_reads_the_renditions_only_for_media_prep(monkeypatch):
+    svc = MagicMock()
+    monkeypatch.setattr(pipeline, "read_all", lambda build: (build(), [])[1])
+
+    pipeline.fetch_pipeline_media(svc, DEP, [PipelineStepType.MEDIA_PREP, PipelineStepType.SPECIESNET], force=True)
+    assert "media_assets(thumbnail_url, preview_url)" in svc.table.return_value.select.call_args.args[0]
+
+    pipeline.fetch_pipeline_media(svc, DEP, [PipelineStepType.SPECIESNET], force=True)
+    assert "media_assets" not in svc.table.return_value.select.call_args.args[0]

@@ -120,6 +120,10 @@ class MediaPreparationStep(PipelineStep):
 
     Photos are prepared newest first, the Review grid's default order, so the top of its
     first page fills first, and up to ``PREP_CONCURRENCY`` at a time (#286).
+
+    A photo whose ``media_assets`` already holds its thumbnail and preview keeps them unless the
+    run is forced (#641): a REANNZ results part's ingest runs this step on photos whose upload
+    made them. Rows without the embedded ``media_assets`` (a batch's new rows) are all prepared.
     """
 
     step_type = PipelineStepType.MEDIA_PREP
@@ -131,11 +135,12 @@ class MediaPreparationStep(PipelineStep):
         deployment_id: str,
         config: dict[str, Any],
     ) -> PipelineStepResult:
-        from app.domain.media_registry import _PROGRESS_EVERY, is_permission_error, prepare_media_assets_with_retry
+        from app.domain.media_registry import _PROGRESS_EVERY, has_renditions, is_permission_error, prepare_media_assets_with_retry
 
         start = time.monotonic()
-        pending = iter(newest_first(media))
-        total = len(media)
+        todo = media if config.get("force") else [m for m in media if not has_renditions(m)]
+        pending = iter(newest_first(todo))
+        total = len(todo)
         taken = done = errors = 0
         refused = False
 
@@ -167,12 +172,16 @@ class MediaPreparationStep(PipelineStep):
         if refused:
             errors += total - taken  # the photos never started count as failed, as before
 
+        skipped = len(media) - total
+        if skipped:
+            logger.info("media_prep_skipped_existing", deployment_id=deployment_id, skipped=skipped, prepared=total)
         return PipelineStepResult(
             step=self.step_type,
             media_processed=total,
             errors=errors,
             duration_seconds=round(time.monotonic() - start, 2),
             model_version=self.model_version,
+            counts={"skipped_existing": skipped} if skipped else {},
         )
 
 
@@ -1808,6 +1817,9 @@ def fetch_pipeline_media(
         columns = "id, deployment_id, file_path, file_name, file_mediatype, timestamp"
         if sequence_tag:
             columns += ", trigger_id:exif_metadata->>trigger_id, frame_index:exif_metadata->>frame_index"
+        if PipelineStepType.MEDIA_PREP in steps:
+            # MediaPreparationStep keeps the renditions a photo already has (#641).
+            columns += ", media_assets(thumbnail_url, preview_url)"
         q = svc.table("media").select(columns).eq("deployment_id", deployment_id)
         # Scope to specific media when given (e.g. a CamtrapDP import runs AI only on the
         # image-backed rows, not the fileless CSV references that would choke media_prep).

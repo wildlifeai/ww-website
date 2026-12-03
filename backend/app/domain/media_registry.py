@@ -52,6 +52,12 @@ def _assets(media_row: dict) -> dict:
     return a or {}
 
 
+def has_renditions(media_row: dict) -> bool:
+    """True when the row's embedded ``media_assets`` holds both its thumbnail and its preview."""
+    a = _assets(media_row)
+    return bool(a.get("thumbnail_url") and a.get("preview_url"))
+
+
 def _public_original_url(media_row: dict) -> Optional[str]:
     """The original's URL when it is public (http/https), else None.
 
