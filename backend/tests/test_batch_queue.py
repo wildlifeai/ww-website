@@ -81,10 +81,9 @@ async def test_lambda_thumbnail_backfill_goes_to_the_cpu_function(monkeypatch):
     local = []
     monkeypatch.setattr("app.jobs.runner.enqueue_local_job", lambda coro: local.append(coro.close()))
     dep = "d0000000-0000-0000-0000-000000000001"
-    assert await definitions.start_thumbnail_backfill(dep, "u1", delay_s=20) == JOB
+    assert await definitions.start_thumbnail_backfill(dep, "u1") == JOB
     invoke.assert_awaited_once_with("backfill_thumbnails_job", (JOB, dep), {})
     assert local == []
-    assert dep not in definitions._pending_thumbnails
 
 
 async def test_in_process_jobs_stay_in_process_even_with_redis(monkeypatch):

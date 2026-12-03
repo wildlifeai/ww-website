@@ -1408,13 +1408,14 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             }
             for uf in unregistered_uploads(svc, candidates)
         ]
-        media_created = 0
+        # The rows that landed: this batch's thumbnails are made from them below (#620).
+        registered: list[dict] = []
         if media_rows:
             for i in range(0, len(media_rows), 100):
                 chunk = [{k: v for k, v in r.items() if v is not None} for r in media_rows[i : i + 100]]
                 try:
                     svc.table("media").insert(chunk).execute()
-                    media_created += len(chunk)
+                    registered.extend(chunk)
                 except Exception as exc:
                     # A batch insert is all-or-nothing, so one bad row strands the whole
                     # chunk (and silently leaves images with no media → empty Annotations).
@@ -1424,7 +1425,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                     for row in chunk:
                         try:
                             svc.table("media").insert(row).execute()
-                            media_created += 1
+                            registered.append(row)
                         except Exception as row_exc:
                             logger.warning(
                                 "media_register_failed",
@@ -1433,6 +1434,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                                 timestamp=row.get("timestamp"),
                                 job_id=job_id,
                             )
+            media_created = len(registered)
             logger.info("media_registered", count=media_created, job_id=job_id)
             await emit_event(
                 job_id,
@@ -1687,10 +1689,8 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             await emit_event(job_id, ProgressEvent(type=EventType.PROGRESS, phase=ProgressPhase.AI_PIPELINE, message=f"⏭️ {ai_words}"))
 
         # ── Thumbnails when the AI does not run soon: they are its first step, so make them here ──
-        if thumbnails_need_their_own_job(_dep_ids, _steps, _run_ai, ai_queued[1] if ai_queued else None):
-            for _dep_id in _dep_ids:
-                await start_thumbnail_backfill(_dep_id, _user_id, delay_s=THUMBNAIL_DEBOUNCE_SECONDS)
-            logger.info("thumbnails_queued_by_upload", job_id=job_id, deployments=len(_dep_ids), ai_route=ai_queued[1] if ai_queued else None)
+        if registered and upload_makes_thumbnails(_dep_ids, _steps, _run_ai, ai_queued[1] if ai_queued else None):
+            await make_batch_thumbnails(job_id, registered)
 
         # ── Final status (Drive sync + AI pipeline done) ──────────────────
         job_data = await get_job(job_id)
@@ -1761,23 +1761,39 @@ async def backfill_thumbnails_job(job_id: str, deployment_id: str):
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
-# An upload arrives in chunks of about 10 photos, each its own upload job: its thumbnails job
-# waits this long so the later chunks join it instead of starting their own.
-THUMBNAIL_DEBOUNCE_SECONDS = 20
-# Deployment id -> the thumbnails job waiting to start in this process.
-_pending_thumbnails: dict[str, str] = {}
-
-
-def thumbnails_need_their_own_job(deployment_ids: list[str], steps: list, run_ai: bool, ai_route: str | None = None) -> bool:
-    """Whether an upload makes its thumbnails itself instead of leaving them to the AI run.
+def upload_makes_thumbnails(deployment_ids: list[str], steps: list, run_ai: bool, ai_route: str | None = None) -> bool:
+    """Whether an upload job makes its photos' thumbnails itself instead of leaving them to the AI run.
 
     They are the AI pipeline's first step (media_prep). An upload whose AI does not run (run_ai
     off, or no AI configured) has nothing else to make them, and one whose AI waits for the next
     GPU run (``ai_route == "batch"``, AWS) would have them hours later. Either way the review grid
-    would say "Processing…" with nothing running. The run's media_prep then finds them made.
+    would say "Processing…" with nothing running.
     """
     ai_runs_soon = bool(steps and run_ai) and ai_route != "batch"
     return bool(deployment_ids) and not ai_runs_soon
+
+
+async def make_batch_thumbnails(job_id: str, rows: list[dict]) -> int:
+    """Make the thumbnails of the photos one upload job registered, newest first; returns how many.
+
+    Only this batch's photos, in the review grid's order, in the job that registered them: the
+    browser sends an upload's photos newest first in batches of about 10, so the top of the grid
+    fills first, with no wait for later batches to join a deployment-wide job (#620). A photo
+    whose thumbnail fails here is left to the grid's Retry and automatic retry, which run the
+    deployment-wide backfill (``start_thumbnail_backfill``).
+    """
+    from app.domain.pipeline import MediaPreparationStep  # noqa: PLC0415
+
+    deployments = ",".join(sorted({r["deployment_id"] for r in rows}))
+    result = await MediaPreparationStep().run(rows, deployments, {})
+    made = result.media_processed - result.errors
+    logger.info("thumbnails_made_by_upload", job_id=job_id, made=made, failed=result.errors, deployments=deployments)
+    note = f", {result.errors} failed (Retry on the grid makes them)" if result.errors else ""
+    await emit_event(
+        job_id,
+        ProgressEvent(type=EventType.PROGRESS, phase=ProgressPhase.AI_PIPELINE, message=f"🖼️ Thumbnails made for {made} image(s){note}"),
+    )
+    return made
 
 
 def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queued: tuple[str, str] | None = None) -> tuple[dict[str, str], str]:
@@ -1807,53 +1823,32 @@ def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queu
     return {"ai": "not_run", "ai_reason": reason}, f"AI not run ({reason})"
 
 
-async def start_thumbnail_backfill(deployment_id: str, user_id: str | None, delay_s: float = 0) -> str:
-    """Start ``backfill_thumbnails_job`` for one deployment in this process; returns its job id.
+async def start_thumbnail_backfill(deployment_id: str, user_id: str | None) -> str:
+    """Start ``backfill_thumbnails_job`` for one deployment, for the grid's Retry; returns its job id.
 
     The job carries its owner and deployment, so it shows in Processing history and the review
-    grid's "Processing…" covers that deployment while it waits and runs. A job still waiting for
-    the deployment is reused; one that has started gets a follow-up, which picks up the photos it
-    missed (the backfill only makes the thumbnails that are missing).
+    grid's "Processing…" covers that deployment while it runs. It makes the thumbnails still
+    missing when it reads the deployment's photos.
 
-    Under ``WORKER_BACKEND=lambda`` the job goes to the ``cpu`` function at once: a task left
-    running in this process stops when the invocation returns, so it would never start. Each
-    upload chunk then gets its own job, which is harmless for the same reason.
+    Under ``WORKER_BACKEND=lambda`` the job goes to the ``cpu`` function: a task left running in
+    this process stops when the invocation returns, so it would never start.
     """
     from app.config import settings
-    from app.jobs.runner import enqueue_local_job
 
-    if settings.WORKER_BACKEND == "lambda":
-        from app.jobs.dispatch import enqueue_job
-
-        job_id = await create_job(
-            user_id=user_id,
-            kind="media_prep",
-            label=f"Thumbnails for deployment {deployment_id[:8]}",
-            deployment_ids=[deployment_id],
-        )
-        await enqueue_job("backfill_thumbnails_job", job_id, deployment_id)
-        return job_id
-
-    waiting = _pending_thumbnails.get(deployment_id)
-    if waiting:
-        return waiting
     job_id = await create_job(
         user_id=user_id,
         kind="media_prep",
         label=f"Thumbnails for deployment {deployment_id[:8]}",
         deployment_ids=[deployment_id],
     )
-    _pending_thumbnails[deployment_id] = job_id
+    if settings.WORKER_BACKEND == "lambda":
+        from app.jobs.dispatch import enqueue_job
 
-    async def _run() -> None:
-        try:
-            if delay_s:
-                await asyncio.sleep(delay_s)
-        finally:
-            _pending_thumbnails.pop(deployment_id, None)
-        await backfill_thumbnails_job(job_id, deployment_id)
+        await enqueue_job("backfill_thumbnails_job", job_id, deployment_id)
+    else:
+        from app.jobs.runner import enqueue_local_job
 
-    enqueue_local_job(_run())
+        enqueue_local_job(backfill_thumbnails_job(job_id, deployment_id))
     return job_id
 
 

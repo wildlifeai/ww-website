@@ -5,7 +5,8 @@
  * triage is required) and the triage screen itself can use it without breaking
  * fast refresh.
  */
-import { isTestPhoto, type CameraExif } from '../../lib/exifDeploymentId'
+import { captureTimeOf, isTestPhoto, type CameraExif } from '../../lib/exifDeploymentId'
+import { compareNewest } from '../../lib/gridFilters'
 
 /** A gap longer than this starts a new capture session. */
 export const SESSION_GAP_MS = 6 * 60 * 60 * 1000
@@ -66,18 +67,21 @@ export function cardFolderOf(path: string): string | null {
 
 /**
  * Drop WW500 test photos (no deployment set on the camera, see isTestPhoto)
- * from a selection, keeping `paths` and the EXIF deployment ids aligned to the
- * files that remain. The folder plays no part: a frame in MEDIA/00000000/ that
- * carries a real id stays (ww-website#287).
+ * from a selection, keeping `paths`, the EXIF deployment ids and the capture
+ * times aligned to the files that remain. The folder plays no part: a frame in
+ * MEDIA/00000000/ that carries a real id stays (ww-website#287).
  */
 export function withoutTestPhotos(
   files: File[],
   paths: string[],
   exif: CameraExif[],
-): { files: File[]; paths: string[]; exifIds: (string | null)[]; skipped: number } {
-  const out = { files: [] as File[], paths: [] as string[], exifIds: [] as (string | null)[], skipped: 0 }
+): { files: File[]; paths: string[]; exifIds: (string | null)[]; captureTimes: (string | null)[]; skipped: number } {
+  const out = {
+    files: [] as File[], paths: [] as string[], exifIds: [] as (string | null)[], captureTimes: [] as (string | null)[],
+    skipped: 0,
+  }
   files.forEach((f, i) => {
-    const e = exif[i] ?? { deploymentId: null, make: null }
+    const e = exif[i] ?? { deploymentId: null, make: null, captureTime: null }
     if (isTestPhoto(e)) {
       out.skipped += 1
       return
@@ -85,6 +89,7 @@ export function withoutTestPhotos(
     out.files.push(f)
     out.paths.push(paths[i])
     out.exifIds.push(e.deploymentId)
+    out.captureTimes.push(captureTimeOf(f.name, e))
   })
   return out
 }
@@ -405,26 +410,30 @@ export function liveSessions(sessions: TriageSession[], unresolved: number[]): {
   return { sessions: out, resolvedElsewhere }
 }
 
+/**
+ * The files to send, in the order to send them, with the triage assignments renumbered to that
+ * order. `indices` are the sent files' places in `files`. The order is the grid's own, newest
+ * capture time first and undated last (compareNewest), so the first page fills first (#620);
+ * ties keep the selection order, because the grid's last key, the row id, does not exist yet.
+ */
 export function selectForUpload<T>(
   files: T[],
   paths: string[],
   exclude: Iterable<number>,
   assignments: { deploymentId: string; indices: number[] }[] = [],
-): { files: T[]; paths: string[]; assignments: { deploymentId: string; indices: number[] }[] } {
+  captureTimes: readonly (string | null)[] = [],
+): { files: T[]; paths: string[]; indices: number[]; assignments: { deploymentId: string; indices: number[] }[] } {
   const drop = new Set(exclude)
-  const newIndex = new Map<number, number>()
-  const kept: T[] = []
-  const keptPaths: string[] = []
-  files.forEach((f, i) => {
-    if (drop.has(i)) return
-    newIndex.set(i, kept.length)
-    kept.push(f)
-    keptPaths.push(paths[i] ?? '')
-  })
+  const time = (i: number) => captureTimes[i] ?? null
+  const indices = files.flatMap((_, i) => (drop.has(i) ? [] : [i]))
+  indices.sort((a, b) => compareNewest(time(a), time(b)) || a - b)
+  const newIndex = new Map(indices.map((i, at) => [i, at]))
+  const kept = indices.map((i) => files[i])
+  const keptPaths = indices.map((i) => paths[i] ?? '')
   const remapped: { deploymentId: string; indices: number[] }[] = []
   for (const g of assignments) {
-    const indices = g.indices.flatMap((i) => (newIndex.has(i) ? [newIndex.get(i)!] : []))
-    if (indices.length > 0) remapped.push({ deploymentId: g.deploymentId, indices })
+    const sent = g.indices.flatMap((i) => (newIndex.has(i) ? [newIndex.get(i)!] : []))
+    if (sent.length > 0) remapped.push({ deploymentId: g.deploymentId, indices: sent })
   }
-  return { files: kept, paths: keptPaths, assignments: remapped }
+  return { files: kept, paths: keptPaths, indices, assignments: remapped }
 }
