@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from PIL import Image
 
@@ -277,12 +278,16 @@ async def test_the_cluster_job_asks_again_while_the_api_says_a_grouping_may_foll
     assert len([p for p, _ in api.calls if p.endswith("/done")]) == 1 + len(then)
 
 
-@pytest.mark.parametrize(
-    ("value", "sent"),
-    [("2026-12-03T14:20:00+13:00", "2026-12-03T14:20:00+13:00"), ("", None), ("2026-12-03T14:20:00", None), ("Unknown", None)],
-)
-async def test_every_lease_request_carries_the_slurm_jobs_deadline(tmp_path, monkeypatch, value, sent):
+def _in_an_hour_nz() -> str:
+    """An end time as ``date -Is`` writes it on a node in New Zealand daylight time, an hour from now."""
+    return (datetime.now(timezone.utc) + timedelta(hours=1)).astimezone(timezone(timedelta(hours=13))).isoformat(timespec="seconds")
+
+
+@pytest.mark.parametrize("value", ["in an hour", "", "2026-12-03T14:20:00", "Unknown"])
+async def test_every_lease_request_carries_the_slurm_jobs_deadline(tmp_path, monkeypatch, value):
     """#619: ww_infer.sl passes the end time; one it could not read (no offset, squeue's "Unknown") is left out."""
+    value = _in_an_hour_nz() if value == "in an hour" else value
+    sent = value if value.endswith("+13:00") else None
     monkeypatch.setenv("WW_JOB_DEADLINE", value)
     photos = [{"media_id": m, "deployment_id": DEP, "path": f"/media/{m}"} for m in PHOTOS]
     wait = {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": 0.01}
@@ -292,6 +297,97 @@ async def test_every_lease_request_carries_the_slurm_jobs_deadline(tmp_path, mon
     requests = [b for p, b in api.calls if p == "/api/worker/lease"]
     assert len(requests) == 3
     assert all(r == {"slurm_job_id": "", "paged": True, **({"deadline": sent} if sent else {})} for r in requests)
+
+
+def _refused(status: int, body: dict | None = None) -> httpx.HTTPStatusError:
+    """An answer that is not 2xx, as ``Api`` raises it; a gateway's 503 has no ``retry_after_seconds``."""
+    request = httpx.Request("POST", "https://api.test/api/worker/x")
+    response = httpx.Response(status, json=body if body is not None else {"message": "Service Unavailable"}, request=request)
+    return httpx.HTTPStatusError(f"{status}", request=request, response=response)
+
+
+class FlakyApi(ScriptedApi):
+    """ScriptedApi whose calls first meet ``failures[path suffix]`` in turn (``PUT`` for an upload); ``tries`` lists every try."""
+
+    def __init__(self, answers: list[dict], failures: dict[str, list[BaseException]]):
+        super().__init__(answers)
+        self.failures, self.tries = failures, []
+
+    def _maybe_fail(self, what: str) -> None:
+        self.tries.append(what)
+        for suffix, errors in self.failures.items():
+            if what.endswith(suffix) and errors:
+                raise errors.pop(0)
+
+    async def post(self, path: str, body: dict) -> dict:
+        self._maybe_fail(path)
+        return await super().post(path, body)
+
+    async def put(self, target: dict, data: bytes) -> None:
+        self._maybe_fail("PUT")
+        await super().put(target, data)
+
+
+@pytest.fixture
+def quick_retries(monkeypatch):
+    """The API's pace, which a gateway's answer does not state, at 10 ms."""
+    from app.domain import batch_lease
+
+    monkeypatch.setattr(batch_lease, "RETRY_AFTER_SECONDS", 0.01)
+
+
+def _photo_items() -> list[dict]:
+    return [{"media_id": m, "deployment_id": DEP, "path": f"/media/{m}"} for m in PHOTOS]
+
+
+async def test_a_5xx_or_a_dropped_connection_on_the_lease_leaves_the_job_asking_again(tmp_path, quick_retries):
+    """#628: 1 Dec 2026 on dev, one 503 from API Gateway ended Slurm job 11207705."""
+    database_down = {"lease_id": None, "retry_after_seconds": 0.01}  # the API's own answer (#628)
+    failures: dict[str, list[BaseException]] = {"/api/worker/lease": [_refused(503), httpx.ConnectError("dropped"), _refused(504)]}
+    api = FlakyApi([database_down, _manifest(_photo_items()), {"lease_id": None}], failures)
+
+    assert await batch_infer.run(api, tmp_path / "work", FAKES) == 1  # pyright: ignore[reportArgumentType]
+    assert api.tries.count("/api/worker/lease") == 6 and not api.answers
+    assert len([p for p, _ in api.calls if p.endswith("/done")]) == 1
+
+
+async def test_a_refused_part_upload_is_sent_again_and_never_dropped(tmp_path, quick_retries):
+    """The target is asked for again with its PUT; part complete and done are sent again too."""
+    failures: dict[str, list[BaseException]] = {
+        "/part": [_refused(503, {"retry_after_seconds": 0.01})],  # the API's own 503, with its pace
+        "PUT": [_refused(503)],  # S3's SlowDown
+        "/part/complete": [httpx.ReadTimeout("slow")],
+        "/done": [_refused(502)],
+    }
+    api = FlakyApi([_manifest(_photo_items()), {"lease_id": None}], failures)
+
+    assert await batch_infer.run(api, tmp_path / "work", FAKES) == 1  # pyright: ignore[reportArgumentType]
+    assert sorted(api.parts) == [f"/parts/{JOB}/1", f"/parts/{JOB}/2"]
+    assert [b["part"] for p, b in api.calls if p.endswith("/part/complete")] == [1, 2]
+    assert len([t for t in api.tries if t.endswith("/part")]) == 2 + 2  # one 503, one PUT refused
+    assert [b for p, b in api.calls if p.endswith("/done")] == [{"jobs": [{"job_id": JOB, "parts_total": 2, "failed_media": []}]}]
+
+
+async def test_the_job_stops_asking_at_its_deadline_and_leaves_the_lease_to_expire(tmp_path, monkeypatch):
+    """Past the deadline Slurm would stop it anyway: no done, so the reaper requeues the lease's jobs."""
+    from app.domain import batch_lease
+
+    monkeypatch.setattr(batch_lease, "RETRY_AFTER_SECONDS", 0.2)
+    monkeypatch.setenv("WW_JOB_DEADLINE", (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat())
+    api = FlakyApi([_manifest(_photo_items())], {"PUT": [_refused(503) for _ in range(50)]})
+
+    assert await batch_infer.run(api, tmp_path / "work", FAKES) == 0  # pyright: ignore[reportArgumentType]
+    assert 2 <= api.tries.count("PUT") <= 6
+    assert not [p for p, _ in api.calls if p.endswith("/done")]
+
+
+@pytest.mark.parametrize("status", [400, 401, 409, 500])
+async def test_a_refusal_is_not_sent_again(tmp_path, quick_retries, status):
+    """Only a 502, 503 or 504, or no answer, means ask again."""
+    api = FlakyApi([_manifest(_photo_items())], {"/api/worker/lease": [_refused(status)]})
+    with pytest.raises(httpx.HTTPStatusError):
+        await batch_infer.run(api, tmp_path / "work", FAKES)  # pyright: ignore[reportArgumentType]
+    assert api.tries == ["/api/worker/lease"]
 
 
 async def test_fetch_follows_the_apis_redirect_without_the_token():

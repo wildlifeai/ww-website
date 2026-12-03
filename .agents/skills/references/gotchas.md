@@ -155,7 +155,10 @@ status writes skipped in one upload test). Callers that can safely repeat a call
 `is_dropped_connection(exc)` (`services/supabase_client.py`), call `reset_service_client()` and
 retry once, as the Drive job enqueue (`routers/exif.py`) and the job store's reads and writes
 (`jobs/store.py`) do. Do the same for any new call that runs beside a background job or on
-Lambda, and never let a transport error surface as a silent success.
+Lambda, and never let a transport error surface as a silent success. A call waits up to
+postgrest's 120 s, so a stalled Supabase holds a request until API Gateway cuts it at 30 s: a caller that
+asks again itself wraps its calls in `bounded_calls(seconds)` and treats `did_not_answer(exc)` as
+"ask again", as the worker routes do (`routers/worker.py`, #628).
 
 ---
 

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -410,6 +411,19 @@ async def test_claim_returns_none_when_the_queue_is_empty(monkeypatch):
     assert await batch_lease.claim() is None
 
 
+@pytest.mark.parametrize(("error", "failed"), [(httpx.ReadTimeout("stalled"), False), (ValueError("a bad dispatch"), True)])
+async def test_a_database_that_does_not_answer_fails_no_job(leasing, monkeypatch, error, failed):
+    """#628: the lease says ask again, in the form an older GPU image follows too; a job that cannot be prepared still fails."""
+
+    def media(svc, dep, steps, **kw):
+        raise error
+
+    monkeypatch.setattr("app.domain.pipeline.fetch_pipeline_media", media)
+    answer = await batch_lease.lease_answer(paged=True)
+    assert answer == ({"lease_id": None} if failed else {"lease_id": None, "retry_after_seconds": batch_lease.RETRY_AFTER_SECONDS})
+    assert any(status == store.JobStatus.FAILED for _, _, status in leasing) is failed
+
+
 # ── a lease sized to the Slurm job's time left (#619) ────────────────
 
 
@@ -543,7 +557,7 @@ def slurm_job(monkeypatch, tmp_path):
 
 async def test_the_lease_says_ask_again_until_the_annotate_job_is_finalised(slurm_job):
     answer = await batch_lease.lease_answer(slurm_job_id="77", paged=True)
-    assert answer == {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": batch_lease.GROUPING_RETRY_SECONDS}
+    assert answer == {"lease_id": None, "awaiting": [JOB], "retry_after_seconds": batch_lease.RETRY_AFTER_SECONDS}
     slurm_job.rows.clear()  # finalised: its grouping is queued, or it had none
     assert await batch_lease.lease_answer(slurm_job_id="77", paged=True) == {"lease_id": None}
 
@@ -823,6 +837,22 @@ async def test_finish_records_part_counts_releases_and_finalises(leased, monkeyp
     enqueue.assert_awaited_once_with("finalize_batch_job", "L1", JOB)
 
 
+async def test_a_done_sent_again_finds_its_jobs_recorded(leased, monkeypatch, tmp_path):
+    """#628: the cluster sends done again when its answer was lost, by which time the job may have left processing."""
+    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
+    monkeypatch.setattr(settings, "LOCAL_OBJECT_STORE_DIR", str(tmp_path))
+    monkeypatch.setattr(locks, "release_lease", lambda name, holder: None)
+    monkeypatch.setattr(dispatch, "enqueue_job", AsyncMock())
+    report = {"job_id": JOB, "parts_total": 2, "failed_media": []}
+    await batch_lease.finish("L1", [report])
+    leased.clear()  # finalised since
+    await batch_lease.finish("L1", [report])
+    with pytest.raises(batch_lease.LeaseError):  # a job it never reported is still refused
+        await batch_lease.finish("L1", [{**report, "job_id": "another"}])
+    with pytest.raises(batch_lease.LeaseError):
+        await batch_lease.finish("L1", [])
+
+
 async def test_media_bytes_refuses_media_outside_the_leased_deployments(leased, monkeypatch):
     client = MagicMock()
     client.table.return_value.select.return_value.eq.return_value.execute.return_value = SimpleNamespace(
@@ -916,6 +946,45 @@ def test_lease_route_passes_the_deadline_and_serves_an_image_from_before_it(monk
     assert client.post("/api/worker/lease", json=body, headers=auth).json() == {"lease_id": None}
     assert client.post("/api/worker/lease", json={**body, "deadline": "2026-12-03T14:20:00"}, headers=auth).status_code == 422
     assert [c.kwargs["deadline"] for c in claim.await_args_list] == [datetime(2026, 12, 3, 1, 20, tzinfo=timezone.utc), None]
+
+
+@pytest.fixture
+def stalled_supabase(monkeypatch):
+    """A Supabase that takes connections and never answers, as dev's did for half a minute on 1 Dec 2026."""
+    import socket
+
+    from app.services import supabase_client
+
+    server = socket.socket()
+    server.bind(("127.0.0.1", 0))
+    server.listen(64)  # never accepted: the connection opens, the answer never comes
+    monkeypatch.setattr(settings, "SUPABASE_URL", f"http://127.0.0.1:{server.getsockname()[1]}")
+    monkeypatch.setattr(settings, "WORKER_DB_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(settings, "WORKER_TOKEN_SHA256", TOKEN_SHA)
+    supabase_client.reset_service_client()
+    yield supabase_client
+    supabase_client.reset_service_client()
+    server.close()
+
+
+def test_worker_routes_answer_in_time_when_supabase_stalls(stalled_supabase):
+    """#628: within API Gateway's 30 s, so the cluster gets an answer it can act on: ask again."""
+    import time
+
+    from app.main import app
+
+    client = TestClient(app)
+    auth = {"Authorization": f"Bearer {TOKEN}"}
+    started = time.monotonic()
+    lease = client.post("/api/worker/lease", json={"slurm_job_id": "77", "paged": True}, headers=auth)
+    assert lease.status_code == 200
+    assert lease.json() == {"lease_id": None, "retry_after_seconds": batch_lease.RETRY_AFTER_SECONDS}
+    part = client.post("/api/worker/lease/L1/part", json={"job_id": JOB, "part": 1}, headers=auth)
+    assert part.status_code == 503 and part.headers["Retry-After"] == str(batch_lease.RETRY_AFTER_SECONDS)
+    assert part.json()["retry_after_seconds"] == batch_lease.RETRY_AFTER_SECONDS
+    # Each waited for its call to give up (a refused connection would fail at once), then answered.
+    assert 2 * settings.WORKER_DB_TIMEOUT_SECONDS <= time.monotonic() - started < 4 * settings.WORKER_DB_TIMEOUT_SECONDS + 3
+    assert stalled_supabase._service_client is None  # only the bounded client was asked
 
 
 def test_items_route_serves_pages_and_maps_lease_errors(monkeypatch):
