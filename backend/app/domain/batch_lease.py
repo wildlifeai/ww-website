@@ -60,7 +60,7 @@ from app.schemas.job import JobStatus
 from app.services import object_store
 from app.services.db_utils import rows_of
 from app.services.inference_cache import INFERENCE_CONTRACT
-from app.services.supabase_client import create_service_client
+from app.services.supabase_client import create_service_client, did_not_answer
 
 if TYPE_CHECKING:
     from app.jobs.pipeline_run import AnnotateRun
@@ -82,9 +82,10 @@ TIME_LIMIT_MAX_MINUTES = 6 * 60
 # What a lease keeps back before the Slurm job's deadline (#619): half the overhead above, the
 # other half being the job's start-up before its first lease.
 LEASE_MARGIN_SECONDS = TIME_LIMIT_OVERHEAD_MINUTES * 60 / 2
-# How often the cluster asks again while a job it ran still has to queue its grouping. A pace
-# only: the cluster stops asking when the API answers that nothing more can come.
-GROUPING_RETRY_SECONDS = 30
+# How soon the cluster asks again while a job it ran still has to queue its grouping (#572), or
+# when the API or its database did not answer (#628). A pace only: the cluster stops asking when
+# the API answers that nothing more can come, or at its deadline.
+RETRY_AFTER_SECONDS = 30
 PART_UPLOAD_TTL_SECONDS = 900
 PART_CONTENT_TYPE = "application/gzip"
 # Photos in one items page. A presigned item is 1.5 to 3 KB, most of it the Lambda role's
@@ -455,6 +456,8 @@ async def claim(max_photos: Optional[int] = None, slurm_job_id: str = "", paged:
             try:
                 work = await (_embed_work(dispatch) if kind == "embed" else _annotate_work(dispatch))
             except Exception as exc:  # noqa: BLE001 - one bad job must not block the queue
+                if did_not_answer(exc):
+                    raise  # a database that does not answer fails no job: the lease says ask again
                 logger.error("batch_claim_job_failed", job_id=row["id"], error=str(exc))
                 await patch_job_data(row["id"], {"error": f"Could not prepare the GPU batch: {exc}"}, status=JobStatus.FAILED)
                 continue
@@ -545,14 +548,24 @@ async def lease_answer(max_photos: Optional[int] = None, slurm_job_id: str = "",
 
     The jobs are read before the queue: a job finalised in between has queued its grouping
     already, so :func:`claim` finds it, and a bare null never leaves a grouping behind.
+
+    When the database does not answer, ``lease_id`` null with ``retry_after_seconds`` too, which an
+    older GPU image also follows (#628). A claim it stopped part way leaves the jobs it had marked
+    to its lease, which no heartbeat renews: the reaper requeues them once it expires.
     """
-    awaiting = await awaiting_grouping(slurm_job_id)
-    manifest = await claim(max_photos, slurm_job_id, paged=paged, deadline=deadline)
+    try:
+        awaiting = await awaiting_grouping(slurm_job_id)
+        manifest = await claim(max_photos, slurm_job_id, paged=paged, deadline=deadline)
+    except Exception as exc:
+        if not did_not_answer(exc):
+            raise
+        logger.warning("batch_lease_database_unanswered", slurm_job_id=slurm_job_id, error=str(exc))
+        return {"lease_id": None, "retry_after_seconds": RETRY_AFTER_SECONDS}
     if manifest:
         return manifest
     if awaiting:
         logger.info("batch_lease_awaits_grouping", slurm_job_id=slurm_job_id, jobs=awaiting)
-        return {"lease_id": None, "awaiting": awaiting, "retry_after_seconds": GROUPING_RETRY_SECONDS}
+        return {"lease_id": None, "awaiting": awaiting, "retry_after_seconds": RETRY_AFTER_SECONDS}
     return {"lease_id": None}
 
 
@@ -655,10 +668,16 @@ async def finish(lease_id: str, reports: list[dict]) -> None:
     from app.jobs.dispatch import enqueue_job
     from app.services.locks import release_lease
 
-    rows = {r["id"] for r in await _lease_jobs(lease_id)}
+    rows = {r["id"] for r in await asyncio.to_thread(_lease_rows, lease_id)}
+    if not rows and not reports:
+        raise LeaseError(f"unknown lease {lease_id}")
     for report in reports:
         job_id = str(report.get("job_id"))
         if job_id not in rows:
+            # A done sent again because its answer was lost (#628): the first one recorded this
+            # job, which has left processing since.
+            if await object_store.object_exists(done_key(lease_id, job_id)):
+                continue
             raise LeaseError(f"job {job_id} is not in lease {lease_id}")
         body = {
             "parts_total": int(report.get("parts_total") or 0),
