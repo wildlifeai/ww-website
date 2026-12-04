@@ -153,11 +153,14 @@ def test_chunk_bursts_caps_contact_sheet_size():
 
 
 def _fake_svc(existing_media_ids: set[str], inserted: list[list[dict]]) -> MagicMock:
-    """Supabase stand-in: select(...).in_(...).eq(...).execute() -> existing rows; insert(...).execute() records."""
+    """Supabase stand-in: select(...).in_(...).eq(...).order(...).range(...).execute() -> existing rows;
+    insert(...).execute() records."""
     table = MagicMock()
     table.select.return_value = table
     table.in_.return_value = table
     table.eq.return_value = table
+    table.order.return_value = table
+    table.range.return_value = table
     table.execute.return_value = MagicMock(data=[{"media_id": m} for m in existing_media_ids])
 
     def _insert(rows):

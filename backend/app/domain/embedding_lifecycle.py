@@ -127,8 +127,8 @@ async def project_deployment_ids(project_id: str) -> list[str]:
     svc = create_service_client()
 
     def _deps():
-        resp = svc.table("deployments").select("id").eq("project_id", project_id).is_("deleted_at", "null").execute()
-        return [d["id"] for d in rows_of(resp)]
+        rows = read_all(lambda: svc.table("deployments").select("id").eq("project_id", project_id).is_("deleted_at", "null").order("id"))
+        return [d["id"] for d in rows]
 
     return await asyncio.to_thread(_deps)
 
@@ -140,8 +140,7 @@ async def live_deployment_ids() -> list[str]:
     svc = create_service_client()
 
     def _deps():
-        resp = svc.table("deployments").select("id").is_("deleted_at", "null").execute()
-        return [d["id"] for d in rows_of(resp)]
+        return [d["id"] for d in read_all(lambda: svc.table("deployments").select("id").is_("deleted_at", "null").order("id"))]
 
     return await asyncio.to_thread(_deps)
 
@@ -236,10 +235,14 @@ async def compare_runs(run_a: str, run_b: str) -> dict:
     svc = create_service_client()
 
     def _fetch(run_id):
-        resp = (
-            svc.table("cluster_assignments").select("cluster_id, taxon_id, image_count, is_outlier_cluster").eq("embedding_run_id", run_id).execute()
+        return read_all(
+            lambda: (
+                svc.table("cluster_assignments")
+                .select("cluster_id, taxon_id, image_count, is_outlier_cluster")
+                .eq("embedding_run_id", run_id)
+                .order("id")
+            )
         )
-        return rows_of(resp)
 
     rows_a = await asyncio.to_thread(_fetch, run_a)
     rows_b = await asyncio.to_thread(_fetch, run_b)
