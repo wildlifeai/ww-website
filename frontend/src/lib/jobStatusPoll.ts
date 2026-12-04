@@ -67,7 +67,32 @@ export function mergeJobStatus(job: PipelineJob, j: JobStatusAnswer): PipelineJo
     gpuBatch: !!j.gpu_batch,
     aiNotRun: aiNotRunReason(j.result),
     aiQueued: j.result?.ai === 'queued',
+    aiWaitMinutes: j.result?.usual_wait_minutes ?? null,
     // Transient: the dock reads the events, then strips them before storing the job in state.
     _events: j.events ?? [],
   } as PipelineJob & { _events: unknown[] }
+}
+
+/**
+ * The dock's job list once a poll's answer is in: `current`, the list as it is now, with each job
+ * the poll answered replaced by its update, then each follow-on job the poll found added once,
+ * while the job whose event named it is still listed. The poll started from an older list, which
+ * a batch sent since may have grown: writing that list back dropped the batch's job, and a
+ * dropped AI job was never followed, since its event was already read (#602).
+ */
+export function applyPoll(
+  current: readonly PipelineJob[],
+  updates: readonly PipelineJob[],
+  children: ReadonlyArray<{ parent: string; job: PipelineJob }>,
+): PipelineJob[] {
+  const updated = new Map(updates.map((job) => [job.id, job]))
+  const jobs = current.map((job) => updated.get(job.id) ?? job)
+  const listed = new Set(jobs.map((job) => job.id))
+  for (const { parent, job } of children) {
+    if (listed.has(parent) && !listed.has(job.id)) {
+      jobs.push(job)
+      listed.add(job.id)
+    }
+  }
+  return jobs
 }

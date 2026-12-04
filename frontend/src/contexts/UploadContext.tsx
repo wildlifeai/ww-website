@@ -23,7 +23,7 @@ import { derivePhase, type UploadPhase } from '../lib/uploadPhase'
 import { assignedPerFile, planBatches } from '../lib/uploadPlanning'
 import type { PipelineState, PipelineJob, LogEntry } from '../components/toolkit/PipelineStatusBox'
 import { jobChanged, serverDone, uploadsStored } from '../components/toolkit/pipelineProgress'
-import { fetchJobStatuses, mergeJobStatus, POLL_MS } from '../lib/jobStatusPoll'
+import { applyPoll, fetchJobStatuses, mergeJobStatus, POLL_MS } from '../lib/jobStatusPoll'
 
 // Re-exported for existing consumers; implementations live in lib/ so they
 // can be unit-tested without React or the API client.
@@ -213,8 +213,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         const logsToAdd: LogEntry[] = []
         // Jobs spawned by a running job (e.g. AI analysis offloaded to the GPU
         // worker) that the dock should chain onto so it keeps polling + the dock
-        // stays open until the follow-on finishes.
-        const childJobsToAdd: PipelineJob[] = []
+        // stays open until the follow-on finishes, each with the job that named it.
+        const childJobsToAdd: { parent: string; job: PipelineJob }[] = []
 
         for (let i = 0; i < jobs.length; i++) {
           const prev = jobs[i]
@@ -256,9 +256,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               if (
                 childId &&
                 !jobs.some((j) => j.id === childId) &&
-                !childJobsToAdd.some((c) => c.id === childId)
+                !childJobsToAdd.some((c) => c.job.id === childId)
               ) {
-                childJobsToAdd.push({ id: childId, status: 'queued', progress: 0, fileCount: 0 })
+                childJobsToAdd.push({ parent: next.id, job: { id: childId, status: 'queued', progress: 0, fileCount: 0 } })
               }
             }
           } else if (next.message && next.message !== prev.message && events.length === 0) {
@@ -287,10 +287,11 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         if (changed || childJobsToAdd.length > 0) {
           setPipelineState((prev) => ({
             ...prev,
-            // Append any newly-spawned follow-on jobs so the dock keeps polling
-            // them; the effect re-runs on the new jobs list and the dock stays
+            // Into the list as it is now, not the one this poll started from: a batch sent
+            // meanwhile keeps its job (#602). Newly-spawned follow-on jobs are appended so the
+            // dock keeps polling them; the effect re-runs on the new jobs list and the dock stays
             // open until every job (including the chained AI job) is terminal.
-            jobs: [...updates, ...childJobsToAdd],
+            jobs: applyPoll(prev.jobs, updates, childJobsToAdd),
             logs: [...prev.logs, ...deduped],
             lastUpdateTs: Date.now(),
           }))

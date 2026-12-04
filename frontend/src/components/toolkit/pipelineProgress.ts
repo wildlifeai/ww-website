@@ -56,12 +56,33 @@ export function aiQueued(state: PipelineState): boolean {
 }
 
 /**
+ * The usual wait an upload job's result states for the GPU run its AI waits for, as a followed AI
+ * job's `batch_wait` gives it, for a panel that follows no AI job (#602); null without one.
+ */
+export function aiQueuedWait(state: PipelineState): BatchWait | null {
+  const minutes = state.jobs.find((j) => j.fileCount > 0 && j.aiQueued && j.aiWaitMinutes != null)?.aiWaitMinutes
+  return minutes == null ? null : { queued_at: null, usual_wait_minutes: minutes }
+}
+
+/**
  * Photos not sent when others were: the upload is partial, not failed, since what arrived is
  * stored and analysed (#647). 0 when every photo arrived or none did.
  */
 export function photosNotSent(state: PipelineState): number {
   const failed = state.failedFiles ?? 0
   return state.uploadedFiles > 0 ? failed : 0
+}
+
+/**
+ * The finished panel's one next step: the results after a clean run, else the log when a job has
+ * one. While the upload's AI still waits for the GPU run the results would show photos without
+ * labels, so it offers none then (#602).
+ */
+export function dockNextStep(phase: string, state: PipelineState, hasLog: boolean): 'results' | 'log' | null {
+  if (phase !== 'completed' && phase !== 'failed') return null
+  const hasErrors = state.jobs.some((j) => j.status === 'failed' || j.status === 'completed_with_errors')
+  if (phase === 'completed' && !hasErrors) return aiQueued(state) ? null : 'results'
+  return hasLog ? 'log' : null
 }
 
 /**
@@ -99,6 +120,7 @@ export function deriveAiStep(state: PipelineState, phase: string): { status: 'pe
   const wait = aiBatchWait(state)
   const notRun = aiNotRun(state)
   const queued = aiQueued(state)
+  const queuedWait = queued ? aiQueuedWait(state) : null
   let status: 'pending' | 'active' | 'done' | 'error'
   if (aiJobs.length === 0) status = phase === 'completed' && notRun == null && !queued ? 'done' : 'pending'
   else if (wait) status = 'pending'
@@ -108,7 +130,7 @@ export function deriveAiStep(state: PipelineState, phase: string): { status: 'pe
   const detail =
     wait ? batchWaitText(wait)
     : notRun != null ? `Not run: ${notRun}`
-    : queued ? 'Waiting for the next GPU run'
+    : queued ? (queuedWait ? batchWaitText(queuedWait) : 'Waiting for the next GPU run')
     : status === 'pending' ? 'Waiting for upload to finish'
     : status === 'error' ? 'Analysis failed: see the technical details'
     : status === 'done' ? 'Species identified'
@@ -131,7 +153,8 @@ export function jobChanged(prev: PipelineJob, next: PipelineJob): boolean {
     !prev.batchWait !== !next.batchWait ||
     !prev.gpuBatch !== !next.gpuBatch ||
     (prev.aiNotRun ?? null) !== (next.aiNotRun ?? null) ||
-    !prev.aiQueued !== !next.aiQueued
+    !prev.aiQueued !== !next.aiQueued ||
+    (prev.aiWaitMinutes ?? null) !== (next.aiWaitMinutes ?? null)
   )
 }
 

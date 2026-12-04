@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PipelineJob, PipelineState } from './PipelineStatusBox'
-import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAiStep, dockLabel, jobChanged, notSentText, photosNotSent, serverDone, uploadsStored } from './pipelineProgress'
+import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAiStep, dockLabel, dockNextStep, jobChanged, notSentText, photosNotSent, serverDone, uploadsStored } from './pipelineProgress'
 
 const WAIT = { queued_at: '2026-11-22T01:00:00+00:00', usual_wait_minutes: 300 }
 
@@ -45,6 +45,10 @@ describe('jobChanged', () => {
     expect(jobChanged(upload('completed'), { ...upload('completed'), aiQueued: true })).toBe(true)
     expect(jobChanged({ ...upload('completed'), aiQueued: false }, upload('completed'))).toBe(false)
   })
+
+  it("counts the AI's usual wait arriving in an upload job's result (#602)", () => {
+    expect(jobChanged(upload('completed'), { ...upload('completed'), aiWaitMinutes: 300 })).toBe(true)
+  })
 })
 
 // An upload job by what its `result.ai` says (#432): ran, queued for another job, or not run.
@@ -63,6 +67,22 @@ describe('aiQueued', () => {
     expect(aiQueued(state([notRun]))).toBe(false)
     expect(aiQueued(state([queued, ai('completed')]))).toBe(false)
     expect(aiQueued(state([]))).toBe(false)
+  })
+})
+
+describe('dockNextStep', () => {
+  it('offers the results after a clean run, and nothing while the AI still waits for the GPU run (#602)', () => {
+    expect(dockNextStep('completed', state([ran]), false)).toBe('results')
+    expect(dockNextStep('completed', state([notRun]), false)).toBe('results')
+    expect(dockNextStep('completed', state([queued]), false)).toBeNull()
+    expect(dockNextStep('completed', state([queued, ai('completed')]), false)).toBe('results')
+  })
+
+  it('offers the log after a failure, and nothing before the end', () => {
+    expect(dockNextStep('failed', state([upload('failed')]), true)).toBe('log')
+    expect(dockNextStep('completed', state([upload('completed_with_errors')]), true)).toBe('log')
+    expect(dockNextStep('failed', state([]), false)).toBeNull()
+    expect(dockNextStep('processing', state([ran]), false)).toBeNull()
   })
 })
 
@@ -90,6 +110,13 @@ describe('deriveAiStep', () => {
 
   it('says the AI waits for the next GPU run when the upload queued it (#573)', () => {
     expect(deriveAiStep(state([queued]), 'completed')).toEqual({ status: 'pending', detail: 'Waiting for the next GPU run' })
+  })
+
+  it("states the upload's usual wait when it follows no AI job, as a followed one says it (#602)", () => {
+    expect(deriveAiStep(state([{ ...queued, aiWaitMinutes: 300 }]), 'completed'))
+      .toEqual({ status: 'pending', detail: 'Waiting for the next GPU run, usually within 5 hours' })
+    expect(deriveAiStep(state([{ ...queued, aiWaitMinutes: 0 }]), 'completed'))
+      .toEqual({ status: 'pending', detail: 'Waiting for the next GPU run' })
   })
 
   it('states the usual wait while a followed AI job waits', () => {

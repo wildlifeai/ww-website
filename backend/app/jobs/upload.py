@@ -34,6 +34,7 @@ from app.jobs.store import (
     start_phase,
     update_job,
     update_summary,
+    usual_batch_wait_minutes,
 )
 from app.schemas.job import EventType, JobStatus, ProgressEvent, ProgressPhase
 from app.services.notifications_service import emit_detection_notifications
@@ -909,14 +910,18 @@ async def reserve_ai_job(dep_ids: list[str], user_id: str | None) -> tuple[str |
         return ai_job_id, new_dep_ids, covered, following
 
 
-def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queued: tuple[str, str] | None = None) -> tuple[dict[str, str], str]:
+def upload_ai_outcome(
+    deployment_ids: list[str], steps: list, run_ai: bool, queued: tuple[str, str] | None = None
+) -> tuple[dict[str, str | int], str]:
     """What an upload's AI did (#432): the job's ``result``, and the words its final message ends with.
 
     ``queued`` is ``(AI job id, enqueue_job's route)`` when another job runs the AI; without it
     the AI ran in the upload job, unless one of the conditions for running it failed. The
     ``result`` is ``{"ai": "ran"}``, ``{"ai": "queued", "ai_job_id": ...}`` or ``{"ai": "not_run",
     "ai_reason": ...}``; the upload dock reads ``ai_reason``. A job on the GPU batch states the wait
-    as the dock does ("Waiting for the next GPU run, in about 4 hours").
+    as the dock does ("Waiting for the next GPU run, in about 4 hours"), and its ``result`` adds
+    ``usual_wait_minutes``, as the AI job's ``batch_wait`` gives it, for a dock that follows no AI
+    job (#602).
     """
     if not run_ai:
         reason = "turned off for this upload"
@@ -926,11 +931,13 @@ def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queu
         reason = "no AI step enabled"
     elif queued:
         ai_job_id, route = queued
+        result: dict[str, str | int] = {"ai": "queued", "ai_job_id": ai_job_id}
         wait = ""
         if route == "batch":
             phrase = batch_wait_phrase()
             wait = f" for the next GPU run, {phrase}" if phrase else " for the next GPU run"
-        return {"ai": "queued", "ai_job_id": ai_job_id}, f"AI analysis queued{wait} (job {ai_job_id[:8]})"
+            result["usual_wait_minutes"] = usual_batch_wait_minutes()
+        return result, f"AI analysis queued{wait} (job {ai_job_id[:8]})"
     else:
         return {"ai": "ran"}, "AI analysis complete"
     return {"ai": "not_run", "ai_reason": reason}, f"AI not run ({reason})"

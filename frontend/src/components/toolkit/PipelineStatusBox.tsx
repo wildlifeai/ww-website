@@ -31,6 +31,8 @@ export type PipelineJob = {
   aiNotRun?: string | null
   /** This upload job handed its AI to another job (`result.ai` is `queued`). */
   aiQueued?: boolean
+  /** The usual wait for the GPU run that AI job waits for (`result.usual_wait_minutes`, #602). */
+  aiWaitMinutes?: number | null
 }
 
 export type PipelineState = {

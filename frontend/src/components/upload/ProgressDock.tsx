@@ -17,7 +17,7 @@ import { ArrowRight, Minus, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useUploadStore } from '../../contexts/UploadContext'
 import { PipelineStatusBox } from '../toolkit/PipelineStatusBox'
-import { dockLabel } from '../toolkit/pipelineProgress'
+import { dockLabel, dockNextStep } from '../toolkit/pipelineProgress'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -74,9 +74,6 @@ export function ProgressDock() {
   const label = dockLabel(phase, pipelineState)
   const isActive = phase === 'uploading' || phase === 'processing' || phase === 'stalled'
   const isDone = phase === 'completed' || phase === 'failed'
-  const hasErrors = pipelineState.jobs.some(
-    (j) => j.status === 'failed' || j.status === 'completed_with_errors',
-  )
   // Dismiss is offered whenever finished or stalled, so a job that hangs never traps
   // the dock; never while batches are still sending (clearing is refused then).
   const canDismiss = isDone || phase === 'stalled'
@@ -91,7 +88,7 @@ export function ProgressDock() {
     ?? pipelineState.jobs.find((j) => j.status === 'completed_with_errors')
   const logLink = failedJob ? `/processing?job=${encodeURIComponent(failedJob.id)}` : null
   // The one next step once it has finished: the results on a clean run, else the log (when a job has one).
-  const nextStep = !isDone ? null : phase === 'completed' && !hasErrors ? 'results' : logLink ? 'log' : null
+  const nextStep = dockNextStep(phase, pipelineState, logLink != null)
 
   const dot = (size: number) => (
     <span
