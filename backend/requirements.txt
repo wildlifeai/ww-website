@@ -1,4 +1,5 @@
 fastapi>=0.115.0
+opentelemetry-api<1.46            # FastAPI 0.165.1's telemetry calls get_logger as 1.46.0 no longer accepts; lift once FastAPI does
 uvicorn[standard]>=0.32.0
 pydantic>=2.13.5
 pydantic-settings>=2.0
