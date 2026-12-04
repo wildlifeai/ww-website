@@ -21,8 +21,8 @@ pip install -r requirements.txt && uvicorn app.main:app --reload --port 8000
 cd frontend && npm install && npm run dev                        # :5173, API on :8000
 ```
 
-Full-stack in Docker, **always pass both compose files**, or the Drive credential mount is
-missing and uploads fail to authenticate:
+Full-stack in Docker, **always pass both compose files**, or the API runs the lean base image
+without the ML packages and the `gdrive://` credential mount:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d

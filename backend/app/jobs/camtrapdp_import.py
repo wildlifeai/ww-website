@@ -124,11 +124,11 @@ async def _archive_zip_images(svc: Any, result: CamtrapImportResult, report: Rep
     if not settings.archive_enabled:
         result.warnings.append(
             f"{len(pending)} image(s) found in zip but there is no archive to store them in "
-            "(GOOGLE_DRIVE_ENABLED, or S3_BUCKET with ARCHIVE_BACKEND=s3). Files stored with their original relative paths."
+            "(S3_BUCKET is not set). Files stored with their original relative paths."
         )
         return
     try:
-        from app.services.google_drive import build_deployment_folder_name, sanitize_filename, slugify
+        from app.services.archive_names import sanitize_filename
         from app.services.object_store import archive_service, archived_path
 
         files = [
@@ -145,8 +145,6 @@ async def _archive_zip_images(svc: Any, result: CamtrapImportResult, report: Rep
                     "deployment_end": p.deployment_end,
                     "location_name": p.location_name or "",
                 },
-                "_project_folder": f"{slugify(p.project_name)}_{p.project_id[:8]}",
-                "_deployment_folder": build_deployment_folder_name(p.deployment_start, p.deployment_end, p.deployment_id),
                 "drive_filename": sanitize_filename(p.deployment_start, p.filename),
             }
             for p in pending

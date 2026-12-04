@@ -79,7 +79,6 @@ Globals:
         WW_ENV: !Ref Env
         WW_SSM_PREFIX: !Sub /ww/${Env}/
         OBJECT_STORE_BACKEND: s3
-        ARCHIVE_BACKEND: s3
         S3_BUCKET: !Ref BucketName
         S3_REGION: !Ref AWS::Region
         WORKER_BACKEND: lambda

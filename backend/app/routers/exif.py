@@ -6,8 +6,8 @@ POST /api/exif/parse — accepts uploaded JPEG files, returns parsed EXIF data.
 Frontend uses exifr browser-side by default; this is the server-side fallback
 for custom firmware EXIF tags.
 
-When Google Drive upload is enabled, images are also persisted to Supabase
-Storage and an async job is enqueued to copy them to Drive.
+When the server has an archive (``S3_BUCKET``), images are also buffered in the
+object store and an async job is enqueued to archive them to S3.
 
 Supports folder uploads: if the frontend sends a ``paths`` form field with
 relative paths (e.g. ``MEDIA/655BC4E5/IMAGES.000/9DB650A0.JPG``), the router
@@ -144,7 +144,7 @@ async def parse_exif(
     """Parse EXIF metadata from one or more uploaded JPEG files.
 
     Optionally uploads images to Supabase Storage and enqueues the
-    async job that archives the originals (S3 on AWS, Google Drive locally).
+    async job that archives the originals to S3 (when ``S3_BUCKET`` is set).
 
     Form fields
     -----------
@@ -154,9 +154,9 @@ async def parse_exif(
         Relative paths from folder upload (e.g. ``MEDIA/655BC4E5/IMAGES.000/file.JPG``).
         Used to extract deployment IDs from the SD card folder hierarchy.
     project_id : str, optional
-        User-selected project ID for Drive folder organisation.
+        User-selected project ID the photos belong to.
     deployment_id : str, optional
-        User-selected deployment ID for Drive subfolder organisation.
+        User-selected deployment ID the photos belong to.
     upload_to_drive : bool, optional
         Whether to enqueue the archive job (default ``False``).
     run_ai : bool, optional
@@ -203,7 +203,7 @@ async def parse_exif(
         raise HTTPException(status_code=422, detail="Send at least one file.")
 
     # Block storage-consuming uploads for authenticated-but-unverified accounts
-    # (anonymous EXIF-only parsing without Drive is still allowed up to the cap).
+    # (anonymous EXIF-only parsing without the archive is still allowed up to the cap).
     if user and upload_to_drive and not is_email_confirmed(user):
         return JSONResponse(
             status_code=403,
@@ -225,7 +225,7 @@ async def parse_exif(
         # to JPEG in-pipeline (controlled quality, beats the device's) and bind
         # via folder path + hex-filename timestamp like any other frame. When
         # disabled, ignore them (kept in the arrays for index alignment, but with
-        # no deployment_id so the Drive step skips them).
+        # no deployment_id so the archive step skips them).
         if _is_bmp(content):
             if not settings.FF_BMP_INGEST_ENABLED:
                 file_contents.append(content)
@@ -325,7 +325,7 @@ async def parse_exif(
                 content={"error": {"code": "AUTO_CREATE_FAILED", "message": str(exc)}},
             )
 
-    # ── 3. Drive upload pipeline ─────────────────────────────────
+    # ── 3. Archive pipeline (the response keeps its drive_upload name until C5) ──
     # user is already resolved from step 0 (image limit check)
 
     if not settings.archive_enabled:
@@ -333,7 +333,7 @@ async def parse_exif(
     elif not upload_to_drive:
         drive_upload_info = {"enabled": False, "reason": "not_requested"}
     elif not user:
-        drive_upload_info = {"enabled": True, "status": "error", "error": "Authentication required to upload images to Google Drive. Please log in."}
+        drive_upload_info = {"enabled": True, "status": "error", "error": "Authentication required to archive uploaded photos. Please log in."}
     elif not deployment_ids and not folder_prefixes and not assigned_deployment_id:
         drive_upload_info = {"enabled": True, "status": "skipped", "reason": "no_deployment_id"}
     else:

@@ -389,22 +389,20 @@ Originals uploaded before the move to AWS (production's before 2026-11-29) stay 
 `gdrive://` paths, and every environment reads them with one service account,
 **`ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`** (GCP project
 `ww-drive-upload-photos`), until the copy to S3 ([#465](https://github.com/wildlifeai/ww-website/issues/465)).
-New originals go to S3, `originals/<project>/<deployment>/` in the environment's bucket. A local
-backend still writes to Drive, and so would the Azure rollback.
+New originals go to S3, `originals/<project>/<deployment>/` in the bucket named by `S3_BUCKET`;
+a backend without it archives nothing. No code on `dev` writes to Drive since
+[#564](https://github.com/wildlifeai/ww-website/issues/564); the Azure rollback, which holds older
+code, still would.
 
-**Folder layout.** Each environment that writes to Drive has its own subfolder of a shared `Data` folder, and
-the app creates the project/deployment tree beneath it:
+**Folder layout.** Each environment that wrote to Drive has its own subfolder of a shared `Data`
+folder, with the project/deployment tree beneath it:
 
 ```
 Data/          1jIWV3OjSEnBK4Z64syHd2ugoRuXdVrK5   ← shared parent; NOT an upload target
-├── dev/       1-F6cQc5lpYOJNSPKRs7i79Gh539N5hUT   ← local dev (AWS dev archives to S3)
+├── dev/       1-F6cQc5lpYOJNSPKRs7i79Gh539N5hUT   ← local dev before #564 (AWS dev archives to S3)
 ├── Production/ 1apf13KX075Fv4K0A2nbaTqOmCwZ9vJzr  ← production before 2026-11-29 (the Azure rollback)
 └── (ad-hoc human folders — AE_photos_charles, temp_Tommy_WW_footage)
 ```
-
-`GOOGLE_DRIVE_FOLDER_ID` has **no default in code** on purpose. It used to default to the `Data`
-parent, so any environment that forgot to set it wrote into the shared root alongside real data.
-Unset + Drive enabled now raises at upload time instead.
 
 **Where the credential comes from, four different mechanisms, which is the usual source of
 confusion:**
@@ -417,7 +415,7 @@ confusion:**
 | Docker (dev compose) | `docker-compose.dev.yml` mounts a `service-account.json` at `/app/service-account.json`; the env var is a path in that case. |
 
 `GOOGLE_SERVICE_ACCOUNT_JSON` accepts **either** inline JSON (starts with `{`) or a filesystem path
-(`services/google_drive.py::_creds`).
+(`services/google_drive.py::_load_credentials`).
 
 > Rotating the account means updating **three** places: the `google-sa-json` ACA secret on
 > `ww-backend` and the SSM parameters `/ww/dev/` and `/ww/prod/GOOGLE_SERVICE_ACCOUNT_JSON`; each

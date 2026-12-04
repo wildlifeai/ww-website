@@ -31,7 +31,7 @@ How to deploy the Wildlife Watcher V2 platform (backend + frontend) to productio
 | **Upload buffer** | S3 bucket `wildlifewatcher-dev-media` | S3 bucket `wildlifewatcher-prod-media` |
 | **CamtrapDP export ZIPs** | `exports/` in `wildlifewatcher-dev-media` | `exports/` in `wildlifewatcher-prod-media` |
 | **Frontend** | Cloudflare Pages build of `dev` (`dev.ww-website.pages.dev`); no other branch is built, see [Preview Deployments](#preview-deployments) | Cloudflare Pages build of `main` (`wildlifewatcher.ai`, `www.wildlifewatcher.ai`, `ww-website.pages.dev`) |
-| **Original archive** | `originals/` in `wildlifewatcher-dev-media`; local dev uses Drive `Data/dev` ([folder IDs](cloud-infrastructure.md#google-drive)) | `originals/` in `wildlifewatcher-prod-media`; Drive `Data/Production` only for photos uploaded before 2026-11-29, read only |
+| **Original archive** | `originals/` in `wildlifewatcher-dev-media`, also for a local backend with the `.env` from `scripts/fetch-env.sh`; without `S3_BUCKET` a backend archives nothing | `originals/` in `wildlifewatcher-prod-media`; Drive `Data/Production` only for photos uploaded before 2026-11-29, read only |
 
 > **Seed data**: The dev Supabase project is seeded with test users, organisations, projects, devices
 > and deployments. Counts and credentials are **not** duplicated here —
@@ -160,7 +160,7 @@ rollback's differences are [at the end](#on-the-azure-rollback).
 
 | Var | Enables |
 |-----|---------|
-| `OBJECT_STORE_BACKEND`, `ARCHIVE_BACKEND`, `S3_BUCKET` | The upload buffer, the export ZIPs and the originals in the environment's bucket. The template sets them on AWS; nothing in SSM. |
+| `OBJECT_STORE_BACKEND`, `S3_BUCKET` | The upload buffer, the export ZIPs and the originals in the environment's bucket. The template sets them on AWS; nothing in SSM. |
 | `SUPABASE_MEDIA_BUCKET` | Supabase Storage bucket for media. |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Reads the `gdrive://` originals uploaded before the move to AWS ([Google Drive](cloud-infrastructure.md#google-drive)). |
 
@@ -224,8 +224,7 @@ which `backend/app/aws_params.py` loads at each cold start. Status and design:
 | Var | Default | On AWS | What |
 |---|---|---|---|
 | `OBJECT_STORE_BACKEND` | `local` | `s3` | Where the upload buffer, the export ZIPs and the batch results parts live: `s3`, or `local` (a directory, for dev and tests) |
-| `ARCHIVE_BACKEND` | `gdrive` | `s3` | Where the upload job archives originals: Drive (`GOOGLE_DRIVE_*`), or `originals/` in `S3_BUCKET` as `s3://` paths |
-| `S3_BUCKET`, `S3_REGION` | empty | the stack's bucket and region | The bucket of both `s3` backends, and the only bucket `s3://` originals are read from, so an Azure API that serves them sets it too; an empty region is the SDK's default |
+| `S3_BUCKET`, `S3_REGION` | empty | the stack's bucket and region | The bucket of the `s3` object store and of the archive: the upload job writes originals to `originals/` as `s3://` paths whenever it is set, and without it uploads are parsed only. The only bucket `s3://` originals are read from, so an Azure API that serves them sets it too; an empty region is the SDK's default |
 | `S3_PRESIGN_GET_SECONDS` | 300 | | Lifetime of a presigned GET handed to a browser or the cluster, 30 to 3,600 |
 | `EXPORT_LINK_SECRET` | empty | SSM | HMAC key of the export download route ([API reference](api-reference.md#camtrapdp-export)) on `s3`. Empty, an export link is a plain presigned GET, which dies with the Lambda role's session |
 | `LOCAL_OBJECT_STORE_DIR` | empty, `<system temp>/ww_objects` | | The `local` backend's directory |

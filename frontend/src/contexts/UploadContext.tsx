@@ -424,8 +424,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               let failedInBatch = 0
 
               if (driveInfo) {
-                // The server can refuse the whole storage step - Drive not
-                // configured (GOOGLE_DRIVE_ENABLED unset), or not requested.
+                // The server can refuse the whole storage step: no archive
+                // configured (S3_BUCKET unset), or not requested.
                 // Images are then never stored AND never get a media row (the
                 // drive job is what creates them), so this must read as a
                 // failure rather than passing silently: production ran this

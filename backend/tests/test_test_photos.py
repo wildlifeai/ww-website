@@ -65,7 +65,7 @@ class TestIsTestPhoto:
 
 @pytest.fixture
 def drive_upload(monkeypatch):
-    """Drive enabled, a confirmed user, and the enqueue step captured instead of run."""
+    """An archive (S3_BUCKET), a confirmed user, and the enqueue step captured instead of run."""
     captured: dict = {}
 
     async def user(_authorization):
@@ -75,7 +75,7 @@ def drive_upload(monkeypatch):
         captured.update(kwargs)
         return {"enabled": True, "status": "queued", "job_id": "job-1"}
 
-    monkeypatch.setattr(exif_router.settings, "GOOGLE_DRIVE_ENABLED", True)
+    monkeypatch.setattr(exif_router.settings, "S3_BUCKET", "bucket")
     monkeypatch.setattr(exif_router, "get_optional_user", user)
     monkeypatch.setattr(exif_router, "_enqueue_drive_upload_with_retry", enqueue)
     return captured

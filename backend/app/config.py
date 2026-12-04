@@ -247,22 +247,12 @@ class Settings(BaseSettings):
         "b0000000-0000-0000-0000-000000000001",
         description="General organisation UUID from seed data",
     )
-    # ── Google Drive ──────────────────────────────────────────────────
-    GOOGLE_DRIVE_ENABLED: bool = Field(False, description="Enable async Google Drive upload of analysed images")
-    GOOGLE_DRIVE_FOLDER_ID: str = Field(
-        "",
-        description=(
-            "Root Google Drive folder ID this environment archives into. No default on "
-            "purpose: every environment gets its own subfolder of the shared 'Data' folder "
-            "(dev, Production), so a default would silently write into whichever folder it "
-            "named. Unset + Drive enabled fails loudly at upload time."
-        ),
-    )
+    # ── Google Drive (read only: gdrive:// originals until #586) ──────
     GOOGLE_SERVICE_ACCOUNT_JSON: str = Field(
         "",
-        description="Path to service account JSON file, or inline JSON string",
+        description="Path to service account JSON file, or inline JSON string; reads originals still in Google Drive",
     )
-    GOOGLE_DRIVE_MAX_FILE_SIZE_MB: int = Field(50, description="Max file size in MB accepted for Drive upload")
+    GOOGLE_DRIVE_MAX_FILE_SIZE_MB: int = Field(50, description="Largest photo in MB an upload archives (its Drive-era name goes in #564's C5)")
     MAX_UPLOAD_IMAGES_PER_REQUEST: int = Field(
         500, ge=1, description="Max images an authenticated user may submit in one /api/exif/parse call (anti-abuse)"
     )
@@ -281,13 +271,12 @@ class Settings(BaseSettings):
         "local",
         description="Where the upload buffer, export ZIPs and batch results live: s3 (S3_BUCKET, as on AWS) or local (a directory)",
     )
-    ARCHIVE_BACKEND: Literal["gdrive", "s3"] = Field(
-        "gdrive",
-        description="Where the upload job archives originals: gdrive (today, GOOGLE_DRIVE_*) or s3 (S3_BUCKET, originals/ prefix, s3:// paths)",
-    )
     S3_BUCKET: str = Field(
         "",
-        description="The environment's bucket for OBJECT_STORE_BACKEND=s3 and ARCHIVE_BACKEND=s3, and the only bucket s3:// originals are read from",
+        description=(
+            "The environment's bucket: OBJECT_STORE_BACKEND=s3, the archive of uploaded originals "
+            "(originals/, s3:// paths; empty = no archive), and the only bucket s3:// originals are read from"
+        ),
     )
     S3_REGION: str = Field("", description="Region of S3_BUCKET; empty = the SDK default (AWS_REGION on Lambda)")
     S3_PRESIGN_GET_SECONDS: int = Field(300, ge=30, le=3600, description="Lifetime of a presigned GET handed to a browser or the cluster")
@@ -414,10 +403,8 @@ class Settings(BaseSettings):
 
     @property
     def archive_enabled(self) -> bool:
-        """Uploaded originals have somewhere to go: Google Drive (today) or the S3 bucket."""
-        if self.ARCHIVE_BACKEND == "s3":
-            return bool(self.S3_BUCKET)
-        return self.GOOGLE_DRIVE_ENABLED
+        """Uploaded originals have somewhere to go: the S3 bucket. Without one, uploads are parsed only."""
+        return bool(self.S3_BUCKET)
 
     @property
     def export_link_signed(self) -> bool:

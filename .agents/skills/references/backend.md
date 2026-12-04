@@ -59,7 +59,7 @@ Responsibilities:
 * External APIs
 * Supabase
 * AWS: S3 (`object_store.new_s3_client`) and Lambda invoke (`lambda_invoke`)
-* Google Drive
+* Google Drive, read only: `gdrive://` originals until #586
 * Model conversion tools
 
 
@@ -92,10 +92,11 @@ Where each runs, as of 2026-11-29:
   `GEMINI_API_KEY`, held on 2026-12-04 until the privacy policy names Google's Gemini API and
   production has its own key. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
   overstate production's.
-* `ARCHIVE_BACKEND=s3` writes new originals to S3, but `gdrive://` rows still resolve through Drive
+* New originals archive to S3 whenever `S3_BUCKET` is set (without it, uploads are parsed
+  only), but `gdrive://` rows still resolve through Drive
   with `GOOGLE_SERVICE_ACCOUNT_JSON` everywhere until the copy, `migrate_archive_job`, run by hand
   per project ([running step 7](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md#running-step-7)).
-  Removing Azure removes the Drive upload code, never the read path.
+  #564 removed the Drive upload code, never the read path; #586 removes that.
 
 Rules:
 

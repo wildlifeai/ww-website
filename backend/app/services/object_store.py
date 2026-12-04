@@ -10,10 +10,9 @@ ZIPs and the batch results parts:
   ``results/``.
 - ``local`` (the default): files under ``LOCAL_OBJECT_STORE_DIR``, for dev and tests.
 
-``s3://bucket/key`` paths (originals archived with ``ARCHIVE_BACKEND=s3``) are read through
-:func:`get_object` and handed out through :func:`presign_get`, whatever the backend, so a
-local stack can still serve them. :class:`S3Archive` stands in for
-``GoogleDriveService.upload_analysis_images`` when ``ARCHIVE_BACKEND=s3``.
+``s3://bucket/key`` paths (the originals :class:`S3Archive` writes whenever ``S3_BUCKET`` is
+set) are read through :func:`get_object` and handed out through :func:`presign_get`, whatever
+the backend, so a local stack can still serve them.
 """
 
 from __future__ import annotations
@@ -320,7 +319,7 @@ def export_link(name: str, ttl_seconds: int, filename: str) -> str:
     return presign_get(EXPORTS_PREFIX + name, ttl_seconds, filename=filename)
 
 
-# ── Originals archive (ARCHIVE_BACKEND=s3) ────────────────────────────
+# ── Originals archive (S3_BUCKET) ─────────────────────────────────────
 
 
 def original_key(project_id: str, deployment_id: str, file_hash: str, ext: str = "jpg") -> str:
@@ -330,23 +329,22 @@ def original_key(project_id: str, deployment_id: str, file_hash: str, ext: str =
 
 
 def archived_path(uploaded: Dict[str, Any]) -> str:
-    """``media.file_path`` for one archived file: its ``s3://`` path, or ``gdrive://<id>`` for Drive."""
-    return uploaded.get("file_path") or f"gdrive://{uploaded['file_id']}"
+    """``media.file_path`` for one archived file: its ``s3://`` path."""
+    return uploaded["file_path"]
 
 
 class S3Archive:
-    """``GoogleDriveService.upload_analysis_images`` over ``S3_BUCKET``, same arguments and stats.
+    """The archive of uploaded originals in ``S3_BUCKET``.
 
     Each file goes to :func:`original_key`. A key that already exists counts as ``skipped``
-    with ``was_new`` False, as a Drive duplicate does, so the upload job still registers a
-    media row that is missing.
+    with ``was_new`` False, so the upload job still registers a media row that is missing.
     """
 
     async def upload_analysis_images(self, files: List[Dict[str, Any]], file_callback: Optional[Callable] = None) -> Dict[str, Any]:
-        from app.services.google_drive import compute_file_hash, sanitize_filename
+        from app.services.archive_names import compute_file_hash, sanitize_filename
 
         if not settings.S3_BUCKET:
-            raise RuntimeError("ARCHIVE_BACKEND=s3 but S3_BUCKET is not set.")
+            raise RuntimeError("S3_BUCKET is not set, so there is no archive for originals.")
         sem = asyncio.Semaphore(MAX_CONCURRENT_PUTS)
         stats = {"uploaded": 0, "skipped": 0, "failed": 0}
         uploaded_files: List[Dict[str, Any]] = []
@@ -434,10 +432,6 @@ async def put_s3_checked(key: str, data: bytes, content_type: str, metadata: Opt
     )
 
 
-def archive_service() -> Any:
-    """The archive the upload job writes originals to, by ``ARCHIVE_BACKEND``."""
-    if settings.ARCHIVE_BACKEND == "s3":
-        return S3Archive()
-    from app.services.google_drive import GoogleDriveService
-
-    return GoogleDriveService()
+def archive_service() -> S3Archive:
+    """The archive the upload job and the CamtrapDP import write originals to (``settings.archive_enabled``)."""
+    return S3Archive()
