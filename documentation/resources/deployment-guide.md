@@ -171,8 +171,8 @@ rollback's differences are [at the end](#on-the-azure-rollback).
 | `FF_SPECIESNET_ENABLED=true` (+ `SPECIESNET_RUN_MODE`) | SpeciesNet detector+classifier. **Runs in the REANNZ batch, not the API image**; the batch also needs `WORKER_TOKEN_SHA256` and `GPU_IMAGE` ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). |
 | `FF_BIOCLIP_ENABLED`; the Wildlife Brain has no flag (`HF_TOKEN` for the gated DINOv3 weights, `EMBEDDING_*`; the vector store is **pgvector** in Supabase, no `QDRANT_*` vars, Qdrant is removed) | BioCLIP + DINOv3 embeddings / clustering. See [Vector Store](#vector-store--pgvector-supabase) and [Wildlife Brain](#wildlife-brain). |
 | `FF_MODEL_TRAINING_ENABLED` (+ `EDGE_IMPULSE_API_KEY`, `EDGE_IMPULSE_PROJECT_ID`) | Species Brain training from the Media page. Set all three wherever the job runs; without the credentials the action only exports a dataset ZIP. Keep it off on AWS until training runs on the REANNZ cluster ([#463](https://github.com/wildlifeai/ww-website/issues/463)). |
-| `FF_GEMINI_PRESENCE_ENABLED` + `GEMINI_API_KEY` (+ `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `GEMINI_PRESENCE_CONCURRENCY`, `GEMINI_PRESENCE_RESERVE_SECONDS`) | The Gemini presence step, wherever the pipeline runs (the `cpu` function's ingest on AWS, the API locally). `GEMINI_PRESENCE_CONCURRENCY`, default 4, is the calls in flight at once in one step run, each with its own 429 and 5xx backoff; on AWS up to five `cpu` instances run at once, so 4 puts up to 20 calls in flight. 1 is one call at a time. `GEMINI_PRESENCE_RESERVE_SECONDS`, default 120, applies only under a Lambda invocation's deadline: no call or retry starts within it and a call in flight ends by it, leaving the time to the steps after Gemini and the writes, which took about 0.3 s a photo in production's first ingest (29 Nov 2026, no Gemini), 12 s for a 40-photo part; raise it with `BATCH_PART_MAX_PHOTOS` ([#531](https://github.com/wildlifeai/ww-website/issues/531)). |
-| `FF_PER_CROP_CLASSIFY_ENABLED` | Per-detection (per-crop) species: one observation per animal, BioCLIP refines each crop. **Requires the GPU** (the REANNZ batch on AWS); default off (collapses per image when off). |
+| `FF_GEMINI_PRESENCE_ENABLED` + `GEMINI_API_KEY` (+ `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `GEMINI_PRESENCE_CONCURRENCY`, `GEMINI_PRESENCE_RESERVE_SECONDS`) | The Gemini presence step, wherever the pipeline runs (the `cpu` function's ingest on AWS, the API locally). `GEMINI_PRESENCE_CONCURRENCY`, default 4, is the calls in flight at once in one step run, each with its own 429 and 5xx backoff; on AWS up to five `cpu` instances run at once, so 4 puts up to 20 calls in flight. 1 is one call at a time. `GEMINI_PRESENCE_RESERVE_SECONDS`, default 120, applies only under a Lambda invocation's deadline: no call or retry starts within it and a call in flight ends by it, leaving the time to the steps after Gemini and the writes, which took about 0.3 s a photo in production's first ingest (29 Nov 2026, no Gemini), 12 s for a 40-photo part; raise it with `BATCH_PART_MAX_PHOTOS` ([#531](https://github.com/wildlifeai/ww-website/issues/531)). On in dev; off in production, held on 2026-12-04 until the privacy policy names Google's Gemini API and production has its own key. |
+| `FF_PER_CROP_CLASSIFY_ENABLED` | Per-detection (per-crop) species: one observation per animal, BioCLIP refines each crop. **Requires the GPU** (the REANNZ batch on AWS); default off (collapses per image when off). On in dev and production (2026-12-04); production has BioCLIP off, so each animal keeps SpeciesNet's species. |
 | `BIOCLIP_MIN_SCORE` (default 0.5) | BioCLIP's own floor: a crop it scores below this gets no BioCLIP row, whatever the run's `confidence_threshold`, which is SpeciesNet's box cutoff (#433). A run's `config` can override it as `bioclip_min_score`, and `annotation_runs.config` records the value used. The code default needs no cloud change; to override it, set it as `/ww/<env>/BIOCLIP_MIN_SCORE` in SSM on AWS, where the `cpu` function's ingest writes the rows. 0.5 is SpeciesNet's species bar (`SPECIES_CONFIDENCE`), chosen on 27 Nov 2026 ([04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md#per-detection-classification-ff_per_crop_classify_enabled)). |
 
 **Demo account** — *missing → "Try the demo" self-disables (`DEMO_DISABLED`):*
@@ -263,8 +263,9 @@ passing `AllowedOrigins` replaces the whole list, and a stack created afresh sta
 
 ### iNaturalist
 
-Publishing photos to a person's own iNaturalist account, and the badge sync (#123). Off everywhere
-until `FF_INAT_ENABLED` is set; switch it on in dev first. What publish and sync do:
+Publishing photos to a person's own iNaturalist account, and the badge sync (#123). On in dev
+(2026-11-26) and production (2026-12-04, its own `INAT_TOKEN_KEY`), both with the pasted token
+only; switch it on in dev first for a new environment. What publish and sync do:
 [inaturalist-integration](../development%20reports/inaturalist-integration.md).
 
 A person connects by pasting their personal API token from
@@ -325,7 +326,7 @@ the API's `/api/inat/callback`, not the site, and `INAT_REDIRECT_URI` must be th
 
 | Environment | Redirect URI and `INAT_REDIRECT_URI` |
 |---|---|
-| production (`ww-prod`, wildlifewatcher.ai) | none: OAuth is not set up in production and cannot work on Lambda ([#562](https://github.com/wildlifeai/ww-website/issues/562)). iNaturalist is off there; it would use the pasted token (#123) |
+| production (`ww-prod`, wildlifewatcher.ai) | none: OAuth is not set up in production and cannot work on Lambda ([#562](https://github.com/wildlifeai/ww-website/issues/562)). iNaturalist is on there (2026-12-04) with the pasted token (#123) |
 | local | `http://localhost:8000/api/inat/callback` |
 
 **Dev has no OAuth app.** `/ww/dev/` holds `FF_INAT_ENABLED` and `INAT_TOKEN_KEY` (2026-11-26), which

@@ -1,7 +1,8 @@
 # iNaturalist Integration — Design & Implementation
 
-> **Status:** Phases 1–4 implemented (2026-06-08), behind `FF_INAT_ENABLED`. Schema in `ww-backend`;
-> the tables exist on dev (checked 25 Oct 2026). The sync-back updates the badge only and writes no
+> **Status:** Phases 1–4 implemented (2026-06-08), behind `FF_INAT_ENABLED`, on in dev and
+> production (since 2026-12-04), where people connect with a pasted token. Schema in `ww-backend`;
+> the tables exist on dev (checked 25 Oct 2026) and are in its baseline, so in production too. The sync-back updates the badge only and writes no
 > identifications ([§6](#what-happens-today-checked-25-oct-2026-123)). Setup:
 > [deployment guide](../resources/deployment-guide.md#inaturalist).
 > **Owners:** web platform.

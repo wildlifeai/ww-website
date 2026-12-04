@@ -48,8 +48,12 @@ EXPECTED_BUCKET_DIFFS: dict[str, str] = {
 }
 # Settings in one environment's /ww/<env>/ only.
 EXPECTED_PARAM_DIFFS: dict[str, str] = {
-    name: "on in dev, off in production (cloud-infrastructure.md, ww-prod)"
-    for name in ("FF_BIOCLIP_ENABLED", "FF_GEMINI_PRESENCE_ENABLED", "FF_INAT_ENABLED", "FF_LABEL_CHECKS_ENABLED", "FF_PUBLIC_API_ENABLED")
+    **{
+        name: "on in dev, off in production (cloud-infrastructure.md, ww-prod)"
+        for name in ("FF_BIOCLIP_ENABLED", "FF_GEMINI_PRESENCE_ENABLED", "FF_LABEL_CHECKS_ENABLED", "FF_PUBLIC_API_ENABLED")
+    },
+    "GEMINI_API_KEY": "Gemini is held off in production since 2026-12-04 (deployment-guide.md, Gemini row)",
+    "INAT_CLIENT_SECRET": "dev only: an OAuth app secret with no INAT_CLIENT_ID; it keys nothing while INAT_TOKEN_KEY is set",
 }
 # Settings in both whose values differ by design (compared with --values).
 EXPECTED_VALUE_DIFFS: dict[str, str] = {
@@ -59,6 +63,10 @@ EXPECTED_VALUE_DIFFS: dict[str, str] = {
     "WORKER_TOKEN_SHA256": "each environment's own lease token",
     "EXPORT_LINK_SECRET": "each environment's own signing key",
     "GPU_IMAGE": "each deploy-aws.yml run writes its own environment's image, so dev runs ahead of production",
+    "ALLOWED_ORIGINS": "each environment's own site",
+    "DEMO_EMAIL": "each environment's own demo account (production's is not set up, demo-account.md)",
+    "DEMO_PASSWORD": "each environment's own demo account (production's is not set up, demo-account.md)",
+    "INAT_TOKEN_KEY": "one key per environment (deployment-guide.md, iNaturalist step 1)",
 }
 
 
