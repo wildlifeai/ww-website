@@ -13,9 +13,6 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       # Security
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://wildlifewatcher.ai,http://localhost:5173}
-      # Azure Storage
-      - AZURE_STORAGE_CONNECTION_STRING=${AZURE_STORAGE_CONNECTION_STRING:-}
-      - AZURE_STORAGE_CONTAINER_NAME=${AZURE_STORAGE_CONTAINER_NAME:-wildlife-watcher-uploads}
       # Google Drive
       - GOOGLE_DRIVE_ENABLED=${GOOGLE_DRIVE_ENABLED:-false}
       - GOOGLE_DRIVE_FOLDER_ID=${GOOGLE_DRIVE_FOLDER_ID:-}
@@ -28,8 +25,11 @@ services:
       - INAT_TOKEN_KEY=${INAT_TOKEN_KEY:-}
       - INAT_CLIENT_ID=${INAT_CLIENT_ID:-}
       - INAT_CLIENT_SECRET=${INAT_CLIENT_SECRET:-}
-      # AWS + REANNZ batch (2026-10_aws-reannz-migration); the defaults are today's path.
-      - OBJECT_STORE_BACKEND=${OBJECT_STORE_BACKEND:-azure}
+      # AWS + REANNZ batch (2026-10_aws-reannz-migration). The object store is a directory in
+      # the container (local). Originals: ARCHIVE_BACKEND and S3_* are not passed (#435), so the
+      # archive is Drive, off unless GOOGLE_DRIVE_ENABLED. Once #564's C4 removes Drive, the
+      # archive is S3 whenever S3_BUCKET is set: list it and AWS credentials here to keep originals.
+      - OBJECT_STORE_BACKEND=${OBJECT_STORE_BACKEND:-local}
       - LOCAL_OBJECT_STORE_DIR=${LOCAL_OBJECT_STORE_DIR:-}
       - WORKER_BACKEND=${WORKER_BACKEND:-local}
       - WORKER_TOKEN_SHA256=${WORKER_TOKEN_SHA256:-}

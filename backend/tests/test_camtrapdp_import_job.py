@@ -417,8 +417,8 @@ def test_a_caller_without_an_organisation_gets_403(api, local_store, monkeypatch
 
 
 def test_no_object_store_answers_503(api, monkeypatch):
-    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "azure")
-    monkeypatch.setattr(settings, "AZURE_STORAGE_CONNECTION_STRING", "")
+    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "s3")
+    monkeypatch.setattr(settings, "S3_BUCKET", "")
     assert _post(api, files={"file": ("pkg.zip", b"x", "application/zip")}).status_code == 503
 
 

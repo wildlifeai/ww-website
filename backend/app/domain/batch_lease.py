@@ -798,7 +798,7 @@ async def part_target(lease_id: str, job_id: str, part: int) -> dict:
 
 
 async def store_part(lease_id: str, job_id: str, part: int, data: bytes) -> None:
-    """The API-side upload of a part, for the azure and local backends."""
+    """The API-side upload of a part, for the local backend."""
     await _require_job(lease_id, job_id)
     await object_store.put_object(part_key(lease_id, job_id, part), data, PART_CONTENT_TYPE)
 

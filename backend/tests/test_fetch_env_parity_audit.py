@@ -242,7 +242,7 @@ def test_a_backend_reading_the_written_env_can_store_an_upload(aws, tmp_path, mo
     and archive to the dev bucket: the upload route stores photos instead of server_disabled."""
     from app.config import Settings
 
-    for name in (*ssm_env.LOCAL_OVERRIDES, "GOOGLE_DRIVE_ENABLED", "AZURE_STORAGE_CONNECTION_STRING"):
+    for name in (*ssm_env.LOCAL_OVERRIDES, "GOOGLE_DRIVE_ENABLED"):
         monkeypatch.delenv(name, raising=False)
     dest = tmp_path / ".env"
     ssm_env.fetch_env(dest, "ww-dev", "ap-southeast-6")

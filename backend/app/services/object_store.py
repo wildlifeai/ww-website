@@ -1,19 +1,18 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""One object store over Azure Blob, Amazon S3 and a local directory.
+"""One object store over Amazon S3 and a local directory.
 
 ``OBJECT_STORE_BACKEND`` picks the backend for the upload buffer, the CamtrapDP export
 ZIPs and the batch results parts:
 
-- ``azure`` (the default, today): delegates to :mod:`app.services.azure_storage`, looked up
-  at call time so the Azure code path is unchanged.
-- ``s3``: ``S3_BUCKET`` through boto3, each call in a thread. Keys follow the layout in the
-  migration report: ``buffer/``, ``exports/``, ``incoming/``, ``originals/``, ``results/``.
-- ``local``: files under ``LOCAL_OBJECT_STORE_DIR``, for dev and tests.
+- ``s3`` (what AWS runs): ``S3_BUCKET`` through boto3, each call in a thread. Keys follow the
+  layout in the migration report: ``buffer/``, ``exports/``, ``incoming/``, ``originals/``,
+  ``results/``.
+- ``local`` (the default): files under ``LOCAL_OBJECT_STORE_DIR``, for dev and tests.
 
 ``s3://bucket/key`` paths (originals archived with ``ARCHIVE_BACKEND=s3``) are read through
 :func:`get_object` and handed out through :func:`presign_get`, whatever the backend, so a
-rollback to Azure can still serve them. :class:`S3Archive` stands in for
+local stack can still serve them. :class:`S3Archive` stands in for
 ``GoogleDriveService.upload_analysis_images`` when ``ARCHIVE_BACKEND=s3``.
 """
 
@@ -133,17 +132,10 @@ def _local_path(key: str) -> Path:
 
 
 # ── Generic objects (results parts and their markers, incoming, archive) ──
-# On the azure backend these use the upload buffer container, so the batch path can be
-# tried with the API still on Azure.
 
 
 async def put_object(key: str, data: bytes, content_type: str = "application/octet-stream", metadata: Optional[Dict[str, str]] = None) -> None:
     """Write ``data`` at ``key``, replacing what is there."""
-    if settings.OBJECT_STORE_BACKEND == "azure":
-        from app.services import azure_storage
-
-        await azure_storage.store_blob(key, data, metadata=metadata)
-        return
     if settings.OBJECT_STORE_BACKEND == "local":
 
         def _write() -> None:
@@ -162,14 +154,9 @@ async def put_object(key: str, data: bytes, content_type: str = "application/oct
 async def get_object(key: str, bucket: Optional[str] = None) -> Optional[Tuple[bytes, str]]:
     """``(bytes, content_type)`` at ``key``, or None when it does not exist.
 
-    With ``bucket`` given (an ``s3://`` path) S3 is read whatever the backend, so a rollback
-    to Azure still serves originals archived to S3.
+    With ``bucket`` given (an ``s3://`` path) S3 is read whatever the backend, so a local
+    stack still serves originals archived to S3.
     """
-    if bucket is None and settings.OBJECT_STORE_BACKEND == "azure":
-        from app.services import azure_storage
-
-        data, _meta = await azure_storage.retrieve_blob(key)
-        return (data, "application/octet-stream") if data is not None else None
     if bucket is None and settings.OBJECT_STORE_BACKEND == "local":
 
         def _read() -> Optional[Tuple[bytes, str]]:
@@ -194,8 +181,6 @@ async def get_object(key: str, bucket: Optional[str] = None) -> Optional[Tuple[b
 
 async def object_exists(key: str) -> bool:
     """True when ``key`` exists."""
-    if settings.OBJECT_STORE_BACKEND == "azure":
-        return await get_object(key) is not None
     if settings.OBJECT_STORE_BACKEND == "local":
         return await asyncio.to_thread(lambda: _local_path(key).is_file())
     bucket = _bucket()
@@ -214,11 +199,6 @@ async def object_exists(key: str) -> bool:
 
 async def delete_object(key: str) -> None:
     """Delete ``key``; a missing key is not an error."""
-    if settings.OBJECT_STORE_BACKEND == "azure":
-        from app.services import azure_storage
-
-        await azure_storage.delete_blob(key)
-        return
     if settings.OBJECT_STORE_BACKEND == "local":
         await asyncio.to_thread(lambda: _local_path(key).unlink(missing_ok=True))
         return
@@ -275,25 +255,16 @@ def presign_post(key: str, max_bytes: int, ttl_seconds: int, content_type: Optio
 
 async def store_blob(key: str, data: bytes, metadata: dict | None = None) -> None:
     """Buffer an uploaded file until the upload job archives it."""
-    if settings.OBJECT_STORE_BACKEND == "azure":
-        from app.services import azure_storage
-
-        await azure_storage.store_blob(key, data, metadata=metadata)
-        return
     await put_object(BUFFER_PREFIX + key, data, metadata={k: str(v) for k, v in (metadata or {}).items()} or None)
     logger.debug("object_buffer_stored", key=key, size_bytes=len(data), backend=settings.OBJECT_STORE_BACKEND)
 
 
 async def retrieve_blob(key: str) -> tuple[bytes | None, dict | None]:
     """A buffered file and its metadata, ``(None, None)`` when it is gone."""
-    if settings.OBJECT_STORE_BACKEND == "azure":
-        from app.services import azure_storage
-
-        return await azure_storage.retrieve_blob(key)
     try:
         found = await get_object(BUFFER_PREFIX + key)
         meta = await _metadata(BUFFER_PREFIX + key) if found else {}
-    except Exception as exc:  # noqa: BLE001 - as the Azure path: a missing buffer is (None, None)
+    except Exception as exc:  # noqa: BLE001 - a buffer that cannot be read is (None, None)
         logger.warning("object_buffer_read_failed", key=key, error=str(exc))
         return None, None
     return (found[0], meta) if found else (None, None)
@@ -314,12 +285,7 @@ async def _metadata(key: str) -> dict:
 
 
 async def delete_blob(key: str) -> None:
-    """Drop a buffered file; best-effort, as the Azure path."""
-    if settings.OBJECT_STORE_BACKEND == "azure":
-        from app.services import azure_storage
-
-        await azure_storage.delete_blob(key)
-        return
+    """Drop a buffered file; best-effort."""
     try:
         await delete_object(BUFFER_PREFIX + key)
     except Exception as exc:  # noqa: BLE001
@@ -329,13 +295,8 @@ async def delete_blob(key: str) -> None:
 # ── CamtrapDP export ZIPs ─────────────────────────────────────────────
 
 
-async def upload_export(name: str, local_path: Path, content_type: str = "application/zip", *, container: Optional[str] = None) -> None:
-    """Store an export ZIP from disk; large files go up in parts, never whole in memory."""
-    if settings.OBJECT_STORE_BACKEND == "azure":
-        from app.services import azure_storage
-
-        await azure_storage.upload_file(container or settings.CAMTRAPDP_EXPORT_CONTAINER, name, local_path, content_type)
-        return
+async def upload_export(name: str, local_path: Path, content_type: str = "application/zip") -> None:
+    """Store an export ZIP from disk under ``exports/``; on S3 large files go up in parts, never whole in memory."""
     key = EXPORTS_PREFIX + name
     if settings.OBJECT_STORE_BACKEND == "local":
 
@@ -352,12 +313,8 @@ async def upload_export(name: str, local_path: Path, content_type: str = "applic
     logger.info("s3_export_stored", key=key, size_bytes=local_path.stat().st_size)
 
 
-def export_link(name: str, ttl_seconds: int, filename: str, *, container: Optional[str] = None) -> str:
+def export_link(name: str, ttl_seconds: int, filename: str) -> str:
     """A read-only link to one export ZIP that saves as ``filename``."""
-    if settings.OBJECT_STORE_BACKEND == "azure":
-        from app.services import azure_storage
-
-        return azure_storage.read_link(container or settings.CAMTRAPDP_EXPORT_CONTAINER, name, ttl_seconds, filename)
     if settings.OBJECT_STORE_BACKEND == "local":
         return _local_path(EXPORTS_PREFIX + name).as_uri()
     return presign_get(EXPORTS_PREFIX + name, ttl_seconds, filename=filename)

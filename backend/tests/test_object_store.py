@@ -1,6 +1,6 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""services/object_store.py: the Azure delegation, the local directory and S3 through a stubbed client."""
+"""services/object_store.py: the local directory and S3 through a stubbed client."""
 
 from __future__ import annotations
 
@@ -49,33 +49,13 @@ def _body(data: bytes) -> StreamingBody:
     return StreamingBody(io.BytesIO(data), len(data))
 
 
-# ── defaults keep today's behaviour ──────────────────────────────────
+# ── defaults ─────────────────────────────────────────────────────────
 
 
-def test_defaults_are_todays_azure_and_drive():
-    assert settings.OBJECT_STORE_BACKEND == "azure"
+def test_defaults_are_local_with_the_drive_archive():
+    assert settings.OBJECT_STORE_BACKEND == "local"
     assert settings.ARCHIVE_BACKEND == "gdrive"
     assert settings.WORKER_BACKEND == "local"
-
-
-async def test_azure_backend_delegates_to_azure_storage(monkeypatch):
-    store, retrieve, delete = AsyncMock(), AsyncMock(return_value=(b"x", {})), AsyncMock()
-    monkeypatch.setattr("app.services.azure_storage.store_blob", store)
-    monkeypatch.setattr("app.services.azure_storage.retrieve_blob", retrieve)
-    monkeypatch.setattr("app.services.azure_storage.delete_blob", delete)
-
-    await object_store.store_blob("k1", b"data", metadata={"a": 1})
-    assert await object_store.retrieve_blob("k1") == (b"x", {})
-    await object_store.delete_blob("k1")
-
-    store.assert_awaited_once_with("k1", b"data", metadata={"a": 1})
-    retrieve.assert_awaited_once_with("k1")
-    delete.assert_awaited_once_with("k1")
-
-
-def test_azure_export_link_uses_the_configured_container(monkeypatch):
-    monkeypatch.setattr("app.services.azure_storage.read_link", lambda c, n, ttl, f: f"https://blob/{c}/{n}?{ttl}&{f}")
-    assert object_store.export_link("j.zip", 60, "x.zip") == f"https://blob/{settings.CAMTRAPDP_EXPORT_CONTAINER}/j.zip?60&x.zip"
 
 
 def test_configured_flags_follow_the_backend(monkeypatch):
@@ -278,7 +258,7 @@ async def test_image_route_redirects_an_s3_original(s3, monkeypatch):
     assert "originals/p/d/h.jpg" in resp.headers["location"]
 
 
-async def test_image_route_proxies_s3_bytes_when_the_backend_is_azure(monkeypatch):
+async def test_image_route_proxies_s3_bytes_when_the_backend_is_local(local, monkeypatch):
     from app.routers import media as media_router
 
     anon = MagicMock()
@@ -313,7 +293,7 @@ async def test_a_small_original_and_any_original_off_s3_are_answered_inline(s3, 
 
     monkeypatch.setattr(media_resolver, "resolve_media", AsyncMock(return_value=(b"jpeg", "image/jpeg")))
     assert await media_resolver.serve_media("gdrive://abc") == media_resolver.ServedMedia(data=b"jpeg", content_type="image/jpeg")
-    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "azure")  # Azure has no 6 MB answer: unchanged
+    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")  # off S3 there is no 6 MB answer: inline
     monkeypatch.setattr(media_resolver, "resolve_media", AsyncMock(return_value=(BIG, "image/jpeg")))
     served = await media_resolver.serve_media("gdrive://abc")
     assert served and served.data == BIG and not served.url

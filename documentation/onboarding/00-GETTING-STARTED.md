@@ -13,8 +13,9 @@ FastAPI ──▶ upload buffer (S3) ──▶ async job ──▶ originals (S3
 
 A local backend started with the `.env` from `scripts/fetch-env.sh` buffers uploads in a local
 directory, runs its jobs in its own process with the AI switched off, and stores originals in the
-dev bucket ([below](#1-clone-and-configure-environment)). Without that `.env`, the code defaults
-are Azure Blob and Google Drive, until [#564](https://github.com/wildlifeai/ww-website/issues/564).
+dev bucket ([below](#1-clone-and-configure-environment)). Without that `.env`, uploads still buffer
+in a local directory, and originals go to Google Drive, off unless `GOOGLE_DRIVE_ENABLED`, until
+[#564](https://github.com/wildlifeai/ww-website/issues/564) removes it.
 
 - The **frontend** reads/writes most data **directly from Supabase** (scoped by RLS) and calls the
   **backend** only for work the browser can't do: EXIF parsing, storing uploaded originals, model
@@ -84,7 +85,7 @@ Missing **required** values make the backend refuse to start.
 | `VITE_API_BASE_URL` | `http://localhost:8000` | Backend URL the frontend calls |
 | `ALLOWED_ORIGINS` | `…,http://localhost:5173` | CORS origins (comma-separated) |
 | `GOOGLE_DRIVE_ENABLED` | `false` | Async upload of analysed images to Drive |
-| `AZURE_STORAGE_CONNECTION_STRING` | _(empty)_ | Required when Drive upload is enabled, and for the CamtrapDP export with the original photos |
+| `OBJECT_STORE_BACKEND` | `local` | Where uploads buffer and the CamtrapDP export ZIPs go: `local` (a directory) or `s3` (`S3_BUCKET`, as on AWS) |
 | `SENTRY_DSN` / `LOG_LEVEL` | _/ `info`_ | Error tracking / lowest log level printed (`debug`, `info`, `warning`, `error`) |
 
 Vite maps root vars into the frontend (`SUPABASE_URL` → `VITE_SUPABASE_URL`, etc.) — you do **not**

@@ -116,11 +116,8 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
         await _append_model_status(client, model_id, job_id, "uploaded")
         logger.info("convert_job_processing", **log_ctx)
 
-        # The convert endpoint stores the upload via blob_store (local, in-process —
-        # jobs run in this same container via enqueue_local_job), so retrieve/delete
-        # from the same backend. (Previously imported from azure_storage, a leftover
-        # from the ARQ/Redis era → "file not found" because store and retrieve used
-        # different backends.)
+        # The convert endpoint stores the upload through blob_store, so read and delete it
+        # through blob_store too: store and retrieve on different backends is "file not found".
         from app.domain.model import convert_uploaded_model
         from app.services.blob_store import delete_blob, retrieve_blob
 
@@ -530,8 +527,7 @@ async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: d
     token for the Download buttons, or an organisation id for an API key (#327). ``link_base`` is
     the address the export was started on, for the API's signed download route (#462). The work is in
     ``domain/camtrapdp_export.py``. The ZIP is built in a temporary directory removed at the end,
-    after it is uploaded to the object store (``OBJECT_STORE_BACKEND``: the Azure Blob container
-    ``CAMTRAPDP_EXPORT_CONTAINER`` today, or ``exports/`` in S3).
+    after it is uploaded to the object store's ``exports/`` (``OBJECT_STORE_BACKEND``).
     """
     import tempfile
     from pathlib import Path
@@ -578,7 +574,7 @@ async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: d
                 )
                 await update_job(job_id, progress=0.92, message="Saving the export…")
                 filename = export.export_filename(sel.project_id)
-                url = await export.store_export(zip_path, job_id, filename, settings.CAMTRAPDP_EXPORT_CONTAINER, link_base)
+                url = await export.store_export(zip_path, job_id, filename, link_base)
     except export.ExportError as e:
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
         logger.warning("job_failed", job_type="export_camtrapdp_originals", job_id=job_id, error=str(e))

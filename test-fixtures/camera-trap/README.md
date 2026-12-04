@@ -62,8 +62,8 @@ idempotent (`ON CONFLICT` / `IF NOT EXISTS`).
    the seeded deployment, and the **AI/annotation pipeline** runs (SpeciesNet → crop →
    BioCLIP, plus DINOv3 embeddings). Iterate on features against the same data every time.
 
-> The pipeline needs the uploaded images to be hosted (the upload stores them in S3 on cloud
-> dev, or in Azure Blob and Drive for a local backend), which `resolve_media` then fetches for the models. That happens
+> The pipeline needs the uploaded images to be hosted (the upload stores them in the dev bucket,
+> from cloud dev or from a local backend with the fetched `.env`), which `resolve_media` then fetches for the models. That happens
 > automatically as part of the website upload — nothing to configure.
 
 ---
