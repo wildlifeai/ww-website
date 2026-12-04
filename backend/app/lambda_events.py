@@ -98,13 +98,15 @@ def emf_line(oldest_minutes: float, queued_jobs: int) -> str:
 
 
 async def run_tick() -> dict:
-    """The reaper, and the queue's age for the alarm."""
+    """The reaper, the nightly jobs, and the queue's age for the alarm."""
     from app.domain.batch_lease import pending_summary
+    from app.jobs import grouping_fill_in
     from app.jobs.label_checks import maybe_queue_nightly
     from app.jobs.store import reap_stale_jobs
 
     reaped = await reap_stale_jobs(max_age_minutes=60)
     await maybe_queue_nightly()
+    await grouping_fill_in.maybe_queue_nightly()
     summary = await pending_summary() if settings.WORKER_BACKEND == "lambda" else {"jobs": 0, "oldest_minutes": 0}
     logger.info("batch_queue", queued_jobs=summary["jobs"], oldest_minutes=summary["oldest_minutes"], reaped=reaped)
     print(emf_line(float(summary["oldest_minutes"]), int(summary["jobs"])), flush=True)

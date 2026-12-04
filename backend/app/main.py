@@ -81,6 +81,7 @@ async def lifespan(app: FastAPI):
     # deletes finished jobs FINISHED_JOB_RETENTION_DAYS after their last update. (The old
     # recover_stuck_jobs failed EVERY 'processing' job at startup, wrong now that AI jobs
     # legitimately run on the separate worker process across API restarts.)
+    from app.jobs import grouping_fill_in
     from app.jobs.label_checks import maybe_queue_nightly
     from app.jobs.store import reap_stale_jobs
 
@@ -89,6 +90,7 @@ async def lifespan(app: FastAPI):
             try:
                 await reap_stale_jobs(max_age_minutes=60)
                 await maybe_queue_nightly()
+                await grouping_fill_in.maybe_queue_nightly()
             except Exception as e:  # never let the loop die
                 logger.warning("reaper_iteration_failed", error=str(e))
             await asyncio.sleep(15 * 60)

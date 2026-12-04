@@ -193,8 +193,10 @@ animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ cluste
   `match_media_embeddings` RPC; the former Qdrant container has been **removed** (see
   [deployment guide → Vector Store](../resources/deployment-guide.md#vector-store--pgvector-supabase)).
   **Auto-run:** after the annotation pipeline finishes, `auto_annotate_deployments` chains
-  `auto_embed_deployment`, so embeddings/clusters exist
-  without a manual `POST /api/brain/embed/{id}` trigger. A process that can't embed (no ML stack,
+  `auto_embed_deployment`, and on the REANNZ batch finalising an annotate job queues the grouping
+  (#572), so embeddings/clusters exist without a manual `POST /api/brain/embed/{id}` trigger; the
+  UI offers none. A deployment left with crops and no grouping is picked up by the nightly fill-in
+  (`jobs/grouping_fill_in.py`, #652), one lease's worth of crops a night. A process that can't embed (no ML stack,
   no `HF_TOKEN` for the gated weights, or `EMBEDDING_DEVICE=cuda` without a GPU) skips the step
   before writing a run (`services/dinov3.py` `unavailable_reason`). What a deployed worker needs:
   [deployment guide](../resources/deployment-guide.md#wildlife-brain-on-a-deployed-worker).

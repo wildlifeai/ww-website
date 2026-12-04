@@ -1704,12 +1704,12 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         if final_status == JobStatus.COMPLETED_WITH_ERRORS:
             issue_parts = []
             if failed_count > 0:
-                issue_parts.append(f"{failed_count} Drive error(s)")
+                issue_parts.append(f"{failed_count} storage error(s)")
             if pipeline_errors > 0:
                 issue_parts.append(f"{pipeline_errors} AI error(s)")
             final_msg = f"⚠️ Done with issues — {uploaded_count} uploaded, {skipped_count} skipped, {', '.join(issue_parts)}"
         else:
-            final_msg = f"✅ Done: {drive_total} images synced to Drive, {ai_words}"
+            final_msg = f"✅ Done: {drive_total} images stored, {ai_words}"
 
         await update_job(
             job_id,
@@ -2081,6 +2081,23 @@ async def nightly_label_checks_job(job_id: str, since: str):
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
+async def grouping_fill_in_job(job_id: str):
+    """Queue a grouping for the deployments with animal crops and no groups (#652, ``jobs/grouping_fill_in.py``)."""
+    from app.jobs.grouping_fill_in import queue_groupings
+
+    logger.info("job_start", job_type="grouping_fill_in", job_id=job_id)
+    await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05, message="Finding deployments with no groups…")
+    try:
+        chosen = await queue_groupings()
+        crops = sum(n for _dep, n in chosen)
+        logger.info("grouping_fill_in_queued", job_id=job_id, deployments=[dep for dep, _n in chosen], crops=crops)
+        message = f"Grouping queued for {len(chosen)} deployment(s), {crops} crops"
+        await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=message, result={"deployments": len(chosen)})
+    except Exception as e:
+        logger.error("job_failed", job_type="grouping_fill_in", job_id=job_id, error=str(e))
+        await update_job(job_id, status=JobStatus.FAILED, error=str(e))
+
+
 JOBS = [
     convert_model_job,
     train_species_brain_job,
@@ -2104,4 +2121,5 @@ JOBS = [
     label_checks_job,
     nightly_label_checks_job,
     migrate_archive_job,
+    grouping_fill_in_job,
 ]

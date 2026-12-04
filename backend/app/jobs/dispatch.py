@@ -58,6 +58,7 @@ IN_PROCESS_JOBS = frozenset(
         "label_checks_job",
         "nightly_label_checks_job",
         "migrate_archive_job",
+        "grouping_fill_in_job",
     }
 )
 

@@ -132,9 +132,10 @@ def brain_client(monkeypatch):
     from app.services import vector_store
 
     query = MagicMock()
-    for name in ("select", "eq", "in_", "gte", "order", "limit", "maybe_single"):
+    for name in ("select", "eq", "in_", "is_", "gte", "order", "limit", "maybe_single"):
         getattr(query, name).return_value = query
-    query.execute.return_value = SimpleNamespace(data=None)
+    query.not_ = query
+    query.execute.return_value = SimpleNamespace(data=None, count=None)
     svc = MagicMock()
     svc.table.return_value = query
     monkeypatch.setattr(brain, "create_service_client", lambda: svc)
@@ -164,7 +165,7 @@ def test_brain_routes_are_mounted(brain_client):
 def test_clusters_before_any_run_are_empty_not_an_error(brain_client):
     r = brain_client.get("/api/brain/clusters/d1")
     assert r.status_code == 200
-    assert r.json()["data"] == {"embedding_run_id": None, "clusters": []}
+    assert r.json()["data"] == {"embedding_run_id": None, "clusters": [], "photos": 0, "crops": 0}
 
 
 def test_similar_without_an_embedding_is_not_found_not_a_500(brain_client):

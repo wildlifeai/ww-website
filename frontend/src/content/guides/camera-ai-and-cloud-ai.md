@@ -80,7 +80,7 @@ After the Cloud AI has identified species, the **Wildlife Brain** does something
 - **Find similar** — from one animal, jump straight to others that look like it.
 - **Map (UMAP)** — a visual scatter of your whole dataset to spot patterns and outliers.
 
-It runs after an upload when **Run AI analysis after upload** is ticked, as it is by default, and you can run it yourself from **Media**: pick one deployment in the **Filter** tab, then choose **Run Wildlife Brain** in the **Review** tab. See [Grouping look-alikes with the Wildlife Brain](/guides/wildlife-brain) for the full walkthrough. (It's a separate tool from your camera's *Species Brain*: the Species Brain identifies on the device; the Wildlife Brain groups on the website.)
+It runs by itself after the Cloud AI has analysed a deployment's photos, and every night for any deployment with animals and no groups yet; open the groups from **Media**: pick one deployment in the **Filter** tab, then choose **Review clusters** in the **Review** tab. See [Grouping look-alikes with the Wildlife Brain](/guides/wildlife-brain) for the full walkthrough. (It's a separate tool from your camera's *Species Brain*: the Species Brain identifies on the device; the Wildlife Brain groups on the website.)
 
 ## Camera AI detections over LoRaWAN
 

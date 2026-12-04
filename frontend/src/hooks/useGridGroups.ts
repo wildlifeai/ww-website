@@ -41,7 +41,7 @@ export function useGridGroups({ cards, choice, deploymentIds, deploymentNames, p
 
   const clustersQ = useMultiClusters(groupBy === 'cluster' ? deploymentIds : [], clusterThreshold)
   // The Review tab offers Review clusters and UMAP once the deployment has an embedding run,
-  // and Run Wildlife Brain before (one row per cluster, so the read is small).
+  // and a link to why it has no groups before (one row per cluster, so the read is small).
   const clusterRun = useClusters(singleDeployment ?? undefined)
 
   // Map a cluster group's display label → its confirm-able row id, so the group

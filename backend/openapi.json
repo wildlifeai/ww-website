@@ -2491,7 +2491,7 @@
     },
     "/api/brain/clusters/{deployment_id}": {
       "get": {
-        "description": "List HDBSCAN clusters for the deployment's latest embedding run.",
+        "description": "List HDBSCAN clusters for the deployment's latest embedding run.\n\nWith no run yet, ``photos`` and ``crops`` count the deployment's live photos and those with an\nanimal crop, so the Clusters page can say why there are no groups (#652); both are null once\nit has a run.",
         "operationId": "list_clusters_api_brain_clusters__deployment_id__get",
         "parameters": [
           {
