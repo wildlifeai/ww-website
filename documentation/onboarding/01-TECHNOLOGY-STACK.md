@@ -34,7 +34,7 @@ The dependencies the web app runs on and why. Versions live only in
 | Validation | `pydantic` (+ `pydantic-settings`) | request/response models + env validation |
 | DB client | `supabase` (supabase-py) | service-role + per-request user clients |
 | Jobs | in-process `asyncio`, the Lambda `cpu` function, the REANNZ batch | Where each job runs: [03-DATA-AND-SYNC](./03-DATA-AND-SYNC.md#async-job-system). AWS (dev and production) runs the `cpu` function and the REANNZ batch; local dev runs in-process |
-| Storage | `azure-storage-blob`, `boto3`, Google Drive API | the upload buffer and export ZIPs (Azure Blob or S3, `OBJECT_STORE_BACKEND`), the archive (Drive or S3, `ARCHIVE_BACKEND`); `boto3` also invokes the Lambda `cpu` function |
+| Storage | `boto3`, Google Drive API | the upload buffer and export ZIPs (S3 or a local directory, `OBJECT_STORE_BACKEND`), the archive (Drive or S3, `ARCHIVE_BACKEND`); `boto3` also invokes the Lambda `cpu` function |
 | HTTP | `httpx` + `tenacity` | retrying external calls |
 | AI | SpeciesNet, DINOv3 (Wildlife Brain), `ethos-u-vela` | inference, embeddings, model conversion |
 | Hosted VLM | `google-genai` (Gemini API SDK) | animal-presence filter step (`services/gemini_presence.py`); no torch, ships in the lean API image; prices and token rules in `services/gemini_pricing.py` |

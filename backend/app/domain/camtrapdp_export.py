@@ -399,22 +399,21 @@ async def _fetch_original(file_path: str, media: MediaRef) -> Optional[bytes]:
     return resolved[0] if resolved else None
 
 
-async def store_export(zip_path: Path, job_id: str, filename: str, container: str, link_base: str = "") -> str:
-    """Upload the ZIP to the private object store and return a link that works for a day.
+async def store_export(zip_path: Path, job_id: str, filename: str, link_base: str = "") -> str:
+    """Upload the ZIP to the private object store (``exports/``) and return a link that works for a day.
 
-    ``container`` is the Azure Blob container; the S3 and local backends use ``exports/``.
     ``link_base`` is the API's address, for :func:`download_link`.
     """
     from app.services import object_store
 
     name = blob_name(job_id)
     try:
-        await object_store.upload_export(name, zip_path, "application/zip", container=container)
+        await object_store.upload_export(name, zip_path, "application/zip")
     except Exception as exc:  # noqa: BLE001 - the user sees one message, the log has the cause
         logger.error("camtrapdp_export_store_failed", job_id=job_id, error=str(exc))
         raise ExportError("The export could not be saved. Try again later.") from exc
     try:
-        return download_link(job_id, filename, container, link_base)
+        return download_link(job_id, filename, link_base)
     except Exception as exc:  # noqa: BLE001
         logger.error("camtrapdp_export_link_failed", job_id=job_id, error=str(exc))
         raise ExportError("The export was saved but no download link could be made. Try again later.") from exc
@@ -424,21 +423,20 @@ async def store_export(zip_path: Path, job_id: str, filename: str, container: st
 # A presigned S3 URL signed with a Lambda role's temporary credentials dies with the role's
 # session, hours before the day the link promises (#462). So on S3, once EXPORT_LINK_SECRET is
 # set, the link is the API's own route, signed here, which answers each open with a fresh
-# presigned URL of S3_PRESIGN_GET_SECONDS. An Azure SAS link is signed with the account key and
-# lasts its day, so Azure keeps it.
+# presigned URL of S3_PRESIGN_GET_SECONDS.
 
 
-def download_link(job_id: str, filename: str, container: str, link_base: str = "") -> str:
+def download_link(job_id: str, filename: str, link_base: str = "") -> str:
     """The export's one download link, the job's ``result_url``, valid for ``LINK_TTL_SECONDS``.
 
     The signed API route when ``settings.export_link_signed`` and the API's address is known,
-    otherwise the object store's own link (an Azure SAS link, a presigned S3 GET, a file).
+    otherwise the object store's own link (a presigned S3 GET, or a file on the local backend).
     """
     from app.services import object_store
 
     if settings.export_link_signed and link_base:
         return signed_link(link_base, job_id, filename, LINK_TTL_SECONDS, settings.EXPORT_LINK_SECRET.strip())
-    return object_store.export_link(blob_name(job_id), LINK_TTL_SECONDS, filename, container=container)
+    return object_store.export_link(blob_name(job_id), LINK_TTL_SECONDS, filename)
 
 
 def _link_signature(job_id: str, filename: str, expires: int, secret: str) -> str:

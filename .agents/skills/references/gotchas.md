@@ -167,7 +167,7 @@ asks again itself wraps its calls in `bounded_calls(seconds)` and treats `did_no
 Both Supabase projects are on the Free plan, whose upload limit is 50 MB for every bucket,
 whatever the bucket's own limit says. The CamtrapDP export stored its ZIPs there and failed
 past about 50 photos (#387). A file that can grow, like an export, goes to the object store
-instead: `services/object_store.upload_export` streams it (S3 on AWS; Azure Blob only on an Azure API, until step 8) and
+instead: `services/object_store.upload_export` streams it (S3 on AWS, a local directory otherwise) and
 `domain/camtrapdp_export.download_link` makes its read-only link.
 
 ---

@@ -122,7 +122,7 @@ Layered so HTTP concerns never leak into business logic:
 ```
 routers/   → thin HTTP controllers: validate input, delegate, shape ApiResponse
 domain/    → pure business logic, NO FastAPI/HTTP imports (unit-testable)
-services/  → infrastructure adapters (Supabase, Azure, S3, Drive, Lambda, SSM, Vela, SpeciesNet, http)
+services/  → infrastructure adapters (Supabase, S3, Drive, Lambda, SSM, Vela, SpeciesNet, http)
 schemas/   → Pydantic request/response models
 jobs/      → async job system (definitions, dispatch, runner, store, the REANNZ batch's ingest)
 middleware/→ request id, structured logging, rate limiting, CORS
@@ -149,10 +149,10 @@ label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp`
 `batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits), `drive_archive` (the copy of the
 Drive originals to S3).
 
-**The AWS path** (behind settings whose defaults keep Azure,
+**The AWS path** (behind settings whose defaults are local: a directory, in-process jobs, Drive;
 [settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)): `app/aws_params.py` (SSM
-parameters into the environment) and `app/lambda_events.py`; `services/object_store.py` (Azure Blob,
-S3 or a local directory, and the archive), `services/incoming.py` (presigned uploads),
+parameters into the environment) and `app/lambda_events.py`; `services/object_store.py` (S3 or a
+local directory, and the archive), `services/incoming.py` (presigned uploads),
 `services/lambda_invoke.py` (jobs to the `cpu` function); `jobs/batch_infer.py` (the cluster's
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
 `jobs/pipeline_run.py` (*Run AI again*), `jobs/camtrapdp_import.py`, `jobs/inat_sync.py`,

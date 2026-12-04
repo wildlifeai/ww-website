@@ -49,14 +49,10 @@ class Settings(BaseSettings):
     FF_INAT_ENABLED: bool = Field(False)
     FF_PUBLIC_API_ENABLED: bool = Field(False, description="Enable the public API (/api/v1/*) and its key management")
     PUBLIC_API_RATE_LIMIT_PER_MINUTE: int = Field(60, ge=1, description="Calls a minute one API key may make to the /api/v1 data endpoints")
-    CAMTRAPDP_EXPORT_CONTAINER: str = Field(
-        "camtrapdp-exports",
-        description="Private Azure Blob container, in AZURE_STORAGE_CONNECTION_STRING's account, the export ZIPs go to",
-    )
     CAMTRAPDP_EXPORT_MAX_BYTES: int = Field(
         4 * 1024**3,
         ge=1,
-        description="Largest export ZIP, spooled on the job's local disk, then uploaded to Azure Blob in blocks",
+        description="Largest export ZIP, spooled on the job's local disk, then uploaded to the object store (in parts on S3)",
     )
     FF_GBF_REPORT_ENABLED: bool = Field(False, description="GET /api/reports/gbf, the GBF contribution report (#371). Off: FEATURE_DISABLED")
 
@@ -278,18 +274,12 @@ class Settings(BaseSettings):
     )
     BMP_JPEG_QUALITY: int = Field(90, ge=1, le=100, description="JPEG quality for re-compressed BMP frames")
 
-    # ── Azure Storage (Temporary Image Buffer) ────────────────────────
-    AZURE_STORAGE_CONNECTION_STRING: str = Field(
-        "", description="Azure Storage Account connection string for the upload buffer and the CamtrapDP export ZIPs"
-    )
-    AZURE_STORAGE_CONTAINER_NAME: str = Field("wildlife-watcher-uploads", description="Default container name in Azure Blob Storage")
-
     # ── Object store and the AWS + REANNZ batch path ──────────────────
-    # Every default keeps today's Azure behaviour. Design and status:
+    # AWS sets the s3 backends in infra/aws/template.yaml. Design and status:
     # documentation/development reports/2026-10_aws-reannz-migration/README.md
-    OBJECT_STORE_BACKEND: Literal["azure", "s3", "local"] = Field(
-        "azure",
-        description="Where the upload buffer, export ZIPs and batch results live: azure (Blob, today), s3, or local (a directory, for dev and tests)",
+    OBJECT_STORE_BACKEND: Literal["s3", "local"] = Field(
+        "local",
+        description="Where the upload buffer, export ZIPs and batch results live: s3 (S3_BUCKET, as on AWS) or local (a directory)",
     )
     ARCHIVE_BACKEND: Literal["gdrive", "s3"] = Field(
         "gdrive",
@@ -412,12 +402,10 @@ class Settings(BaseSettings):
 
     @property
     def object_store_configured(self) -> bool:
-        """The object store backend has what it needs: a connection string, a bucket, or nothing (local)."""
+        """The object store backend has what it needs: a bucket (s3), or nothing (local)."""
         if self.OBJECT_STORE_BACKEND == "s3":
             return bool(self.S3_BUCKET)
-        if self.OBJECT_STORE_BACKEND == "local":
-            return True
-        return bool(self.AZURE_STORAGE_CONNECTION_STRING)
+        return True
 
     @property
     def gpu_offload_configured(self) -> bool:

@@ -376,8 +376,8 @@ async def parse_exif(
 
 async def _enqueue_drive_upload_with_retry(**kwargs) -> dict:
     """Enqueue the Drive job, retrying once with a fresh Supabase client after a
-    transient transport error. Re-running is safe: a second Azure buffer copy is
-    an orphan blob at worst, and the job is only created on success."""
+    transient transport error. Re-running is safe: a second buffer copy is
+    an orphan object at worst, and the job is only created on success."""
     try:
         return await _enqueue_drive_upload(**kwargs)
     except Exception as exc:

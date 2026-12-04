@@ -241,7 +241,7 @@ def api(monkeypatch):
     for target in ("app.domain.public_api", "app.services.api_key", "app.jobs.store"):
         monkeypatch.setattr(f"{target}.create_service_client", db.client)
     monkeypatch.setattr(settings, "FF_PUBLIC_API_ENABLED", True)
-    monkeypatch.setattr(settings, "AZURE_STORAGE_CONNECTION_STRING", "UseDevelopmentStorage=true")
+    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
     enqueued = []
 
     async def enqueue(name, *args, **kwargs):
@@ -487,7 +487,8 @@ def test_export_of_a_project_outside_the_organisation_is_not_found(api, project)
 
 
 def test_export_is_off_without_storage_for_its_zips(api, monkeypatch):
-    monkeypatch.setattr(api.settings, "AZURE_STORAGE_CONNECTION_STRING", "")
+    monkeypatch.setattr(api.settings, "OBJECT_STORE_BACKEND", "s3")
+    monkeypatch.setattr(api.settings, "S3_BUCKET", "")
     assert api.call("POST", "/api/v1/export/camtrapdp", json={"project_id": PROJECT_A}).status_code == 404
     assert api.enqueued == []
 

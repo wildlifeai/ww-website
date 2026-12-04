@@ -29,7 +29,7 @@ from app.services.supabase_client import bounded_calls, did_not_answer
 
 logger = structlog.get_logger()
 
-# The largest results part the API accepts on the azure and local backends.
+# The largest results part the API accepts on the local backend.
 MAX_PART_BYTES = 50 * 1024 * 1024
 
 
@@ -148,7 +148,7 @@ async def part_target(lease_id: str, body: PartRequest):
 
 @router.put("/lease/{lease_id}/part/{job_id}/{part}")
 async def store_part(lease_id: str, job_id: str, part: int, request: Request):
-    """Receive a part when the object store is not S3 (azure, local)."""
+    """Receive a part when the object store is not S3 (local)."""
     data = await request.body()
     if not data or len(data) > MAX_PART_BYTES:
         raise HTTPException(status_code=413, detail="Part empty or too large")

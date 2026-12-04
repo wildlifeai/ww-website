@@ -215,15 +215,15 @@ az containerapp show --name ww-backend -g WW-AE \
 
 ### AWS and the REANNZ batch
 
-The settings of the AWS path, checked against `backend/app/config.py` on 2026-11-26. Every default
-keeps the Azure path. On AWS the SAM template (`infra/aws/template.yaml`) sets the backends, the bucket
+The settings of the AWS path, checked against `backend/app/config.py` on 2026-11-26. The defaults
+are a local stack's. On AWS the SAM template (`infra/aws/template.yaml`) sets the backends, the bucket
 and the function names; every other value, secret or not, is an SSM SecureString under `/ww/<env>/`,
 which `backend/app/aws_params.py` loads at each cold start. Status and design:
 [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md).
 
 | Var | Default | On AWS | What |
 |---|---|---|---|
-| `OBJECT_STORE_BACKEND` | `azure` | `s3` | Where the upload buffer, the export ZIPs and the batch results parts live: `azure` (Blob), `s3`, or `local` (a directory, for dev and tests) |
+| `OBJECT_STORE_BACKEND` | `local` | `s3` | Where the upload buffer, the export ZIPs and the batch results parts live: `s3`, or `local` (a directory, for dev and tests) |
 | `ARCHIVE_BACKEND` | `gdrive` | `s3` | Where the upload job archives originals: Drive (`GOOGLE_DRIVE_*`), or `originals/` in `S3_BUCKET` as `s3://` paths |
 | `S3_BUCKET`, `S3_REGION` | empty | the stack's bucket and region | The bucket of both `s3` backends, and the only bucket `s3://` originals are read from, so an Azure API that serves them sets it too; an empty region is the SDK's default |
 | `S3_PRESIGN_GET_SECONDS` | 300 | | Lifetime of a presigned GET handed to a browser or the cluster, 30 to 3,600 |

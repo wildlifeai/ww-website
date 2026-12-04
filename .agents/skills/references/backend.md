@@ -58,7 +58,6 @@ Responsibilities:
 * Infrastructure integration
 * External APIs
 * Supabase
-* Azure
 * AWS: S3 (`object_store.new_s3_client`) and Lambda invoke (`lambda_invoke`)
 * Google Drive
 * Model conversion tools
