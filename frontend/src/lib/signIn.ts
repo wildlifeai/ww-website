@@ -22,9 +22,3 @@ export async function signInWithGoogleToken(db: SupabaseClient, token: string, n
   const { error } = await db.auth.signInWithIdToken({ provider: 'google', token, nonce })
   return error ? error.message : null
 }
-
-/** Leaves the page for Google on success; only a refusal comes back here. */
-export async function signInWithGoogleRedirect(db: SupabaseClient, redirectTo: string): Promise<string | null> {
-  const { error } = await db.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } })
-  return error ? error.message : null
-}

@@ -1,13 +1,13 @@
 /**
  * Google's own "Sign in with Google" button (Google Identity Services), for LoginPage.
  *
- * With the redirect flow (`signInWithOAuth`) Google's consent screen names the Supabase project's
- * callback domain, `<ref>.supabase.co`, because that is where the sign-in returns. With this
- * button Google hands an ID token straight to the page, which passes it to Supabase
- * (`signInWithIdToken`), so the consent screen names this site instead, and the app's name and
- * logo once Google has verified the brand. The web OAuth client must list each site origin
- * (localhost:5173, dev.ww-website.pages.dev, wildlifewatcher.ai, www.wildlifewatcher.ai,
- * ww-website.pages.dev) under Authorised JavaScript origins.
+ * Google hands an ID token straight to the page, which passes it to Supabase
+ * (`signInWithIdToken`), so the consent screen names this site and shows the app's verified name
+ * and logo. Supabase's redirect flow (`signInWithOAuth`) would name `<ref>.supabase.co` instead,
+ * and the site no longer uses it (#660). Only the production build has VITE_GOOGLE_CLIENT_ID
+ * (Cloudflare Pages, Production), and the web OAuth client lists the site's origins under
+ * Authorised JavaScript origins. Never add a pages.dev or supabase.co URI to that client: the
+ * domain would become an authorised domain again and put the verified branding in question.
  *
  * A nonce binds the token to this sign-in: Google receives its SHA-256, Supabase the raw value,
  * and Supabase checks they match, so a token copied from elsewhere cannot be replayed.

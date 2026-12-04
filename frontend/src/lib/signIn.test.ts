@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { sendPasswordReset, signInWithEmail, signInWithGoogleRedirect, signInWithGoogleToken } from './signIn'
+import { sendPasswordReset, signInWithEmail, signInWithGoogleToken } from './signIn'
 
 /** A client whose every auth call answers with `error` (null for success). */
 const fakeDb = (error: { message: string } | null) => {
@@ -9,7 +9,6 @@ const fakeDb = (error: { message: string } | null) => {
     signInWithPassword: vi.fn(answer),
     resetPasswordForEmail: vi.fn(answer),
     signInWithIdToken: vi.fn(answer),
-    signInWithOAuth: vi.fn(answer),
   }
   return { db: { auth } as unknown as SupabaseClient, auth }
 }
@@ -47,15 +46,8 @@ describe('Google sign-in', () => {
     expect(auth.signInWithIdToken).toHaveBeenCalledWith({ provider: 'google', token: 'id-token', nonce: 'raw-nonce' })
   })
 
-  it('redirects back to the site', async () => {
-    const { db, auth } = fakeDb(null)
-    await expect(signInWithGoogleRedirect(db, 'https://site.test/')).resolves.toBeNull()
-    expect(auth.signInWithOAuth).toHaveBeenCalledWith({ provider: 'google', options: { redirectTo: 'https://site.test/' } })
-  })
-
-  it("shows Supabase's own refusal on either path", async () => {
+  it("shows Supabase's own refusal", async () => {
     const { db } = fakeDb({ message: 'Provider is not enabled' })
     await expect(signInWithGoogleToken(db, 'id-token', 'raw-nonce')).resolves.toBe('Provider is not enabled')
-    await expect(signInWithGoogleRedirect(db, 'https://site.test/')).resolves.toBe('Provider is not enabled')
   })
 })
