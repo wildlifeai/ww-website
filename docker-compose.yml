@@ -83,8 +83,9 @@ services:
   embedding-worker:
     build:
       context: ./backend
-      target: worker
+      target: ml
     profiles: ["gpu"]
+    command: ["arq", "app.jobs.worker.WorkerSettings"]
     environment:
       - SUPABASE_URL=${SUPABASE_URL}
       - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}

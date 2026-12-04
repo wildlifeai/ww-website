@@ -154,7 +154,7 @@ The window, 2026-11-29 (New Zealand time):
 
 Found in the window: the grouping an AI run queues waits for the next run ([#572](https://github.com/wildlifeai/ww-website/issues/572)); the upload panel and the Media banner name the wrong wait ([#573](https://github.com/wildlifeai/ww-website/issues/573), [#574](https://github.com/wildlifeai/ww-website/issues/574)); `update-demo.yml` skips on `main` because the `staging` environment has no service key or demo project (in #571); the website's manual-upload devices show "No monitoring information" in app 0.0.71, not yet checked against earlier versions.
 
-Rollback until step 8: `deploy-backend.yml` enabled and Azure's revisions activated, the Pages variable back to the Azure address and Pages redeployed, the prod scrontab entry commented out. The database migration only goes forward, which is why the dump came first. Never activate Azure while AWS production runs jobs.
+Rollback until step 8: Azure's revisions activated, `ww-redis`'s too (deactivated 2026-12-04), with the images they hold, since `deploy-backend.yml` went in [#564](https://github.com/wildlifeai/ww-website/issues/564); the Pages variable back to the Azure address and Pages redeployed, the prod scrontab entry commented out. The database migration only goes forward, which is why the dump came first. Never activate Azure while AWS production runs jobs.
 
 After the window:
 

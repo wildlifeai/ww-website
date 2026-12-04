@@ -39,7 +39,7 @@ queue but never run — so **Redis + worker must land together** (see [Rollout](
 
 ## 1. Build + push the worker image
 
-Mirror the api tag scheme in [deploy-backend.yml](../../.github/workflows/deploy-backend.yml)
+Mirror the api tag scheme in `deploy-backend.yml` (removed in #564)
 (`dev` branch → `dev-latest` + `<sha>`; `main` → `latest` + `<sha>`), but to a **separate repository**
 `ww-backend-worker` so the api and worker images version independently:
 
@@ -187,7 +187,7 @@ api and worker so endpoint gating and execution agree.
 ## 6. CI/CD
 
 Add a **worker build/deploy step**. Cleanest as a parallel job in
-[deploy-backend.yml](../../.github/workflows/deploy-backend.yml) (shares the ACR login + env scoping)
+`deploy-backend.yml` (removed in #564) (shares the ACR login + env scoping)
 or a sibling `deploy-worker.yml` triggered on the same `dev`/`main` pushes (+ `workflow_dispatch`).
 Mirror the api environment scoping and tag scheme:
 

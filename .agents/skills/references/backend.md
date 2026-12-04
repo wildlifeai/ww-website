@@ -101,10 +101,10 @@ Where each runs, as of 2026-11-29:
 Rules:
 
 * **Every path must keep working.** Never remove the in-process fallback.
-* Heavy ML (SpeciesNet, BioCLIP, DINOv3) runs only on the ARQ worker (`--target worker`,
-  `requirements-ml.txt`) and the REANNZ batch (`--target gpu`). The Azure API image
-  (`--target api`) and the two Lambda functions (`--target lambda`) have no torch, so importing it
-  at module scope in code they load breaks them. A dependency for code the `cpu` function runs
+* Heavy ML (SpeciesNet, BioCLIP, DINOv3) runs only on the REANNZ batch (`--target gpu`, built on
+  the `ml` stage with `requirements-ml.txt`) and on the ARQ worker, which runs the `ml` stage. The
+  API images (`base`, which compose runs, and `lambda`, the two Lambda functions) have no torch, so
+  importing it at module scope in code they load breaks them. A dependency for code the `cpu` function runs
   goes in `requirements-lambda.txt`, which adds the CPU clustering stack (hdbscan, umap-learn,
   scikit-learn) to `requirements.txt`.
 * The jobs in `IN_PROCESS_JOBS` (`jobs/dispatch.py`: uploads, the CamtrapDP import and export,

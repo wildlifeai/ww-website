@@ -183,7 +183,8 @@ bash scripts/fetch-env.sh     # PowerShell: .\scripts\fetch-env.ps1
 It needs Python 3.9 or later and writes the `.env` readable by you only. `--names-only`
 (`-NamesOnly`) lists the variables without reading a value, `--force` (`-Force`) replaces an
 existing `.env`, and `--profile` (`-AwsProfile`) names your profile for `ww-dev` if it is not
-`ww-dev`.
+`ww-dev`. Windows PowerShell refuses to run a script until you allow it for that window,
+`Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.
 
 - The `.env` holds what cloud dev reads plus the local overrides the script writes, which archive
   uploads to the dev bucket and turn the AI off: start the backend with `AWS_PROFILE=ww-dev` in
