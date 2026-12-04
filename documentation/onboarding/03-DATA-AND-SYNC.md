@@ -100,7 +100,7 @@ through `frontend/src/lib/projectDetails.ts` (#288). The `projects` UPDATE polic
 project_admin of the project or a ww_admin, so only they see the action, and the save asks for the
 row back in the same way. The columns have no length, format or uniqueness checks. On the Drive
 archive a rename leaves the project's folder under the old name: later uploads go to a new folder under the
-new name, once the cached folder id expires (24 h, or at once without Redis). S3 originals are keyed by
+new name. S3 originals are keyed by
 project and deployment id, so a rename changes nothing there.
 
 Observation provenance fields (`source_type`, `review_status`, `reviewer_id`, `annotator_id`,
@@ -143,19 +143,13 @@ The **service-role key is never exposed to the browser** — it stays in the bac
 
 ## Async job system
 
-`enqueue_job` (`backend/app/jobs/dispatch.py`) decides where each job runs. The job names are the
-constants in that file, `IN_PROCESS_JOBS` and `BATCH_JOBS`; this guide does not copy them.
+`enqueue_job` (`backend/app/jobs/dispatch.py`) decides where each job runs. The GPU job names are
+the `BATCH_JOBS` constant in that file; this guide does not copy them.
 
-- **Azure** (`WORKER_BACKEND=local`, production's rollback until step 8,
-  [cloud-infrastructure](../resources/cloud-infrastructure.md#azure)): with `REDIS_URL` set, as
-  on the rollback, a job goes to the ARQ GPU worker (`jobs/worker.py`), except the `IN_PROCESS_JOBS`,
-  which run in the API process, so their settings belong on the API. Such a job can be cut off
-  when the API replica scales in. Without `REDIS_URL`, as in local dev, every
-  job is an in-process `asyncio` task. When no Redis is reachable, enqueue logs
-  `redis connection error … arq_enqueue_failed_fallback_local` and the job falls back to the
-  in-process runner: expected noise in local dev, not a failure.
+- **Local** (`WORKER_BACKEND=local`, local dev and Docker Compose): every job is an in-process
+  `asyncio` task.
 - **AWS** (`WORKER_BACKEND=lambda`, dev since 2026-11-26, production since 2026-11-29): the `BATCH_JOBS` wait in `api_jobs` for the REANNZ batch, and
-  every other job goes to the `cpu` function
+  every other job goes to the `cpu` function, or runs in-process when `CPU_FUNCTION_NAME` is empty
   ([settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)).
 
 ```
@@ -329,8 +323,8 @@ upload_drive_images_job:
                        raw EXIF is rejected by Postgres and would silently create 0 media rows)
   → CLEANUP          delete the buffered objects
   → AI PIPELINE      run it in this job when no GPU offload is configured, else reserve or join the
-                      deployment's `ai_pipeline` job and hand it on (ARQ worker, or the REANNZ batch
-                      under WORKER_BACKEND=lambda); see 04-AI-PIPELINE
+                      deployment's `ai_pipeline` job and hand it on (the REANNZ batch under
+                      WORKER_BACKEND=lambda); see 04-AI-PIPELINE
   → DONE             the final message ends with what the AI did, also the job's `result`
                       (upload_ai_outcome, #432): "AI analysis complete" (ran in this job),
                       "AI analysis queued (job <id>)", on the batch "AI analysis queued for the next

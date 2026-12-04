@@ -72,19 +72,18 @@ took:
 * `WORKER_BACKEND=lambda` (AWS) first: a job in `BATCH_JOBS` (the GPU kinds) stays queued in
   `api_jobs` with a `job_data.dispatch` record for a REANNZ batch to lease (`"batch"`), and every
   other job is invoked on the `CPU_FUNCTION_NAME` function (`"lambda"`).
-* Otherwise, with `REDIS_URL` set, a job not in `IN_PROCESS_JOBS` goes to Redis and the ARQ GPU
-  worker (`"arq"`), or runs here if Redis cannot be reached.
-* Everything else runs in this process as an asyncio task (`"local"`).
+* Otherwise, and under `lambda` with no `CPU_FUNCTION_NAME` (compose's `batch-infer` path), the
+  job runs in this process as an asyncio task (`"local"`).
 
 Where each runs, as of 2026-11-29:
 
 * **Production** (the staging tier), AWS `ww-prod` since 2026-11-29, and **cloud dev**, AWS
   `ww-dev` since 2026-11-26, both `WORKER_BACKEND=lambda`: functions `ww-<env>-api` and
-  `ww-<env>-cpu`, with GPU batches on the REANNZ cluster under Wildlife Watcher's project `wildlife04955`, and no
-  Redis or ARQ worker
-  ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws)).
-* **Azure**, production's rollback until step 8: Redis + the ARQ GPU worker (`ww-redis` +
-  `ww-embedding-worker`, serverless T4), with the API and worker revisions deactivated
+  `ww-<env>-cpu`, with GPU batches on the REANNZ cluster under Wildlife Watcher's project
+  `wildlife04955` ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws)).
+* **Azure**, production's rollback until step 8: the API, ARQ worker and Redis revisions
+  (`ww-backend`, `ww-embedding-worker`, `ww-redis`), all deactivated, hold code from before #564;
+  this code has no ARQ path
   ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#azure)).
   Never activate them while AWS production runs jobs: they share the database, and Azure's
   15-minute reaper would hand an AWS batch to an ingest on Azure, which cannot read the results in
@@ -102,23 +101,19 @@ Rules:
 
 * **Every path must keep working.** Never remove the in-process fallback.
 * Heavy ML (SpeciesNet, BioCLIP, DINOv3) runs only on the REANNZ batch (`--target gpu`, built on
-  the `ml` stage with `requirements-ml.txt`) and on the ARQ worker, which runs the `ml` stage. The
-  API images (`base`, which compose runs, and `lambda`, the two Lambda functions) have no torch, so
-  importing it at module scope in code they load breaks them. A dependency for code the `cpu` function runs
+  the `ml` stage with `requirements-ml.txt`). The API images (`base`, which compose runs, and
+  `lambda`, the two Lambda functions) have no torch, so importing it at module scope in code they
+  load breaks them. A dependency for code the `cpu` function runs
   goes in `requirements-lambda.txt`, which adds the CPU clustering stack (hdbscan, umap-learn,
   scikit-learn) to `requirements.txt`.
-* The jobs in `IN_PROCESS_JOBS` (`jobs/dispatch.py`: uploads, the CamtrapDP import and export,
-  manifests, model conversion and downloads, batch ingest) run in the API process on Azure whatever
-  `REDIS_URL` says, so their settings belong on the API. Such a job can be cut off when the API
-  replica scales in, as uploads and the import already can.
 * Status is mirrored to Supabase `api_jobs`, so `/api/jobs/{id}` polling works cross-process. Rely on
   that rather than in-memory state.
-* `api_jobs` also holds the run-lock leases (`status = 'lock'`, `services/locks.py`) when there is
-  no Redis. A new reader of `api_jobs` filters by status or `job_data->>kind`, never takes every row.
+* `api_jobs` also holds the run-lock leases (`status = 'lock'`, `services/locks.py`). A new reader
+  of `api_jobs` filters by status or `job_data->>kind`, never takes every row.
   The reaper deletes a finished job's row `FINISHED_JOB_RETENTION_DAYS` after its last update
   (`delete_finished_jobs`, #486), so nothing may count on an old job's row being there.
-* The AWS path was merged in #442; the code defaults keep Azure (`WORKER_BACKEND` is `local`) and
-  `template.yaml` sets `lambda` on the AWS stacks. The cluster
+* The AWS path was merged in #442; the code defaults run jobs in-process (`WORKER_BACKEND` is
+  `local`) and `template.yaml` sets `lambda` on the AWS stacks. The cluster
   runs only the models; ingest writes the rows with the same pipeline code. Contracts and status:
   [2026-10_aws-reannz-migration](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md).
   A model call that bypasses `get_speciesnet_service()`, `get_bioclip_service()` or
@@ -151,9 +146,8 @@ Rules:
   function; `start_thumbnail_backfill` shows the branch. `enqueue_job` lets `create_job`'s
   background write of the `api_jobs` row land before the invoke, so a route never waits for the
   row itself.
-* A new light job (no ML) also goes in `dispatch.IN_PROCESS_JOBS`, or on Azure, with `REDIS_URL`
-  set, `enqueue_job` sends it to the ARQ worker and cold-starts the GPU for it (`sync_inat_job`,
-  #455). Under `WORKER_BACKEND=lambda` the list does not matter: every non-batch job goes to `cpu`.
+* Only a GPU job goes in `dispatch.BATCH_JOBS`: one there waits hours for the next REANNZ batch.
+  Under `WORKER_BACKEND=lambda` every other job goes to `cpu`.
 
 Live infrastructure detail: `documentation/resources/cloud-infrastructure.md`. Everything under
 `documentation/development reports/_archive/` (including `v2-architecture-plan.md`) is **frozen

@@ -1,6 +1,6 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Shared test fixtures — mock Redis, mock Supabase, test client."""
+"""Shared test fixtures: mock Supabase, test client."""
 
 # Set env vars before importing app
 import os
@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 os.environ.setdefault("SUPABASE_URL", "https://test.supabase.co/")
 os.environ.setdefault("SUPABASE_ANON_KEY", "test-anon-key")
 os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
-os.environ.setdefault("REDIS_URL", "redis://localhost:6379")
 # Importing app.main configures structlog at LOG_LEVEL, which drops quieter events before
 # capture_logs sees them; the tests that assert a debug event need them kept.
 os.environ["LOG_LEVEL"] = "debug"
@@ -100,13 +99,11 @@ def s3_folders(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_cross_process_locks(monkeypatch):
-    """Keep ``services.locks`` in-process: no Redis or Supabase runs in tests.
+    """Keep ``services.locks`` in-process: no Supabase runs in tests.
 
-    Without this every ``run_pipeline`` would first time out connecting to localhost:6379,
-    or to the test Supabase URL. Tests of the Redis path patch ``_redis_client`` themselves,
-    and tests of the database lease patch ``_lease_client``.
+    Without this every ``run_pipeline`` would first time out connecting to the test Supabase
+    URL. Tests of the database lease patch ``_lease_client`` themselves.
     """
     from app.services import locks
 
-    monkeypatch.setattr(locks, "_redis_client", lambda: None)
     monkeypatch.setattr(locks, "_lease_client", lambda: None)

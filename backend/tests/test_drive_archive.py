@@ -425,7 +425,7 @@ def test_the_job_is_registered_to_run_on_the_cpu_function():
     from app.jobs import definitions, dispatch
 
     assert definitions.migrate_archive_job in definitions.JOBS
-    assert "migrate_archive_job" in dispatch.IN_PROCESS_JOBS
+    assert "migrate_archive_job" not in dispatch.BATCH_JOBS
 
 
 # ── The Drive reads ──────────────────────────────────────────────────

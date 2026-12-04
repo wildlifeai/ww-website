@@ -29,8 +29,7 @@ DEP = "d0000000-0000-4000-8000-000000000001"
 
 @pytest.fixture(autouse=True)
 def _no_shared_locks(monkeypatch):
-    """No Redis and no database behind services.locks: the cross-process lock is a no-op here."""
-    monkeypatch.setattr(settings, "REDIS_URL", "")
+    """No database behind services.locks: the cross-process lock is a no-op here."""
     monkeypatch.setattr(locks, "_lease_client", lambda: None)
 
 
@@ -86,17 +85,39 @@ async def test_lambda_thumbnail_backfill_goes_to_the_cpu_function(monkeypatch):
     assert local == []
 
 
-async def test_in_process_jobs_stay_in_process_even_with_redis(monkeypatch):
-    """The five call sites that used enqueue_local_job keep running in the API process on Azure."""
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://localhost:6379")
+async def test_local_backend_runs_every_job_in_this_process(monkeypatch):
+    """A GPU job included; underscore control kwargs such as ``_defer_by`` are dropped."""
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
     ran = []
 
-    async def fake_job(*args):
-        ran.append(args)
+    async def fake_job(*args, **kwargs):
+        ran.append((args, kwargs))
 
-    monkeypatch.setattr("app.jobs.definitions.generate_manifest_job", fake_job)
+    monkeypatch.setattr("app.jobs.definitions.annotate_deployments_job", fake_job)
+    queued = []
+    monkeypatch.setattr("app.jobs.runner.enqueue_local_job", queued.append)
+    mode = await dispatch.enqueue_job("annotate_deployments_job", JOB, [DEP], "u1", force=True, _defer_by=60)
+    assert mode == "local" and len(queued) == 1
+    await queued[0]
+    assert ran == [((JOB, [DEP], "u1"), {"force": True})]
+
+
+async def test_lambda_without_a_cpu_function_runs_cpu_jobs_in_this_process(monkeypatch):
+    """docker-compose's batch-infer path: the api ingests each part in-process."""
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
+    monkeypatch.setattr(settings, "CPU_FUNCTION_NAME", "")
+    invoke = AsyncMock()
+    monkeypatch.setattr(lambda_invoke, "invoke_job", invoke)
+    monkeypatch.setattr("app.jobs.definitions.generate_manifest_job", AsyncMock())
     monkeypatch.setattr("app.jobs.runner.enqueue_local_job", lambda coro: coro.close())
     assert await dispatch.enqueue_job("generate_manifest_job", JOB, {"x": 1}) == "local"
+    invoke.assert_not_awaited()
+
+
+async def test_an_unknown_job_is_refused(monkeypatch):
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
+    with pytest.raises(ValueError, match="Unknown job"):
+        await dispatch.enqueue_job("no_such_job", JOB)
 
 
 async def test_invoke_job_inlines_small_payloads_and_spills_large_ones(monkeypatch):

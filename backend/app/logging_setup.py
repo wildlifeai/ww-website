@@ -1,7 +1,7 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
 """structlog's configuration, made once at startup by each entry point: the API (``main.py``),
-the ARQ worker (``jobs/worker.py``) and the REANNZ GPU job (``jobs/batch_infer.py``).
+the Lambda functions and the REANNZ GPU job (``jobs/batch_infer.py``).
 
 Events below ``LOG_LEVEL`` are dropped before any processor runs. On Lambda (``WW_LAMBDA_ROLE``
 set) each event is one JSON object on one line, its traceback included, which CloudWatch Logs

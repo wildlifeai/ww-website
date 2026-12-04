@@ -1,9 +1,9 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""ARQ job function definitions.
+"""Job function definitions.
 
-Each function here is executed by the worker process, not the API server.
-They delegate to domain layer classes for actual business logic.
+``jobs/dispatch.py`` runs each one in this process, on the ``cpu`` function or on the REANNZ
+batch. They delegate to domain layer classes for actual business logic.
 """
 
 import asyncio
@@ -85,12 +85,12 @@ def _normalize_exif_timestamp(ts):
 async def convert_model_job(job_id: str, user_id: str, model_id: str):
     """Long-running model conversion. Executed by passing into runner.py.
 
-    Retrieves the uploaded file from Redis blob store, normalizes/converts it
+    Retrieves the uploaded file from the blob store, normalizes/converts it
     to a .TFL binary, uploads to Supabase Storage, and updates the ai_models
     record to 'validated' (or 'failed' on error).
 
     Idempotency: If the model is already 'validated' or 'deployed', the job
-    exits immediately. This handles ARQ retries and worker restarts safely.
+    exits immediately, so a rerun is safe.
     """
     log_ctx: dict[str, Any] = {"job_type": "convert_model", "job_id": job_id, "model_id": model_id}
     logger.info("convert_job_start", **log_ctx)
@@ -137,7 +137,7 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
         firmware_id = family.get("firmware_model_id", "UNKNOWN")
         log_ctx.update({"org_id": org_id, "family_id": model_row.get("model_family_id"), "version": version_num, "firmware_id": firmware_id})
 
-        # 1. Retrieve uploaded file from Redis
+        # 1. Retrieve the uploaded file from the blob store
         file_content, metadata = await retrieve_blob(job_id)
         if not file_content:
             raise RuntimeError("Uploaded file not found in blob store (expired?)")
@@ -217,7 +217,7 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
             progress=1.0,
         )
 
-        # 6. Clean up blob from Redis
+        # 6. Clean up the blob
         await delete_blob(job_id)
 
         logger.info("convert_job_complete", file_hash=file_hash, **log_ctx)
@@ -246,8 +246,7 @@ async def _append_model_status(
 
     A read then a write, not an atomic append, and no entry is lost: a model's log is written
     only by the one job its route enqueued (convert or train), one awaited call at a time, and
-    no path runs a job twice (the ``cpu`` function's ``MaximumRetryAttempts: 0``, ARQ's
-    ``max_tries = 1``).
+    no path runs a job twice (the ``cpu`` function's ``MaximumRetryAttempts: 0``).
     """
     payload = {"status": status, **fields}
     if error_message:
@@ -274,7 +273,7 @@ async def train_species_brain_job(job_id: str, user_id: str, model_id: str | Non
     ``ai_models`` row validated with ``label_map`` filled from the classes the user
     chose. When no trainer is configured (or no model row was created) the dataset
     is packaged as an Edge-Impulse-ready ZIP instead and offered for download.
-    Runs on the GPU worker when Redis is configured, in-process otherwise.
+    Runs on the ``cpu`` function under ``WORKER_BACKEND=lambda``, in-process otherwise.
     """
     from app.config import settings
     from app.domain.training import (
@@ -813,7 +812,7 @@ async def reserve_ai_job(dep_ids: list[str], user_id: str | None) -> tuple[str |
 
     Returns ``(new job id or None, its deployments, covered, following)`` as in
     :func:`plan_ai_coalescing`. The check and the create run under one lock
-    (``services.locks``, across processes through Redis or the database), and the new row is written
+    (``services.locks``, across processes through the database), and the new row is written
     through to Supabase before the lock is let go, so two chunks that arrive together
     cannot both create a job for one deployment (#284).
     """
@@ -925,8 +924,7 @@ async def auto_annotate_deployments(
 
     # Heartbeat api_jobs.updated_at across the whole run: a single long step (e.g.
     # SpeciesNet over thousands of images) writes no progress between on_step calls,
-    # so without this the KEDA window could elapse mid-inference and scale the GPU
-    # worker to 0, killing the job (and the 60-min reaper could fail it). No-op when
+    # so without this the 60-min stale-job reaper could fail it mid-inference. No-op when
     # job_id is None. See app.jobs.store.job_heartbeat.
     async with job_heartbeat(job_id):
         for i, dep_id in enumerate(deployment_ids):
@@ -1019,12 +1017,12 @@ async def annotate_deployments_job(
     media_ids: list[str] | None = None,
     pipeline: dict | None = None,
 ) -> None:
-    """Registered (ARQ-routable) AI job: annotate + embed a set of deployments.
+    """AI job: annotate + embed a set of deployments.
 
-    This is the offload target for the upload flow's AI phase. When ``REDIS_URL`` is
-    set the upload job enqueues this and it runs on the GPU ``embedding-worker`` (the
-    heavy ML image); with no Redis it falls back to running in-process. Either way it
-    reports status to ``job_id`` so it appears in the user's Processing history.
+    This is the offload target for the upload flow's AI phase. Under ``WORKER_BACKEND=lambda``
+    the upload job enqueues this and it waits in ``api_jobs`` for the REANNZ batch; otherwise the
+    upload runs its AI inline. Either way it reports status to ``job_id`` so it appears in the
+    user's Processing history.
     ``POST /api/pipeline/run`` enqueues it too, with its own steps and settings as the
     ``pipeline`` keyword (``jobs/pipeline_run.py``).
 
@@ -1536,9 +1534,8 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         # (AI job id, enqueue_job's route) when another job runs the AI, for the final message.
         ai_queued: tuple[str, str] | None = None
         # Run the AI inline only on a single-container / dev image (no GPU offload).
-        # With REDIS_URL set (the ARQ GPU worker) or WORKER_BACKEND=lambda (the REANNZ
-        # batch), the heavy AI is offloaded (the `elif` branch below) so this CPU
-        # process never imports torch/SpeciesNet.
+        # Under WORKER_BACKEND=lambda the heavy AI is offloaded to the REANNZ batch (the
+        # `elif` branch below) so this CPU process never imports torch/SpeciesNet.
         if _dep_ids and _steps and _run_ai and not settings.gpu_offload_configured:
             await start_phase(job_id, ProgressPhase.AI_PIPELINE)
             # Record the resolved deployments so the Annotations grid can show a
@@ -1612,11 +1609,9 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                     )
             await complete_phase(job_id, ProgressPhase.AI_PIPELINE)
 
-        # ── Phase 4 (offloaded): with a Redis-backed GPU worker configured, the
-        # heavy AI runs there (the two-container split) instead of in this CPU
-        # process. The upload itself is complete; AI is tracked as its own
-        # Processing-history job. enqueue_job falls back to in-process if Redis is
-        # unreachable, so this never silently drops the analysis. ──
+        # ── Phase 4 (offloaded): under WORKER_BACKEND=lambda the heavy AI waits for the
+        # REANNZ batch instead of running in this CPU process. The upload itself is
+        # complete; AI is tracked as its own Processing-history job. ──
         elif _dep_ids and _steps and _run_ai and settings.gpu_offload_configured:
             from datetime import timedelta  # noqa: PLC0415
 
@@ -1665,8 +1660,8 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 # Everything is already covered — chain the dock onto the existing job so it
                 # still tracks the analysis to completion instead of enqueuing a duplicate.
                 existing_id = covered[_dep_ids[0]]
-                # The job it joins went where enqueue_job sends this one.
-                ai_queued = (existing_id, "batch" if settings.WORKER_BACKEND == "lambda" else "arq")
+                # The job it joins waits for the batch, as this one would have.
+                ai_queued = (existing_id, "batch")
                 await emit_event(
                     job_id,
                     ProgressEvent(
@@ -1739,7 +1734,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             job_id=job_id,
             error=str(e),
         )
-        # Without ARQ, we don't auto-retry.
+        # No automatic retry.
         return
 
 

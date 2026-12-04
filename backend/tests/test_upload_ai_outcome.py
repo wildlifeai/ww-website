@@ -40,7 +40,6 @@ def test_a_wait_is_worded_as_the_website_words_it(minutes, words):
     ("deps", "steps", "run_ai", "queued", "result", "words"),
     [
         ([DEP], STEPS, True, None, {"ai": "ran"}, "AI analysis complete"),
-        ([DEP], STEPS, True, (AI_JOB, "arq"), {"ai": "queued", "ai_job_id": AI_JOB}, "AI analysis queued (job a1b2c3d4)"),
         ([DEP], STEPS, True, (AI_JOB, "local"), {"ai": "queued", "ai_job_id": AI_JOB}, "AI analysis queued (job a1b2c3d4)"),
         (
             [DEP],
@@ -117,7 +116,6 @@ def upload(monkeypatch):
     monkeypatch.setattr(definitions, "emit_detection_notifications", noop)
     monkeypatch.setattr(definitions, "build_pipeline_steps", lambda: STEPS)
     monkeypatch.setattr(definitions, "auto_embed_deployment", noop)
-    monkeypatch.setattr(settings, "REDIS_URL", "")
     monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 60)
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 240)
@@ -152,21 +150,21 @@ async def test_an_inline_run_says_the_analysis_is_complete(upload, monkeypatch):
     assert job.result == {"ai": "ran"}
 
 
-async def test_a_run_handed_to_the_arq_worker_says_queued_with_its_job(upload, monkeypatch):
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://worker")
+async def test_a_run_handed_on_says_queued_with_its_job(upload, monkeypatch):
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
 
     async def reserve(dep_ids, user_id):
         return AI_JOB, dep_ids, {}, {}
 
     async def enqueue(name, *args, **kwargs):
         assert name == "annotate_deployments_job" and args[0] == AI_JOB
-        return "arq"
+        return "batch"
 
     monkeypatch.setattr(definitions, "reserve_ai_job", reserve)
     monkeypatch.setattr(dispatch, "enqueue_job", enqueue)
     job = await upload()
     assert job.status == JobStatus.COMPLETED
-    assert job.message == "✅ Done: 2 images stored, AI analysis queued (job a1b2c3d4)"
+    assert job.message == "✅ Done: 2 images stored, AI analysis queued for the next GPU run, usually within 5 hours (job a1b2c3d4)"
     assert job.result == {"ai": "queued", "ai_job_id": AI_JOB}
     # The log no longer says the AI phase is complete when it was only handed on.
     assert "ai_pipeline complete" not in _log(job)
@@ -211,7 +209,7 @@ async def test_joining_a_queued_batch_job_names_that_job(upload, monkeypatch):
 )
 async def test_an_upload_that_did_not_run_the_ai_says_why(upload, monkeypatch, kwargs, steps, reason):
     monkeypatch.setattr(definitions, "build_pipeline_steps", lambda: steps)
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://worker")  # offload configured, nothing queued
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")  # offload configured, nothing queued
 
     async def must_not_run(*_a, **_k):
         raise AssertionError("the AI must not be dispatched")

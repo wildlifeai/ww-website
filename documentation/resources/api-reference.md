@@ -364,7 +364,7 @@ Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/brain/embed/{deployment_id}` | **Write** (see [Access](#access)). Embed + cluster a deployment, as a GPU job; the website groups by itself after each AI run and nightly (#652), so its UI no longer calls this: on the ARQ worker on Azure, in the REANNZ batch under `WORKER_BACKEND=lambda`. A worker that can't embed (no ML stack, `HF_TOKEN` or GPU) fails the job with the reason and writes no run |
+| `POST /api/brain/embed/{deployment_id}` | **Write** (see [Access](#access)). Embed + cluster a deployment, as a GPU job; the website groups by itself after each AI run and nightly (#652), so its UI no longer calls this: in the REANNZ batch under `WORKER_BACKEND=lambda`, in-process otherwise. A process that can't embed (no ML stack, `HF_TOKEN` or GPU) fails the job with the reason and writes no run |
 | `GET /api/brain/clusters/{deployment_id}` | Clusters from the deployment's latest embedding run → `{ embedding_run_id, clusters, photos, crops }`. With no run yet, `photos` and `crops` count its live photos and those with an animal crop, for the Clusters page's reason ([#652](https://github.com/wildlifeai/ww-website/issues/652)); both null once it has a run |
 | `GET /api/brain/clusters/{deployment_id}/labels` | The species each listed cluster's members carry ([#450](https://github.com/wildlifeai/ww-website/issues/450)): `?ids=` 1 to 50 cluster assignment ids (a cluster of another deployment is left out) → `{ clusters: [{ id, mixed, labels: [{ scientific_name, vernacular_name, taxon_id, photos, unreviewed }] }] }`. A member's label is its photo verdict, animal labels only; `unreviewed` counts the members no person has ruled on, which a confirm relabels; `mixed` when two labels are neither the same taxon nor a broader or narrower name of each other (lineage from `taxa`, by name for a label without a `taxon_id`) |
 | `POST /api/brain/clusters/multi` | Demo refused. Aggregate clusters across deployments, body `{ "deployment_ids": [...], "min_confidence": 0 }`; returns `clusters`, `media_clusters` (media→cluster map), `outlier_media_ids`. On AWS a selection of more than 50,000 photos answers `TOO_MANY_PHOTOS`, to stay inside the 6 MB answer and 30 s, until the grid asks only for its page's clusters ([#474](https://github.com/wildlifeai/ww-website/issues/474)) |
@@ -402,7 +402,7 @@ Flags on labels that look wrong next to the DINOv3 fingerprints around them
 | Method · Path | Description |
 |---|---|
 | `GET /api/label-checks/{project_id}` | Read access. The project's flags in numbers → `{ open: { odd_one_out?, look_alike?, more_specific? }, checked, relabelled, computed_at }`: `checked` against `relabelled` is the feedback that sets the slider's default (decision 15). Also the website's probe for the flag |
-| `POST /api/label-checks/{project_id}/recompute` | **Write** (see [Access](#access)), demo refused, 6 a minute. Recompute the project's flags now, as a `label_checks` job (CPU, `IN_PROCESS_JOBS`) → `{ job_id, status: 'queued', project_id }`. It also runs after each Wildlife Brain run and nightly |
+| `POST /api/label-checks/{project_id}/recompute` | **Write** (see [Access](#access)), demo refused, 6 a minute. Recompute the project's flags now, as a `label_checks` job (CPU: the `cpu` function on AWS) → `{ job_id, status: 'queued', project_id }`. It also runs after each Wildlife Brain run and nightly |
 
 ---
 

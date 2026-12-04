@@ -41,8 +41,7 @@ REAL_SPECIESNET_UNAVAILABLE = speciesnet_service.unavailable_reason
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
-    """No Redis and no database behind services.locks, and a local object store."""
-    monkeypatch.setattr(settings, "REDIS_URL", "")
+    """No database behind services.locks, and a local object store."""
     monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
     monkeypatch.setattr(locks, "_lease_client", lambda: None)
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
@@ -91,7 +90,7 @@ async def _post(monkeypatch, body: PipelineRunRequest):
 
 
 async def test_the_route_answers_at_once_with_a_queued_job(monkeypatch, api_jobs):
-    enqueue = AsyncMock(return_value="arq")
+    enqueue = AsyncMock(return_value="batch")
     monkeypatch.setattr(pipeline_run, "enqueue_job", enqueue)
 
     response = await _post(monkeypatch, PipelineRunRequest(deployment_id=DEP, **SPEC))
@@ -350,18 +349,16 @@ def test_no_model_step_is_no_ai_run(monkeypatch, flags_on):
 
 
 @pytest.mark.parametrize(
-    ("redis_url", "worker_backend", "installed", "available"),
+    ("worker_backend", "installed", "available"),
     [
-        ("", "local", False, False),  # a local backend or CI: it would run the model itself
-        ("", "local", True, True),  # the dev image
-        ("", "lambda", False, True),  # the AWS functions: the REANNZ batch runs it
-        ("redis://worker", "local", False, True),  # the Azure API: the ARQ worker runs it
+        ("local", False, False),  # a local backend or CI: it would run the model itself
+        ("local", True, True),  # the dev image
+        ("lambda", False, True),  # the AWS functions: the REANNZ batch runs it
     ],
 )
-def test_speciesnet_is_available_where_it_runs_or_is_handed_on(monkeypatch, redis_url, worker_backend, installed, available):
+def test_speciesnet_is_available_where_it_runs_or_is_handed_on(monkeypatch, worker_backend, installed, available):
     import importlib.util
 
-    monkeypatch.setattr(settings, "REDIS_URL", redis_url)
     monkeypatch.setattr(settings, "WORKER_BACKEND", worker_backend)
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *_a: object() if installed else None)
     assert (REAL_SPECIESNET_UNAVAILABLE() is None) is available

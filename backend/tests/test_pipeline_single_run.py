@@ -3,9 +3,9 @@
 """One AI run per deployment, and no AI row beside a human verdict (#284).
 
 Covers the upload's AI job coalescing (one job, plus at most one follow-up), the
-per-deployment run lock (in-process and through Redis), the human verdict check at
-fetch time and again at write time (a run that starts before a review and writes
-after it), and ``_fetch_media`` paging past PostgREST's 1,000-row cap.
+per-deployment run lock in this process (the database lease is test_locks_db_lease.py), the
+human verdict check at fetch time and again at write time (a run that starts before a review
+and writes after it), and ``_fetch_media`` paging past PostgREST's 1,000-row cap.
 """
 
 from __future__ import annotations
@@ -317,80 +317,6 @@ async def test_a_busy_deployment_refuses_a_caller_that_will_not_wait(monkeypatch
         with pytest.raises(PipelineBusyError):
             await run_pipeline(DEP, [PipelineStepType.MEDIA_PREP], wait=False)
     assert (await run_pipeline(DEP, [PipelineStepType.MEDIA_PREP], wait=False)).total_media == 1
-
-
-class _FakeRedis:
-    """Just enough of redis.asyncio for ``locks``: SET NX semantics on a dict shared by "processes"."""
-
-    def __init__(self, held, fail=False):
-        self.held, self.fail, self.closed, self.renewed = held, fail, 0, 0
-
-    def lock(self, name, timeout, sleep, blocking, blocking_timeout):
-        client = self
-
-        class _Lock:
-            async def acquire(self):
-                if client.fail:
-                    raise ConnectionError("redis down")
-                while name in client.held:
-                    if not blocking:
-                        return False
-                    await asyncio.sleep(0.01)
-                client.held[name] = self
-                return True
-
-            async def reacquire(self):
-                client.renewed += 1
-
-            async def release(self):
-                client.held.pop(name)
-
-        return _Lock()
-
-    async def aclose(self):
-        self.closed += 1
-
-
-async def test_the_redis_lock_excludes_another_process(monkeypatch):
-    held = {"ww:lock:" + deployment_lock_name(DEP): "the ARQ worker"}
-    clients: list = []
-    monkeypatch.setattr(locks, "_redis_client", lambda: clients.append(_FakeRedis(held)) or clients[-1])
-    monkeypatch.setattr(pipeline, "create_service_client", lambda: _Db([_media(1)]))
-    calls: list = []
-    monkeypatch.setattr(pipeline, "get_step", lambda t: _RecordingStep(t, calls=calls))
-
-    # This process holds nothing, so only Redis can say no.
-    with pytest.raises(PipelineBusyError):
-        await run_pipeline(DEP, [PipelineStepType.MEDIA_PREP], wait=False)
-
-    waiting = asyncio.create_task(run_pipeline(DEP, [PipelineStepType.MEDIA_PREP]))
-    await asyncio.sleep(0.05)
-    assert calls == []  # still waiting for the other process
-    held.clear()
-    assert (await waiting).total_media == 1
-    assert held == {} and all(c.closed for c in clients)
-
-
-async def test_redis_down_falls_back_to_the_in_process_lock(monkeypatch):
-    monkeypatch.setattr(locks, "_redis_client", lambda: _FakeRedis({}, fail=True))
-    monkeypatch.setattr(pipeline, "create_service_client", lambda: _Db([_media(1)]))
-    monkeypatch.setattr(pipeline, "get_step", lambda t: _RecordingStep(t))
-
-    with capture_logs() as logs:
-        result = await run_pipeline(DEP, [PipelineStepType.MEDIA_PREP])
-
-    assert result.total_media == 1
-    assert any(e["event"] == "redis_lock_unavailable" for e in logs)
-
-
-async def test_the_redis_lock_is_renewed_while_held(monkeypatch):
-    client = _FakeRedis({})
-    monkeypatch.setattr(locks, "_redis_client", lambda: client)
-
-    async with locks.exclusive("x", ttl_seconds=0.03):
-        await asyncio.sleep(0.05)
-
-    assert client.renewed >= 2 and client.held == {}
 
 
 # ── Part 1: coalescing the upload's AI jobs ──────────────────────────

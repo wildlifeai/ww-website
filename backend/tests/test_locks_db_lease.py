@@ -1,6 +1,6 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The database lease behind ``services.locks`` when no Redis is configured (#323).
+"""The database lease behind ``services.locks`` (#323).
 
 The fake below models what the lease relies on in Postgres: the ``api_jobs`` primary key
 admits one row per id, and each PostgREST request is one statement that checks its filters
@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from unittest.mock import MagicMock
 
 import pytest
 from postgrest.exceptions import APIError
@@ -236,25 +235,6 @@ async def test_the_database_down_falls_back_to_the_in_process_lock(db):
             ran = True
     assert ran
     assert any(e["event"] == "db_lock_unavailable" for e in logs)
-
-
-async def test_redis_stays_first_when_configured(db, monkeypatch):
-    client = MagicMock()
-    lock = MagicMock()
-    client.lock.return_value = lock
-
-    async def acquire():
-        return True
-
-    async def done(*_a):
-        return None
-
-    lock.acquire, lock.release, lock.reacquire, client.aclose = acquire, done, done, done
-    monkeypatch.setattr(locks, "_redis_client", lambda: client)
-
-    async with locks.exclusive("x"):
-        pass
-    assert client.lock.called and db.statements == []
 
 
 def test_lease_ids_are_stable_and_never_a_job_id():

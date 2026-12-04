@@ -55,7 +55,7 @@ class EventType(str, Enum):
 class ProgressEvent(BaseModel):
     """A single structured event emitted by the worker.
 
-    Stored in a separate Redis list (``job:{id}:events``) to avoid
+    Stored in a separate list (``job:{id}:events``) to avoid
     bloating the main job key.  The ``seq`` field is a monotonic counter
     per job — the frontend uses it to safely consume events even when
     the list is trimmed.

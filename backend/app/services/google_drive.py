@@ -120,11 +120,7 @@ _TRANSIENT_HTTP = {429, 500, 502, 503, 504}
 
 
 class GoogleDriveService:
-    """Stateless Google Drive API wrapper.
-
-    All folder-ID lookups go through Redis cache first; only falls back
-    to a Drive API ``files.list`` query on cache miss.
-    """
+    """Stateless Google Drive API wrapper: folder lookups are Drive ``files.list`` queries."""
 
     def __init__(self):
         creds = self._load_credentials()
@@ -162,37 +158,6 @@ class GoogleDriveService:
             info = json.loads(path.read_text(encoding="utf-8"))
 
         return service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
-
-    # ── Redis cache helpers ──────────────────────────────────────
-
-    @staticmethod
-    async def _get_cached_folder(cache_key: str) -> Optional[str]:
-        """Try to read a folder ID from Redis. Returns None on miss / error."""
-        if not settings.REDIS_URL:
-            return None
-        try:
-            import redis.asyncio as aioredis
-
-            r = aioredis.from_url(settings.REDIS_URL, socket_connect_timeout=2)
-            value = await r.get(cache_key)
-            await r.close()
-            return value.decode("utf-8") if value else None
-        except Exception:
-            return None
-
-    @staticmethod
-    async def _set_cached_folder(cache_key: str, folder_id: str) -> None:
-        """Store a folder ID in Redis with 24h TTL."""
-        if not settings.REDIS_URL:
-            return
-        try:
-            import redis.asyncio as aioredis
-
-            r = aioredis.from_url(settings.REDIS_URL, socket_connect_timeout=2)
-            await r.set(cache_key, folder_id, ex=86400)
-            await r.close()
-        except Exception:
-            pass  # cache miss is fine — next call will re-query Drive
 
     # ── Folder management ────────────────────────────────────────
 
@@ -268,24 +233,16 @@ class GoogleDriveService:
         if body:
             self._service.files().update(fileId=folder_id, body=body, supportsAllDrives=True).execute()
 
-    async def ensure_folder(self, parent_id: str, name: str, cache_key: Optional[str] = None) -> str:
-        """Find or create a folder, with optional Redis caching.
+    async def ensure_folder(self, parent_id: str, name: str) -> str:
+        """Find or create a folder.
 
         This is run in a thread pool because the Drive SDK is synchronous.
         """
-        if cache_key:
-            cached = await self._get_cached_folder(cache_key)
-            if cached:
-                return cached
-
         async with self._api_lock:
             folder_id = await asyncio.to_thread(self._find_folder, parent_id, name)
             if not folder_id:
                 folder_id = await asyncio.to_thread(self._create_folder, parent_id, name)
                 logger.info("drive_folder_created", name=name, folder_id=folder_id)
-
-        if cache_key:
-            await self._set_cached_folder(cache_key, folder_id)
 
         return folder_id
 
@@ -306,8 +263,8 @@ class GoogleDriveService:
            name change made a second folder appear for the same deployment.
         4. Otherwise created, tagged with the deployment id.
 
-        No Redis cache here (unlike :meth:`ensure_folder`): resolving through
-        Drive once per job is what keeps the rename-on-end behaviour working.
+        Resolved through Drive once per job (memoised for the job only), which is what keeps
+        the rename-on-end behaviour working.
         """
         memoised = self._dep_folder_memo.get(deployment_id)
         if memoised:
@@ -525,11 +482,7 @@ class GoogleDriveService:
                     # 1. Ensure project folder
                     # Use preprocessed name if available, else fall back to slug
                     project_folder_name = file_info.get("_project_folder") or f"{slugify(project['name'])}_{project['id'][:8]}"
-                    project_folder_id = await self.ensure_folder(
-                        root_folder_id,
-                        project_folder_name,
-                        cache_key=f"drive:project:{project['id']}",
-                    )
+                    project_folder_id = await self.ensure_folder(root_folder_id, project_folder_name)
                     pf_key = f"project:{project['id']}"
                     if pf_key not in seen_folders:
                         seen_folders.add(pf_key)

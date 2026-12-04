@@ -5,7 +5,7 @@
 Orchestrates: validate ZIP → extract tflite + labels → convert via Vela →
 upload TFL + TXT to Supabase Storage → register in DB.
 
-Reusable by both the API handler (sync for small ops) and the ARQ worker.
+Reusable by both the API handler (sync for small ops) and the async job.
 """
 
 import asyncio

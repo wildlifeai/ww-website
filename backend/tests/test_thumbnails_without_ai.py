@@ -20,7 +20,7 @@ STEPS = [PipelineStepType.MEDIA_PREP, PipelineStepType.SPECIESNET]
 @pytest.mark.parametrize(
     "deps, steps, run_ai, route, expected",
     [
-        ([DEP], STEPS, True, "arq", False),  # the AI runs at once on the worker, and makes them first
+        ([DEP], STEPS, True, "local", False),  # the AI job runs at once in this process, and makes them first
         ([DEP], STEPS, True, None, False),  # the AI ran in the upload job itself
         ([DEP], STEPS, True, "batch", True),  # the AI waits for the next GPU run (AWS): hours away
         ([DEP], STEPS, False, None, True),  # "Run AI" off on the upload

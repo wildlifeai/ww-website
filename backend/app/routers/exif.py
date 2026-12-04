@@ -7,7 +7,7 @@ Frontend uses exifr browser-side by default; this is the server-side fallback
 for custom firmware EXIF tags.
 
 When Google Drive upload is enabled, images are also persisted to Supabase
-Storage and an async ARQ job is enqueued to copy them to Drive.
+Storage and an async job is enqueued to copy them to Drive.
 
 Supports folder uploads: if the frontend sends a ``paths`` form field with
 relative paths (e.g. ``MEDIA/655BC4E5/IMAGES.000/9DB650A0.JPG``), the router
@@ -624,7 +624,7 @@ async def _enqueue_drive_upload(
             "blocked_deployments": blocked_list,
         }
 
-    # ── Enqueue ARQ job ──────────────────────────────────────────
+    # ── Enqueue the job ──────────────────────────────────────────
     job_id = await create_job(
         user_id=user_id,
         kind="upload",

@@ -51,7 +51,7 @@ Two house rules an agent must follow here:
 ## Tech Stack
 
 - **Frontend**: React 19 + TypeScript + Vite 8, React Router 7, TanStack Query 5
-- **Backend**: FastAPI (Python 3.11+); async jobs on Lambda with REANNZ GPU batches on AWS, in-process locally, on an ARQ GPU worker on the Azure rollback
+- **Backend**: FastAPI (Python 3.11+); async jobs on Lambda with REANNZ GPU batches on AWS, in-process locally
 - **Database / Auth / Storage**: Supabase (PostgreSQL + RLS, Auth, Storage)
 - **AI**: SpeciesNet ensemble (detector + species classifier); DINOv3 "Wildlife Brain" embeddings → HDBSCAN clustering → active-learning review
 - **Charts / Maps**: Vega-Lite (`vega-embed`), Leaflet (`react-leaflet`)
@@ -230,7 +230,7 @@ Set `VITE_API_BASE_URL` to your production backend URL at build time. Full hosti
 [Deployment Guide](./documentation/resources/deployment-guide.md).
 
 > 💬 **Ask the agent:** "The pipeline is not annotating anything. Check the feature flags
-> in `/ww/<env>/` on AWS, or on the API and the ARQ worker on Azure, before anything else."
+> in `/ww/<env>/` on AWS, or in the `.env` locally, before anything else."
 
 ## Running the AI/ML pipeline locally
 

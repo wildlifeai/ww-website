@@ -124,7 +124,7 @@ routers/   → thin HTTP controllers: validate input, delegate, shape ApiRespons
 domain/    → pure business logic, NO FastAPI/HTTP imports (unit-testable)
 services/  → infrastructure adapters (Supabase, Azure, S3, Drive, Lambda, SSM, Vela, SpeciesNet, http)
 schemas/   → Pydantic request/response models
-jobs/      → async job system (definitions, dispatch, runner, store, ARQ worker, the REANNZ batch's ingest)
+jobs/      → async job system (definitions, dispatch, runner, store, the REANNZ batch's ingest)
 middleware/→ request id, structured logging, rate limiting, CORS
 registries/→ static config (camera configs, model + embedding registries)
 ```

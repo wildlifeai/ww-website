@@ -5,7 +5,7 @@
 ``POST /api/inat/sync`` starts ``sync_inat_job`` and answers with its id. Up to 200
 observations, each an update and a few reads and writes, can outrun API Gateway's 30 s on AWS,
 so the work runs on the ``cpu`` function there (``WORKER_BACKEND=lambda``) and in the API
-process otherwise (``dispatch.IN_PROCESS_JOBS``), never on the GPU worker. The sync reads
+process otherwise, never on the GPU batch. The sync reads
 iNaturalist's public API only, so the job carries the user's id and no token. The job lists
 leave it out (``store.UNLISTED_KINDS``): it runs at each sign-in, and Settings follows it by id.
 """

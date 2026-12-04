@@ -32,10 +32,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 
 # --- ML stage (deps + heavy ML, then the app; GPU at runtime) ---
-# The ML stack the gpu stage runs, and docker-compose's opt-in embedding-worker; no command of
-# its own. The app is copied last, so a code change rebuilds only that small layer: with the
-# build cache in deploy-aws.yml, the torch and CUDA layers keep their digests and the cluster,
-# which caches layers by digest (cluster/reannz/ww_pull.sl), downloads them once (#624).
+# The ML stack the gpu stage runs; no command of its own. The app is copied last, so a code
+# change rebuilds only that small layer: with the build cache in deploy-aws.yml, the torch and
+# CUDA layers keep their digests and the cluster, which caches layers by digest
+# (cluster/reannz/ww_pull.sl), downloads them once (#624).
 FROM deps AS ml
 # requirements-ml.txt includes requirements-lambda.txt (-r), so both files are copied.
 COPY requirements-ml.txt requirements-lambda.txt ./
