@@ -13,10 +13,9 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       # Security
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://wildlifewatcher.ai,http://localhost:5173}
-      # Google Drive
-      - GOOGLE_DRIVE_ENABLED=${GOOGLE_DRIVE_ENABLED:-false}
-      - GOOGLE_DRIVE_FOLDER_ID=${GOOGLE_DRIVE_FOLDER_ID:-}
+      # Google Drive, read only: originals still at a gdrive:// path, until #586
       - GOOGLE_SERVICE_ACCOUNT_JSON=${GOOGLE_SERVICE_ACCOUNT_JSON:-}
+      # The largest photo an upload archives, in MB (renamed in #564's C5)
       - GOOGLE_DRIVE_MAX_FILE_SIZE_MB=${GOOGLE_DRIVE_MAX_FILE_SIZE_MB:-50}
       # BMP ingest (raw device frames → JPEG in-pipeline); on for the quality trial
       - FF_BMP_INGEST_ENABLED=${FF_BMP_INGEST_ENABLED:-true}
@@ -26,9 +25,10 @@ services:
       - INAT_CLIENT_ID=${INAT_CLIENT_ID:-}
       - INAT_CLIENT_SECRET=${INAT_CLIENT_SECRET:-}
       # AWS + REANNZ batch (2026-10_aws-reannz-migration). The object store is a directory in
-      # the container (local). Originals: ARCHIVE_BACKEND and S3_* are not passed (#435), so the
-      # archive is Drive, off unless GOOGLE_DRIVE_ENABLED. Once #564's C4 removes Drive, the
-      # archive is S3 whenever S3_BUCKET is set: list it and AWS credentials here to keep originals.
+      # the container (local). Originals are archived to S3 whenever S3_BUCKET is set, and S3_*
+      # are not passed (#435), so a compose stack has no archive: an upload is parsed, then
+      # answers drive_upload "server_disabled" and stores nothing. To keep originals, list
+      # S3_BUCKET, S3_REGION and AWS credentials here.
       - OBJECT_STORE_BACKEND=${OBJECT_STORE_BACKEND:-local}
       - LOCAL_OBJECT_STORE_DIR=${LOCAL_OBJECT_STORE_DIR:-}
       - WORKER_BACKEND=${WORKER_BACKEND:-local}

@@ -176,7 +176,6 @@ def importing(monkeypatch, local_store, jobs):
     archive = _Archive()
     monkeypatch.setattr(camtrapdp_import, "create_service_client", lambda: db)
     monkeypatch.setattr(object_store, "archive_service", lambda: archive)
-    monkeypatch.setattr(settings, "ARCHIVE_BACKEND", "s3")
     monkeypatch.setattr(settings, "S3_BUCKET", "bucket")
     monkeypatch.setattr("app.jobs.definitions.build_pipeline_steps", lambda: [])
     inat = AsyncMock(return_value={"scientific_name": "Rattus rattus", "inat_taxon_id": 44576})

@@ -146,14 +146,14 @@ with each reset; what to redo is in
 ## The shared Supabase service client is one HTTP/2 connection
 
 `create_service_client()` returns a process-wide cached client (see
-`services/supabase_client.py`). A request handler and a background job (the Drive upload job
-runs in-process on the dev image) share that connection. When the server drops it, both see
+`services/supabase_client.py`). A request handler and a background job (the upload job, which archives the
+originals, runs in-process on the dev image) share that connection. When the server drops it, both see
 `ConnectionTerminated` at once. On 2026-09-05 that cost an upload batch its Drive job while the
 request still returned 200. On Lambda the server closes it while the environment sits frozen, so
 the first request after a pause fails with `Server disconnected` (AWS dev, 2026-11-20: 17 job
 status writes skipped in one upload test). Callers that can safely repeat a call catch
 `is_dropped_connection(exc)` (`services/supabase_client.py`), call `reset_service_client()` and
-retry once, as the Drive job enqueue (`routers/exif.py`), the job store's reads and writes
+retry once, as the upload job enqueue (`routers/exif.py`), the job store's reads and writes
 (`jobs/store.py`) and the rendition uploads (`services/storage.py`, #641) do. Do the same for any new call that runs beside a background job or on
 Lambda, and never let a transport error surface as a silent success. A call waits up to
 postgrest's 120 s, so a stalled Supabase holds a request until API Gateway cuts it at 30 s: a caller that

@@ -52,9 +52,8 @@ def _body(data: bytes) -> StreamingBody:
 # ── defaults ─────────────────────────────────────────────────────────
 
 
-def test_defaults_are_local_with_the_drive_archive():
+def test_defaults_are_local():
     assert settings.OBJECT_STORE_BACKEND == "local"
-    assert settings.ARCHIVE_BACKEND == "gdrive"
     assert settings.WORKER_BACKEND == "local"
 
 
@@ -64,8 +63,6 @@ def test_configured_flags_follow_the_backend(monkeypatch):
     assert settings.object_store_configured is False
     monkeypatch.setattr(settings, "S3_BUCKET", "b")
     assert settings.object_store_configured is True
-    monkeypatch.setattr(settings, "ARCHIVE_BACKEND", "s3")
-    monkeypatch.setattr(settings, "GOOGLE_DRIVE_ENABLED", False)
     assert settings.archive_enabled is True
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
     assert settings.object_store_configured is True
@@ -81,8 +78,7 @@ def test_parse_s3_path_with_and_without_scheme():
         object_store.parse_s3_path("s3://bucket-only")
 
 
-def test_archived_path_prefers_the_s3_path():
-    assert object_store.archived_path({"file_id": "abc"}) == "gdrive://abc"
+def test_archived_path_is_the_s3_path():
     assert object_store.archived_path({"file_id": "k", "file_path": "s3://b/k"}) == "s3://b/k"
 
 
@@ -144,7 +140,7 @@ def test_presign_post_caps_the_size(s3):
 
 
 async def test_s3_archive_puts_new_files_and_skips_existing(s3):
-    from app.services.google_drive import compute_file_hash
+    from app.services.archive_names import compute_file_hash
 
     project, deployment = {"id": "p1", "name": "P"}, {"id": "d1"}
     h_new, h_old = compute_file_hash(b"new", "d1"), compute_file_hash(b"old", "d1")
@@ -191,8 +187,11 @@ async def test_s3_archive_counts_a_photo_without_a_deployment_as_failed(s3):
     assert stats["failed"] == 1 and stats["files"] == []
 
 
-def test_archive_service_follows_the_setting(monkeypatch):
-    monkeypatch.setattr(settings, "ARCHIVE_BACKEND", "s3")
+def test_archive_is_s3_and_needs_a_bucket(monkeypatch):
+    monkeypatch.setattr(settings, "S3_BUCKET", "")
+    assert settings.archive_enabled is False
+    monkeypatch.setattr(settings, "S3_BUCKET", "b")
+    assert settings.archive_enabled is True
     assert isinstance(object_store.archive_service(), object_store.S3Archive)
 
 

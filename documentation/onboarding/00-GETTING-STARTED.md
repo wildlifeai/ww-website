@@ -14,8 +14,8 @@ FastAPI ──▶ upload buffer (S3) ──▶ async job ──▶ originals (S3
 A local backend started with the `.env` from `scripts/fetch-env.sh` buffers uploads in a local
 directory, runs its jobs in its own process with the AI switched off, and stores originals in the
 dev bucket ([below](#1-clone-and-configure-environment)). Without that `.env`, uploads still buffer
-in a local directory, and originals go to Google Drive, off unless `GOOGLE_DRIVE_ENABLED`, until
-[#564](https://github.com/wildlifeai/ww-website/issues/564) removes it.
+in a local directory, and with no `S3_BUCKET` they are parsed only: no original is stored and no
+media row written.
 
 - The **frontend** reads/writes most data **directly from Supabase** (scoped by RLS) and calls the
   **backend** only for work the browser can't do: EXIF parsing, storing uploaded originals, model
@@ -50,8 +50,7 @@ values among them), and then a block of local overrides the script writes
 of the same name (the script names each one it replaced):
 
 - Uploads buffer in a local directory (`OBJECT_STORE_BACKEND=local`), jobs run in the API process
-  (`WORKER_BACKEND=local`), and originals go to the dev bucket (`ARCHIVE_BACKEND=s3`,
-  `S3_BUCKET`, `S3_REGION`). The backend reaches that bucket with your AWS sign-in, so start it
+  (`WORKER_BACKEND=local`), and originals go to the dev bucket (`S3_BUCKET`, `S3_REGION`). The backend reaches that bucket with your AWS sign-in, so start it
   with `AWS_PROFILE=ww-dev` set in its shell (PowerShell: `$env:AWS_PROFILE = 'ww-dev'`); without
   it an upload's job fails.
 - The AI is off: every flag that starts a model run is `false` (the pipeline steps, model
@@ -84,7 +83,7 @@ Missing **required** values make the backend refuse to start.
 |----------|---------|-------------|
 | `VITE_API_BASE_URL` | `http://localhost:8000` | Backend URL the frontend calls |
 | `ALLOWED_ORIGINS` | `…,http://localhost:5173` | CORS origins (comma-separated) |
-| `GOOGLE_DRIVE_ENABLED` | `false` | Async upload of analysed images to Drive |
+| `S3_BUCKET` | _(empty)_ | The bucket uploaded originals archive to; empty means uploads are parsed only |
 | `OBJECT_STORE_BACKEND` | `local` | Where uploads buffer and the CamtrapDP export ZIPs go: `local` (a directory) or `s3` (`S3_BUCKET`, as on AWS) |
 | `SENTRY_DSN` / `LOG_LEVEL` | _/ `info`_ | Error tracking / lowest log level printed (`debug`, `info`, `warning`, `error`) |
 

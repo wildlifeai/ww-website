@@ -497,7 +497,7 @@ def import_package(
 
     # ── 4. Insert media (bulk, chunked) ──────────────────────────────────
     media_id_map: dict[str, str] = {}  # camtrapDP mediaID → ww UUID
-    # Map ww_media_id → ww_dep_id for Drive upload URL backfill
+    # Map ww_media_id → ww_dep_id for the archived path backfill
     media_dep_map: dict[str, str] = {}
     media_inserted = 0
     # IDs that actually landed in the DB — only these may receive a blank
@@ -525,7 +525,7 @@ def import_package(
 
         # ── Classify filePath ──────────────────────────────────────────
         # Case 1: public URL → store as-is, no upload needed
-        # Case 2: relative path found in zip → queue for Google Drive upload
+        # Case 2: relative path found in zip → queue for the archive (S3)
         # Case 3: relative path NOT in zip → store path as-is (external reference)
         stored_path = file_path  # what goes into the DB for now
         if file_path and not file_path.startswith(("http://", "https://")):
@@ -548,7 +548,7 @@ def import_package(
                         project_name=project_title,
                     )
                 )
-                # stored_path will be updated by the router after Drive upload
+                # stored_path is patched to the archived path after the archive stores it
                 # For now leave as the relative path; router patches it afterward
 
         row = {

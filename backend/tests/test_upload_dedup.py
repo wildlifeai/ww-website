@@ -55,11 +55,11 @@ class _Client:
 
 
 def _row(i: int, dep: str = DEP, hashed: bool = True, **extra) -> dict:
-    return {"deployment_id": dep, "file_hash": f"{i:064x}" if hashed else None, "file_path": f"gdrive://f{i}", **extra}
+    return {"deployment_id": dep, "file_hash": f"{i:064x}" if hashed else None, "file_path": f"s3://b/originals/f{i}", **extra}
 
 
 def _upload(i: int, dep: str = DEP, file_hash: str | None = None) -> dict:
-    return {"deployment_id": dep, "file_id": f"f{i}", "file_hash": file_hash or f"{i:064x}"}
+    return {"deployment_id": dep, "file_id": f"f{i}", "file_path": f"s3://b/originals/f{i}", "file_hash": file_hash or f"{i:064x}"}
 
 
 def test_a_reupload_past_the_first_1000_rows_is_not_registered_again():

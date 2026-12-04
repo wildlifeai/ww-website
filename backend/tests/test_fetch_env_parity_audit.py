@@ -242,13 +242,13 @@ def test_a_backend_reading_the_written_env_can_store_an_upload(aws, tmp_path, mo
     and archive to the dev bucket: the upload route stores photos instead of server_disabled."""
     from app.config import Settings
 
-    for name in (*ssm_env.LOCAL_OVERRIDES, "GOOGLE_DRIVE_ENABLED"):
+    for name in ssm_env.LOCAL_OVERRIDES:
         monkeypatch.delenv(name, raising=False)
     dest = tmp_path / ".env"
     ssm_env.fetch_env(dest, "ww-dev", "ap-southeast-6")
     local = Settings(_env_file=dest)
     assert local.object_store_configured and local.archive_enabled and not local.gpu_offload_configured
-    assert (local.OBJECT_STORE_BACKEND, local.ARCHIVE_BACKEND, local.WORKER_BACKEND) == ("local", "s3", "local")
+    assert (local.OBJECT_STORE_BACKEND, local.WORKER_BACKEND) == ("local", "local")
     assert (local.S3_BUCKET, local.S3_REGION) == ("wildlifewatcher-dev-media", "ap-southeast-6")
     assert not any(getattr(local, flag) for flag in ssm_env.LOCAL_AI_OFF)
 

@@ -245,7 +245,10 @@ async def test_a_drive_error_keeps_its_wording(upload, monkeypatch):
 @pytest.fixture
 def stored(monkeypatch):
     """Two archived photos that get media rows; returns (files, batches handed to make_batch_thumbnails)."""
-    files = [{"deployment_id": DEP, "file_id": f"f{i}", "filename": f"{i}.jpg", "timestamp": f"2026:12:0{i + 1} 12:00:00"} for i in range(2)]
+    files = [
+        {"deployment_id": DEP, "file_id": f"f{i}", "file_path": f"s3://b/f{i}", "filename": f"{i}.jpg", "timestamp": f"2026:12:0{i + 1} 12:00:00"}
+        for i in range(2)
+    ]
     batches: list[list[dict]] = []
 
     async def make(_job_id, rows):
@@ -271,7 +274,7 @@ async def test_a_batch_left_for_the_gpu_run_makes_the_thumbnails_of_its_own_rows
     files, batches = stored
     await upload(stored=files)
     assert [[(r["file_path"], r["timestamp"]) for r in rows] for rows in batches] == [
-        [("gdrive://f0", "2026-12-01T12:00:00"), ("gdrive://f1", "2026-12-02T12:00:00")]
+        [("s3://b/f0", "2026-12-01T12:00:00"), ("s3://b/f1", "2026-12-02T12:00:00")]
     ]
 
 

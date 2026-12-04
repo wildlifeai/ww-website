@@ -23,7 +23,7 @@ from app.domain import drive_archive, media_resolver
 from app.jobs import drive_archive as job
 from app.schemas.job import JobStatus
 from app.services import object_store
-from app.services.google_drive import compute_file_hash
+from app.services.archive_names import compute_file_hash
 from tests.fake_postgrest import FakeDB
 
 BUCKET = "ww-test-media"

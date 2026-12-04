@@ -537,7 +537,7 @@ async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: d
 
     logger.info("job_start", job_type="export_camtrapdp_originals", job_id=job_id)
     if not settings.object_store_configured:
-        # Refuse before reading every original from Drive, not at the end.
+        # Refuse before reading every original from the archive, not at the end.
         await update_job(job_id, status=JobStatus.FAILED, error="This server has no storage for exports. Try again later.")
         logger.error(
             "job_failed",
@@ -722,7 +722,7 @@ _DEDUP_CHUNK = 50
 
 
 def unregistered_uploads(svc, candidates: list[dict]) -> list[dict]:
-    """The uploaded files with no media row yet in their deployment, by file_hash or gdrive:// path.
+    """The uploaded files with no media row yet in their deployment, by file_hash or archived path.
 
     A photo that appears twice in the batch is kept once, at its first occurrence.
     """
@@ -744,7 +744,7 @@ def unregistered_uploads(svc, candidates: list[dict]) -> list[dict]:
 def existing_media_keys(svc, candidates: list[dict]) -> set[tuple[str, str]]:
     """Return the ("hash", file_hash) and ("path", file_path) keys the candidates already have.
 
-    Looks up only the candidates' own hashes and gdrive:// paths, per deployment and in chunks,
+    Looks up only the candidates' own hashes and archived paths, per deployment and in chunks,
     so the read stays small however many photos the deployment holds. A full read of the
     deployment stopped at PostgREST's 1,000-row cap and let re-uploads duplicate (#317).
     Soft-deleted rows count, as they always have. A failed lookup skips that chunk's dedup.
@@ -1046,7 +1046,7 @@ async def annotate_deployments_job(
 
 
 async def upload_drive_images_job(job_id: str, payload: dict):
-    """Archive the uploaded originals: to S3 on AWS, to Google Drive on a local backend or the Azure rollback.
+    """Archive the uploaded originals to S3 (``S3_BUCKET``) and register their media rows.
 
     Emits structured ``ProgressEvent``\\s throughout so the frontend can
     render deterministic progress (no string parsing).  Runs through
@@ -1220,7 +1220,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             )
             return
 
-        # ── Phase 1.5: PREPROCESS (rename files, build folder names) ──
+        # ── Phase 1.5: PREPROCESS (name files by capture time) ──
         try:
             from app.domain.photo_preprocessing import preprocess_file_batch
 
@@ -1236,11 +1236,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 deployment = group[0].get("deployment", {})
                 project = group[0].get("project", {})
                 if project and deployment:
-                    dep_folder, proj_folder, group = preprocess_file_batch(group, deployment, project)
-                    # Stamp folder names onto every file in this group
-                    for f in group:
-                        f["_deployment_folder"] = dep_folder
-                        f["_project_folder"] = proj_folder
+                    group = preprocess_file_batch(group, deployment)
                 preprocessed_files.extend(group)
 
             files_with_bytes = preprocessed_files
@@ -1281,7 +1277,6 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             action,
             *,
             filename="",
-            folder_name="",
             index=0,
             total=0,
             error="",
@@ -1289,16 +1284,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             nonlocal drive_completed, last_event_ts
             last_event_ts = time.monotonic()
 
-            if action == "folder_created":
-                await emit_event(
-                    job_id,
-                    ProgressEvent(
-                        type=EventType.FOLDER_CREATED,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
-                        message=f'📁 Created folder "{folder_name}" in Google Drive',
-                    ),
-                )
-            elif action == "uploaded":
+            if action == "uploaded":
                 drive_completed = index
                 await update_summary(job_id, uploaded_inc=1)
                 progress = 0.20 + (0.25 * (index / total))
@@ -1368,10 +1354,10 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         await complete_phase(job_id, ProgressPhase.DRIVE_UPLOAD)
 
         # ── Register uploaded images as media rows ───────────
-        # Without this the images live in Google Drive but never appear in the
+        # Without this the images live in the archive but never appear in the
         # Annotations grid (which queries the `media` table) and the AI pipeline
         # has nothing to run on. One row per newly-uploaded file, pointing at the
-        # Drive object via gdrive:// so the media resolver can serve thumbnails.
+        # archived original's s3:// path so the media resolver can serve thumbnails.
         import uuid as _uuid
 
         from app.services.supabase_client import create_service_client
@@ -1382,10 +1368,10 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         svc = create_service_client()
 
         # ── Guard 1: dedup. Skip files that already have a media row, by file_hash
-        # (the schema's dedup key) OR by gdrive:// path (covers rows lacking a hash,
-        # e.g. back-filled). Because upload_file now returns Drive-skipped duplicates
-        # too, this also *back-fills* a media row for an image that's in Drive but has
-        # no DB row yet — so re-upload is self-healing instead of stranding images.
+        # (the schema's dedup key) OR by archived path (covers rows lacking a hash,
+        # e.g. back-filled). The archive returns the files it skipped as already there
+        # too, so this also back-fills a media row for an original that is archived but
+        # has no row yet: a re-upload heals instead of stranding images.
         media_rows = [
             {
                 "id": str(_uuid.uuid4()),
@@ -1501,7 +1487,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         await update_job(job_id, progress=0.50)
         await complete_phase(job_id, ProgressPhase.CLEANUP)
 
-        # ── Phase 4: AI PIPELINE (auto-run once per deployment after Drive sync) ─
+        # ── Phase 4: AI PIPELINE (auto-run once per deployment after the archive) ─
         # Imports deferred to keep the top-level module lightweight.
         from app.config import settings  # noqa: PLC0415
         from app.domain.pipeline import run_pipeline  # noqa: PLC0415
@@ -1522,7 +1508,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         # so this single inline run includes SpeciesNet/BioCLIP/etc. when enabled.
         _steps = build_pipeline_steps()
         # User opt-out from the upload UI (run_ai=false) → skip AI/Brain; the upload +
-        # Drive archival still complete. Default true preserves the auto-annotate behaviour.
+        # archive still complete. Default true preserves the auto-annotate behaviour.
         _run_ai = payload.get("run_ai", True)
         if _dep_ids and _steps and not _run_ai:
             logger.info("ai_pipeline_skipped_by_request", job_id=job_id, deployments=len(_dep_ids))
@@ -1683,7 +1669,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         if registered and upload_makes_thumbnails(_dep_ids, _steps, _run_ai, ai_queued[1] if ai_queued else None):
             await make_batch_thumbnails(job_id, registered)
 
-        # ── Final status (Drive sync + AI pipeline done) ──────────────────
+        # ── Final status (archive + AI pipeline done) ─────────────────────
         job_data = await get_job(job_id)
         summary = job_data.summary if job_data else None
         failed_count = summary.failed if summary else 0

@@ -1,32 +1,20 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Photo preprocessing — rename files and build Drive folder names.
+"""Photo preprocessing: name uploaded photos by when they were taken.
 
-Transforms raw SD card images into human-readable, ecologically meaningful
-names before uploading to Google Drive.
-
-Folder convention (canonical builder lives in ``services/google_drive.py``)::
-
-    <root>
-    ├── {project_name}_{project_id[:8]}
-    │   └── {YYYY-MM-DD}_{deployment_id[:8]}
-    │       ├── 20260113103000_01.jpg
-    │       └── 20260113103000_02.jpg   (second capture in same second)
-
-The deployment folder date is the deployment **end** date (start date while
-still active), so folders sort by when the deployment finished; the id
-suffix distinguishes deployments ended on the same day.
+Transforms raw SD card images into human-readable names before the upload job
+archives them, for example ``20260113103000_01.jpg`` and ``20260113103000_02.jpg``
+(a second capture in the same second). The name becomes ``media.file_name``;
+the archive's S3 key is the photo's hash (``services/object_store.py``).
 
 Filenames use **local time** derived from GPS coordinates via
 ``timezonefinder``.  Falls back to UTC when GPS is unavailable.
 """
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import structlog
-
-from app.services.google_drive import build_deployment_folder_name, slugify
 
 logger = structlog.get_logger()
 
@@ -152,14 +140,12 @@ def build_photo_filename(
 def preprocess_file_batch(
     files: List[Dict[str, Any]],
     deployment: Dict[str, Any],
-    project: Dict[str, Any],
-) -> Tuple[str, str, List[Dict[str, Any]]]:
+) -> List[Dict[str, Any]]:
     """Preprocess a batch of files for one deployment.
 
     1. Sorts files by timestamp for deterministic sequence numbering.
     2. Assigns sequence numbers for same-second captures.
     3. Builds a ``drive_filename`` for each file.
-    4. Returns the computed deployment folder name and project folder name.
 
     Parameters
     ----------
@@ -167,15 +153,12 @@ def preprocess_file_batch(
         Each dict must have ``filename``, ``timestamp``, and optionally
         ``latitude``/``longitude`` from EXIF.
     deployment : dict
-        Must have ``deployment_start``, optionally ``deployment_end``,
-        ``location_name``, ``latitude``, ``longitude``.
-    project : dict
-        Must have ``name`` and ``id``.
+        Optionally ``latitude`` and ``longitude``, for a photo without its own GPS.
 
     Returns
     -------
-    (deployment_folder_name, project_folder_name, files)
-        Files are modified in-place with ``drive_filename`` added.
+    files
+        Modified in-place with ``drive_filename`` added.
     """
     dep_lat = deployment.get("latitude")
     dep_lon = deployment.get("longitude")
@@ -203,22 +186,6 @@ def preprocess_file_batch(
 
         f["drive_filename"] = build_photo_filename(ts, img_lat, img_lon, seq)
 
-    # Build folder names
-    dep_folder = build_deployment_folder_name(
-        deployment.get("deployment_start"),
-        deployment.get("deployment_end"),
-        deployment.get("id", "00000000"),
-    )
+    logger.info("photo_batch_preprocessed", file_count=len(files), deployment_id=deployment.get("id"))
 
-    proj_name = project.get("name", "unknown")
-    proj_id = project.get("id", "00000000")
-    project_folder = f"{slugify(proj_name)}_{proj_id[:8]}"
-
-    logger.info(
-        "photo_batch_preprocessed",
-        file_count=len(files),
-        deployment_folder=dep_folder,
-        project_folder=project_folder,
-    )
-
-    return dep_folder, project_folder, files
+    return files

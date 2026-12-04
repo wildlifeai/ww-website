@@ -295,7 +295,7 @@ async def test_build_export_calls_the_function_as_the_user(tmp_path, monkeypatch
 
 
 async def test_an_export_of_s3_originals_has_every_photo_in_media(tmp_path, monkeypatch):
-    """With ARCHIVE_BACKEND=s3 (AWS) originals are s3:// keys, and each one is read into media/ (#493)."""
+    """Originals archived to S3 are s3:// keys, and each one is read into media/ (#493)."""
     rows = _media_rows([(1, DEP_A, "jpg", True), (2, DEP_A, "jpg", False), (3, DEP_A, "png", True)])
     keys = {r["mediaID"]: f"s3://ww-test-media/originals/{PROJECT}/{DEP_A}/{r['mediaID']}.jpg" for r in rows}
     monkeypatch.setattr(fn, "download_package", _fake_function(rows, []))

@@ -38,12 +38,11 @@ REQUIRED = ("SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY")
 # Written by this script, never fetched, after the fetched settings and replacing any of the same
 # name. Storage: the dev functions get these from infra/aws/template.yaml, with Lambda values. A
 # backend on this machine buffers uploads in a local directory, runs its jobs in-process, and
-# archives originals to the dev bucket as cloud dev does, so the rows it writes to the shared dev
-# database point at photos every dev environment can read.
+# archives originals to the dev bucket (S3_BUCKET) as cloud dev does, so the rows it writes to the
+# shared dev database point at photos every dev environment can read.
 LOCAL_STORAGE: dict[str, str] = {
     "OBJECT_STORE_BACKEND": "local",
     "WORKER_BACKEND": "local",
-    "ARCHIVE_BACKEND": "s3",
     "S3_BUCKET": "wildlifewatcher-dev-media",
     "S3_REGION": REGION,
 }

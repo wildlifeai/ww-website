@@ -231,7 +231,7 @@ async def copy_row(row: dict[str, Any], project_id: str, drive: Drive, *, dry_ru
         return Outcome(FAILED, detail=f"read {len(data)} bytes, Drive says {size}")
     if md5 and digest != md5:
         return Outcome(FAILED, detail="the bytes read do not have Drive's MD5")
-    from app.services.google_drive import compute_file_hash
+    from app.services.archive_names import compute_file_hash
 
     file_hash = compute_file_hash(data, deployment_id)
     if known_hash and file_hash != known_hash:
