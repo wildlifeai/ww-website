@@ -88,7 +88,8 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, review, 
                 <Link to={`/umap/${brain.singleDeployment}`} title="2-D map of this deployment's photos by similarity" style={SMALL_BTN}>UMAP</Link>
               </>
             ) : (
-              <Link to={`/clusters/${brain.singleDeployment}`} title="Group this deployment's photos by similarity" style={SMALL_BTN}>Run Wildlife Brain</Link>
+              <Link to={`/clusters/${brain.singleDeployment}`} title="Groups are made automatically after the AI run: see why there are none yet"
+                style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>No groups yet</Link>
             )}
         </div>
       ) : (

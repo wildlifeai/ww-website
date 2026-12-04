@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Upload } from 'lucide-react'
-import { useClusters, useClusterLabels, useUmapCoords, useConfirmCluster, useUnconfirmCluster, useEmbedDeployment, useBulkReview } from '../hooks/useBrain'
+import { useClusters, useClusterLabels, useUmapCoords, useConfirmCluster, useUnconfirmCluster, useBulkReview } from '../hooks/useBrain'
 import type { ClusterAssignment, ClusterLabels } from '../hooks/useBrain'
 import { useMediaThumbs } from '../hooks/useMediaThumbs'
 import { useDeploymentProject } from '../hooks/useDeploymentProject'
@@ -14,7 +14,7 @@ import { showUndoToast } from '../components/common/undoToastBus'
 import { CLUSTERS_PER_PAGE, MEMBERS_PER_STEP, confirmedText, orderClusters, pageOf } from '../lib/clusterReview'
 import { confirmWarning } from '../lib/clusterLabels'
 import { inatBlocker, inatErrorNotice, inatPublishNotice, type CardNotice } from '../lib/inatPublish'
-import { canStartGrouping, groupingStatusText, pendingGrouping } from '../lib/batchWait'
+import { pendingGroups, whyNoGroups } from '../lib/batchWait'
 import type { JobStatusValue } from '../types/job'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -480,45 +480,23 @@ function ClusterPanel({
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// NoBrainRun: no clusters yet. Starts a run, and keeps saying so while one this
-// user started waits or runs, after a refresh too (#460)
+// NoGroupsYet: no clusters yet. The Wildlife Brain groups a deployment by itself after its AI
+// run (#572), and the nightly fill-in groups what an older run left (#652); this says which it
+// waits for, the visitor's own job included, after a refresh too (#460)
 // ─────────────────────────────────────────────────────────────────────────────
 
 // At module scope, so the jobs query key stays the same between renders.
 const RUNNING: JobStatusValue[] = ['queued', 'processing']
 
-function NoBrainRun({ deploymentId, canWrite }: { deploymentId?: string; canWrite: boolean }) {
-  const embed = useEmbedDeployment()
+function NoGroupsYet({ deploymentId, photos, crops }: { deploymentId?: string; photos: number | null; crops: number | null }) {
   const running = useJobHistory(RUNNING)
-  const pending = pendingGrouping(running.data?.pages.flatMap(p => p.jobs) ?? [], deploymentId)
-  const status = groupingStatusText(pending, embed.isSuccess ? embed.data?.job_id : undefined)
+  const why = whyNoGroups(pendingGroups(running.data?.pages.flatMap(p => p.jobs) ?? [], deploymentId), photos, crops)
 
   return (
     <div className="card" style={{ padding: '2rem', textAlign: 'center', maxWidth: 560, margin: '2rem auto' }}>
-      <h3 style={{ marginTop: 0 }}>No Wildlife Brain run yet</h3>
-      {canWrite ? (
-        <>
-          <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-            Run DINOv3 embedding and clustering on this deployment to group its photos for review.
-          </p>
-          <button
-            className="btn"
-            disabled={!canStartGrouping(deploymentId, embed.isPending, pending)}
-            onClick={() => deploymentId && embed.mutate(deploymentId)}
-            style={{ backgroundColor: 'var(--primary)' }}
-          >
-            {embed.isPending ? 'Queuing…' : 'Run Wildlife Brain'}
-          </button>
-        </>
-      ) : (
-        <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>This deployment has no clusters yet.</p>
-      )}
-      {status && <p style={{ color: 'var(--primary)', fontSize: '0.85rem' }}>{status}</p>}
-      {embed.isError && (
-        <p style={{ color: 'var(--error)', fontSize: '0.85rem' }}>
-          {embed.error instanceof Error ? embed.error.message : 'Failed to start Wildlife Brain.'}
-        </p>
-      )}
+      <h3 style={{ marginTop: 0 }}>No groups yet</h3>
+      <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>{why.text}</p>
+      {why.status && <p style={{ color: 'var(--primary)', fontSize: '0.85rem' }}>{why.status}</p>}
     </div>
   )
 }
@@ -574,7 +552,9 @@ export function ClusterReviewPage() {
     return <div style={{ padding: '2rem', color: 'var(--error)' }}>Could not load clusters: {errorText(clustersQ.error)}</div>
   }
 
-  if (!clustersQ.data?.embedding_run_id) return <NoBrainRun deploymentId={deployment_id} canWrite={canWrite} />
+  if (!clustersQ.data?.embedding_run_id) {
+    return <NoGroupsYet deploymentId={deployment_id} photos={clustersQ.data?.photos ?? null} crops={clustersQ.data?.crops ?? null} />
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', color: 'var(--text-color)' }}>

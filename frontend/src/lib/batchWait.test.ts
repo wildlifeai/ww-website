@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JobSummary } from '../types/job'
-import { batchWaitText, canStartGrouping, groupingStatusText, pendingGrouping, untilInWords, waitingWork, waitInWords } from './batchWait'
+import { batchWaitText, pendingGroups, untilInWords, waitingWork, waitInWords, whyNoGroups } from './batchWait'
 
 const DEP = 'd0000000-0000-4000-8000-000000000001'
 const OTHER = 'd0000000-0000-4000-8000-000000000002'
@@ -99,47 +99,49 @@ describe('waitInWords', () => {
   })
 })
 
-describe('pendingGrouping', () => {
-  it('finds the newest unfinished grouping job on the deployment', () => {
+describe('pendingGroups', () => {
+  it("finds the deployment's AI run first, then its newest grouping", () => {
     const newest = job({ job_id: 'newest', kind: 'embedding', deployment_ids: [OTHER, DEP] })
-    expect(pendingGrouping([newest, job({ job_id: 'older' })], DEP)?.job_id).toBe('newest')
-    expect(pendingGrouping([job({ status: 'processing', kind: 'ai_reprocess' })], DEP)).toBeDefined()
+    expect(pendingGroups([newest, job({ job_id: 'older' })], DEP)?.job_id).toBe('newest')
+    expect(pendingGroups([newest, job({ job_id: 'ai', kind: 'ai_pipeline' })], DEP)?.job_id).toBe('ai')
+    expect(pendingGroups([job({ status: 'processing', kind: 'ai_run' })], DEP)).toBeDefined()
+    expect(pendingGroups([job({ status: 'processing', kind: 'ai_reprocess' })], DEP)).toBeDefined()
   })
 
   it('ignores finished jobs, other kinds and other deployments', () => {
-    expect(pendingGrouping([job({ status: 'completed' }), job({ status: 'failed' })], DEP)).toBeUndefined()
-    expect(pendingGrouping([job({ kind: 'ai_pipeline' }), job({ kind: 'upload' })], DEP)).toBeUndefined()
-    expect(pendingGrouping([job({ deployment_ids: [OTHER] })], DEP)).toBeUndefined()
-    expect(pendingGrouping([job({})], undefined)).toBeUndefined()
+    expect(pendingGroups([job({ status: 'completed' }), job({ status: 'failed', kind: 'ai_pipeline' })], DEP)).toBeUndefined()
+    expect(pendingGroups([job({ kind: 'upload' }), job({ kind: 'media_prep' })], DEP)).toBeUndefined()
+    expect(pendingGroups([job({ deployment_ids: [OTHER] })], DEP)).toBeUndefined()
+    expect(pendingGroups([job({})], undefined)).toBeUndefined()
   })
 })
 
-describe('canStartGrouping', () => {
-  it('greys out Run while a run waits for the GPU batch, also after a refresh', () => {
-    const waiting = pendingGrouping([job({ batch_wait: WAIT })], DEP)
-    expect(canStartGrouping(DEP, false, waiting)).toBe(false)
+describe('whyNoGroups', () => {
+  it('says the groups follow the AI run, with its GPU wait', () => {
+    expect(whyNoGroups(job({ kind: 'ai_pipeline', batch_wait: WAIT }), 77, 0)).toEqual({
+      text: "Groups appear after the AI has analysed this deployment's photos.",
+      status: 'Waiting for the next GPU run, usually within 5 hours.',
+    })
   })
 
-  it('greys out Run while a run starts or runs, and offers it otherwise', () => {
-    expect(canStartGrouping(DEP, true, undefined)).toBe(false)
-    expect(canStartGrouping(DEP, false, job({ status: 'processing' }))).toBe(false)
-    expect(canStartGrouping(undefined, false, undefined)).toBe(false)
-    expect(canStartGrouping(DEP, false, pendingGrouping([job({ status: 'completed' })], DEP))).toBe(true)
-  })
-})
-
-describe('groupingStatusText', () => {
-  it('says a grouping waits for the GPU batch, also after a refresh', () => {
-    expect(groupingStatusText(job({ batch_wait: WAIT }), undefined)).toBe('Waiting for the next GPU run, usually within 5 hours.')
-    expect(groupingStatusText(job({ batch_wait: WAIT }), 'started-here')).toBe('Waiting for the next GPU run, usually within 5 hours.')
+  it('says a grouping is under way, with its job for work that runs at once', () => {
+    expect(whyNoGroups(job({ kind: 'embedding', job_id: 'abcdef1234' }), 77, 40)).toEqual({
+      text: "The Wildlife Brain is grouping this deployment's photos.",
+      status: 'In progress (job abcdef12). Refresh shortly.',
+    })
   })
 
-  it("keeps today's wording for work that runs at once", () => {
-    expect(groupingStatusText(job({ job_id: 'abcdef1234' }), undefined)).toBe('Queued (job abcdef12). Refresh shortly.')
-    expect(groupingStatusText(undefined, '12345678abcd')).toBe('Queued (job 12345678). Refresh shortly.')
+  it('says why with nothing under way: no photos, no animals, or grouped soon', () => {
+    expect(whyNoGroups(undefined, 0, 0).text).toBe('This deployment has no photos yet.')
+    expect(whyNoGroups(undefined, 12, 0).text).toBe('The AI has found no animals to group in this deployment.')
+    expect(whyNoGroups(undefined, 12, 1).text).toBe('The AI found animals in 1 photo. They are grouped automatically, usually within a day.')
+    expect(whyNoGroups(undefined, 12, 5)).toEqual({
+      text: 'The AI found animals in 5 photos. They are grouped automatically, usually within a day.',
+      status: null,
+    })
   })
 
-  it('says nothing when no grouping is under way', () => {
-    expect(groupingStatusText(undefined, undefined)).toBeNull()
+  it('says groups come by themselves from a server that sends no counts', () => {
+    expect(whyNoGroups(undefined, null, null).text).toBe('Groups are made automatically after the AI has analysed the photos.')
   })
 })

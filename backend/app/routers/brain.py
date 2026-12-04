@@ -33,7 +33,7 @@ from app.authz import (
 )
 from app.config import settings
 from app.dependencies import get_current_user, get_verified_user, require_not_demo
-from app.domain import cluster_labels, human_verdicts
+from app.domain import cluster_labels, embedding_lifecycle, human_verdicts
 from app.middleware.rate_limit import limiter
 from app.schemas.brain import (
     ConfirmClusterRequest,
@@ -82,7 +82,11 @@ async def embed_deployment(request: Request, deployment_id: str, body: EmbedRequ
 
 @router.get("/clusters/{deployment_id}", dependencies=[Depends(require_deployment_access)])
 async def list_clusters(request: Request, deployment_id: str, user=Depends(get_current_user)):
-    """List HDBSCAN clusters for the deployment's latest embedding run."""
+    """List HDBSCAN clusters for the deployment's latest embedding run.
+
+    With no run yet, ``photos`` and ``crops`` count the deployment's live photos and those with an
+    animal crop, so the Clusters page can say why there are no groups (#652); both are null once
+    it has a run."""
     req_id = getattr(request.state, "request_id", None)
 
     svc = create_service_client()
@@ -111,7 +115,8 @@ async def list_clusters(request: Request, deployment_id: str, user=Depends(get_c
         return run_id, rows_of(clusters)
 
     run_id, clusters = await asyncio.to_thread(_fetch)
-    return ApiResponse(data={"embedding_run_id": run_id, "clusters": clusters}, meta=ApiMeta(request_id=req_id))
+    photos, crops = (None, None) if run_id else await asyncio.to_thread(embedding_lifecycle.photos_and_crops, svc, deployment_id)
+    return ApiResponse(data={"embedding_run_id": run_id, "clusters": clusters, "photos": photos, "crops": crops}, meta=ApiMeta(request_id=req_id))
 
 
 @router.get("/clusters/{deployment_id}/labels", dependencies=[Depends(require_deployment_access)])

@@ -34,12 +34,21 @@ export interface SimilarHit {
 
 // ── Queries ────────────────────────────────────────────────────────────────
 
+/** A deployment's latest grouping. With none yet, `photos` and `crops` count its live photos and
+ *  those with an animal crop, for the Clusters page's reason (#652); null once it has one. */
+export interface ClusterRun {
+  embedding_run_id: string | null
+  clusters: ClusterAssignment[]
+  photos: number | null
+  crops: number | null
+}
+
 export function useClusters(deploymentId?: string) {
   return useQuery({
     queryKey: ['brain', 'clusters', deploymentId],
     queryFn: async () => {
       const r = (await apiClient.get(`/api/brain/clusters/${deploymentId}`)) as any
-      return r.data as { embedding_run_id: string | null; clusters: ClusterAssignment[] }
+      return r.data as ClusterRun
     },
     enabled: !!deploymentId,
   })
@@ -162,19 +171,6 @@ export function useMultiClusters(deploymentIds: string[], minConfidence = 0) {
       return r.data as MultiClusterResult
     },
     enabled: deploymentIds.length > 0,
-  })
-}
-
-export function useEmbedDeployment() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async (deploymentId: string) => {
-      const r = (await apiClient.post(`/api/brain/embed/${deploymentId}`)) as any
-      return r.data as { job_id: string; status: string }
-    },
-    // The Clusters page reads the new job from the jobs list (a GPU batch wait, #460): stay
-    // pending until the list has it, so the page never shows the wrong line first.
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }),
   })
 }
 

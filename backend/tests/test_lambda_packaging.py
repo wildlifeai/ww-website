@@ -140,6 +140,7 @@ def test_the_tick_reaps_and_reports_the_queue(monkeypatch, capsys):
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "api")
     monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
     monkeypatch.setattr("app.jobs.store.reap_stale_jobs", AsyncMock(return_value=2))
+    monkeypatch.setattr("app.jobs.grouping_fill_in.maybe_queue_nightly", AsyncMock())
     monkeypatch.setattr("app.domain.batch_lease.pending_summary", AsyncMock(return_value={"jobs": 3, "oldest_minutes": 42.5}))
     resp = _client().post("/events", json={"ww-tick": True})
     assert resp.json() == {"reaped": 2, "queued_jobs": 3, "oldest_minutes": 42.5}

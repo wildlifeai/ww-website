@@ -21,7 +21,7 @@ iNaturalist, groups, viewer) and the components `components/data/Grid*.tsx`.
 
 Annotations ribbon, in tab order: a **Review** tab, open first (with the active-learning flag on,
 an *Order* choice, *Needs review first*; the Wildlife Brain's *Review clusters* and *UMAP* for the
-one deployment in view once it has an embedding run, *Run Wildlife Brain* before, and a hint to
+one deployment in view once it has an embedding run, a *No groups yet* link to why before, and a hint to
 pick one deployment otherwise), a **Filter** tab (Deployment, Species, and an *Advanced filters*
 dialog for status, type, annotator, AI model, sex, life stage, date range and time of day, applied
 on *Apply*) and a **Group** tab (Group by, Collapse all). The menu bar's status slot holds the pager ("1–100 of N"

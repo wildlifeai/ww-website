@@ -148,7 +148,7 @@ async def test_an_inline_run_says_the_analysis_is_complete(upload, monkeypatch):
     monkeypatch.setattr(pipeline, "run_pipeline", run_pipeline)
     job = await upload()
     assert job.status == JobStatus.COMPLETED
-    assert job.message == "✅ Done: 2 images synced to Drive, AI analysis complete"
+    assert job.message == "✅ Done: 2 images stored, AI analysis complete"
     assert job.result == {"ai": "ran"}
 
 
@@ -166,7 +166,7 @@ async def test_a_run_handed_to_the_arq_worker_says_queued_with_its_job(upload, m
     monkeypatch.setattr(dispatch, "enqueue_job", enqueue)
     job = await upload()
     assert job.status == JobStatus.COMPLETED
-    assert job.message == "✅ Done: 2 images synced to Drive, AI analysis queued (job a1b2c3d4)"
+    assert job.message == "✅ Done: 2 images stored, AI analysis queued (job a1b2c3d4)"
     assert job.result == {"ai": "queued", "ai_job_id": AI_JOB}
     # The log no longer says the AI phase is complete when it was only handed on.
     assert "ai_pipeline complete" not in _log(job)
@@ -185,7 +185,7 @@ async def test_a_run_left_for_the_gpu_batch_states_the_wait(upload, monkeypatch)
     job = await upload()
     ai = await store.get_job(made[0])
     assert ai is not None and ai.batch_wait is not None and ai.batch_wait.usual_wait_minutes == 300
-    assert job.message == f"✅ Done: 2 images synced to Drive, AI analysis queued for the next GPU run, usually within 5 hours (job {made[0][:8]})"
+    assert job.message == f"✅ Done: 2 images stored, AI analysis queued for the next GPU run, usually within 5 hours (job {made[0][:8]})"
     assert job.result == {"ai": "queued", "ai_job_id": made[0]}
 
 
@@ -197,7 +197,7 @@ async def test_joining_a_queued_batch_job_names_that_job(upload, monkeypatch):
 
     monkeypatch.setattr(definitions, "reserve_ai_job", reserve)
     job = await upload()
-    assert job.message == "✅ Done: 2 images synced to Drive, AI analysis queued for the next GPU run, usually within 5 hours (job a1b2c3d4)"
+    assert job.message == "✅ Done: 2 images stored, AI analysis queued for the next GPU run, usually within 5 hours (job a1b2c3d4)"
     assert job.result == {"ai": "queued", "ai_job_id": AI_JOB}
 
 
@@ -219,7 +219,7 @@ async def test_an_upload_that_did_not_run_the_ai_says_why(upload, monkeypatch, k
     monkeypatch.setattr(definitions, "reserve_ai_job", must_not_run)
     job = await upload(**kwargs)
     assert job.status == JobStatus.COMPLETED
-    assert job.message == f"✅ Done: 2 images synced to Drive, AI not run ({reason})"
+    assert job.message == f"✅ Done: 2 images stored, AI not run ({reason})"
     assert job.result == {"ai": "not_run", "ai_reason": reason}
     assert f"⏭️ AI not run ({reason})" in _log(job)
 
@@ -237,7 +237,7 @@ async def test_an_ai_error_keeps_its_wording(upload, monkeypatch):
 async def test_a_drive_error_keeps_its_wording(upload, monkeypatch):
     job = await upload(run_ai=False, fail_first=True)
     assert job.status == JobStatus.COMPLETED_WITH_ERRORS
-    assert job.message == "⚠️ Done with issues — 1 uploaded, 0 skipped, 1 Drive error(s)"
+    assert job.message == "⚠️ Done with issues — 1 uploaded, 0 skipped, 1 storage error(s)"
     assert job.result == {"ai": "not_run", "ai_reason": "turned off for this upload"}
 
 
