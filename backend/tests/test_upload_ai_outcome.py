@@ -47,7 +47,7 @@ def test_a_wait_is_worded_as_the_website_words_it(minutes, words):
             STEPS,
             True,
             (AI_JOB, "batch"),
-            {"ai": "queued", "ai_job_id": AI_JOB},
+            {"ai": "queued", "ai_job_id": AI_JOB, "usual_wait_minutes": 300},
             "AI analysis queued for the next GPU run, usually within 5 hours (job a1b2c3d4)",
         ),
         ([DEP], STEPS, False, None, {"ai": "not_run", "ai_reason": "turned off for this upload"}, "AI not run (turned off for this upload)"),
@@ -76,6 +76,24 @@ def test_a_batch_with_a_schedule_counts_down_to_the_next_run(monkeypatch):
     monkeypatch.setattr(upload_job, "batch_wait_phrase", lambda: "in about 4 hours")
     _, words = upload_job.upload_ai_outcome([DEP], STEPS, True, (AI_JOB, "batch"))
     assert words == "AI analysis queued for the next GPU run, in about 4 hours (job a1b2c3d4)"
+
+
+def test_an_ai_job_on_the_batch_puts_its_usual_wait_in_the_result(monkeypatch):
+    # The dock reads it when it follows no AI job, as the AI job's batch_wait states it (#602).
+    monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 60)
+    monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 240)
+    result, _ = upload_job.upload_ai_outcome([DEP], STEPS, True, (AI_JOB, "batch"))
+    assert result["usual_wait_minutes"] == 300
+    assert result["usual_wait_minutes"] == store.batch_wait_of("queued", {"dispatch": {"backend": "batch"}})["usual_wait_minutes"]
+
+
+@pytest.mark.parametrize(
+    ("deps", "run_ai", "queued"),
+    [([DEP], True, None), ([DEP], True, (AI_JOB, "local")), ([DEP], False, None), ([], True, None)],
+)
+def test_no_wait_in_the_result_unless_the_ai_waits_for_the_batch(deps, run_ai, queued):
+    result, _ = upload_job.upload_ai_outcome(deps, STEPS, run_ai, queued)
+    assert "usual_wait_minutes" not in result
 
 
 # ── The whole upload job, with the archive, the pipeline and the dispatch faked ──
@@ -166,7 +184,7 @@ async def test_a_run_handed_on_says_queued_with_its_job(upload, monkeypatch):
     job = await upload()
     assert job.status == JobStatus.COMPLETED
     assert job.message == "✅ Done: 2 images stored, AI analysis queued for the next GPU run, usually within 5 hours (job a1b2c3d4)"
-    assert job.result == {"ai": "queued", "ai_job_id": AI_JOB}
+    assert job.result == {"ai": "queued", "ai_job_id": AI_JOB, "usual_wait_minutes": 300}
     # The log no longer says the AI phase is complete when it was only handed on.
     assert "ai_pipeline complete" not in _log(job)
 
@@ -185,7 +203,7 @@ async def test_a_run_left_for_the_gpu_batch_states_the_wait(upload, monkeypatch)
     ai = await store.get_job(made[0])
     assert ai is not None and ai.batch_wait is not None and ai.batch_wait.usual_wait_minutes == 300
     assert job.message == f"✅ Done: 2 images stored, AI analysis queued for the next GPU run, usually within 5 hours (job {made[0][:8]})"
-    assert job.result == {"ai": "queued", "ai_job_id": made[0]}
+    assert job.result == {"ai": "queued", "ai_job_id": made[0], "usual_wait_minutes": ai.batch_wait.usual_wait_minutes}
 
 
 async def test_joining_a_queued_batch_job_names_that_job(upload, monkeypatch):
@@ -197,7 +215,7 @@ async def test_joining_a_queued_batch_job_names_that_job(upload, monkeypatch):
     monkeypatch.setattr(upload_job, "reserve_ai_job", reserve)
     job = await upload()
     assert job.message == "✅ Done: 2 images stored, AI analysis queued for the next GPU run, usually within 5 hours (job a1b2c3d4)"
-    assert job.result == {"ai": "queued", "ai_job_id": AI_JOB}
+    assert job.result == {"ai": "queued", "ai_job_id": AI_JOB, "usual_wait_minutes": 300}
 
 
 @pytest.mark.parametrize(
