@@ -7,7 +7,7 @@ from io import BytesIO
 
 import pytest
 
-from app.routers.exif import _is_bmp
+from app.domain.upload_intake import _is_bmp
 from app.services.image_processing import to_jpeg
 
 

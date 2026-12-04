@@ -25,7 +25,7 @@ const EXIF_IFD_POINTER = 0x8769
 /** DateTime, DateTimeOriginal, DateTimeDigitized: the server takes the first present (domain/exif.py). */
 const DATE_TAGS = [0x0132, 0x9003, 0x9004]
 const EXIF_DATE_RE = /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})$/
-/** The server's hex-name fallback ignores a name that decodes to before 2000 (routers/exif.py). */
+/** The server's hex-name fallback ignores a name that decodes to before 2000 (domain/upload_intake.py). */
 const HEX_NAME_MIN_SECONDS = 946684800
 const LATEST_ISO_MS = Date.UTC(9999, 11, 31, 23, 59, 59)
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/
@@ -59,7 +59,7 @@ function isoFromExifDate(text: string): string | null {
 
 /**
  * The capture time the server will store for this file: the EXIF time, else the time a WW500
- * hex file name encodes ((unix seconds * 16 + sub-second) in hex, as routers/exif.py
+ * hex file name encodes ((unix seconds * 16 + sub-second) in hex, as domain/upload_intake.py
  * decodes it), else null.
  */
 export function captureTimeOf(fileName: string, exif: CameraExif): string | null {

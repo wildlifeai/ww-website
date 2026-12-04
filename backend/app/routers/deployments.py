@@ -8,9 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException
 from postgrest.exceptions import APIError
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
-from app.authz import assert_write, deployment_id_prefix_bounds, require_system_admin
+from app.authz import assert_write, require_system_admin
 from app.dependencies import get_current_user, get_user_client, get_verified_user, require_not_demo
 from app.domain.deployment_location import MAX_TIMEZONE_FILL, apply_location_update, fill_missing_timezones, location_update
+from app.domain.exif import deployment_id_prefix_bounds
 from app.domain.soft_delete import check_deleted_at, now_iso, restore_deployments_as_user, soft_delete_deployments_as_user
 from app.schemas.common import ApiResponse
 from app.services.db_utils import rows_of
