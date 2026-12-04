@@ -69,11 +69,12 @@ chunk so they render without a "Loading…" first; every protected page is lazy-
 
 `/login` and `/signup` are one `LoginPage`, the site's own forms over supabase-js (#565): email
 sign-in and a forgotten-password form (`lib/signIn.ts`), an email sign-up form that sends
-`given_name` and `family_name` (`lib/signUp.ts`), and Google sign-in on both. With
-`VITE_GOOGLE_CLIENT_ID` set that is Google's own button (`lib/googleIdentity.ts`): the ID token
-comes back to the page and goes to `signInWithIdToken`, so Google's consent screen names this site,
-not `<ref>.supabase.co`; each site origin must be an Authorised JavaScript origin of that client.
-Without it, the redirect flow. Redirects and confirmation links return to the site's own origin,
+`given_name` and `family_name` (`lib/signUp.ts`), and Google sign-in on both where
+`VITE_GOOGLE_CLIENT_ID` is set, which is production. That is Google's own button
+(`lib/googleIdentity.ts`): the ID token comes back to the page and goes to `signInWithIdToken`, so
+Google's consent screen names this site, not `<ref>.supabase.co`; each site origin must be an
+Authorised JavaScript origin of that client. Without it there is no Google sign-in (#660).
+Confirmation and reset links return to the site's own origin,
 which must be on the Supabase project's redirect allow-list (#187). A new account lands in the General organisation via ww-backend's
 `handle_new_user`; a Google-only account has no password until it sets one in Settings (Change
 password) or uses Forgot password.

@@ -57,9 +57,9 @@ of the same name (the script names each one it replaced):
   training). To test one, set it to `true` by hand; a `--force` rerun turns it off again. The
   Wildlife Brain has no flag: its embed skips a process without the ML stack or `HF_TOKEN`.
 
-The frontend needs no `VITE_*` lines, see below. Without `VITE_GOOGLE_CLIENT_ID` (only in the
-`.env` if `/ww/dev/` holds it), Google sign-in takes the redirect flow instead of Google's own
-button.
+The frontend needs no `VITE_*` lines, see below. Without `VITE_GOOGLE_CLIENT_ID`, which only the
+production build has, `/login` and `/signup` offer no Google sign-in, only the email forms. Google
+sign-in on a local run needs an OAuth client of its own, never the production one.
 
 ### Environment variables
 
