@@ -428,30 +428,36 @@ async def test_a_database_that_does_not_answer_fails_no_job(leasing, monkeypatch
 
 @pytest.fixture
 def queue(leasing, monkeypatch):
-    """claim() over a queue built by ``add(photos, kind)``, oldest first, each job over a deployment of its own.
+    """claim() over a queue built by ``add(photos, kind, to_analyse, crops)``, oldest first, each job
+    over a deployment of its own of ``photos`` photos, of which ``to_analyse`` are still to analyse
+    and ``crops`` have a crop (both all of them by default).
 
-    ``counted`` records the photo counts, ``read`` the deployments whose photos were read, ``patches``
-    the jobs written (``leasing``).
+    ``counted`` records the photo counts, ``read`` the deployments whose photos or crops were read,
+    ``patches`` the jobs written (``leasing``).
     """
     photos: dict[str, int] = {}
+    to_analyse: dict[str, int] = {}
+    with_crops: dict[str, int] = {}
     rows: list[dict] = []
     counted: list[list[str]] = []
     read: list[str] = []
 
-    def add(n: int, kind: str = "annotate") -> str:
+    def add(n: int, kind: str = "annotate", analyse: int | None = None, crops: int | None = None) -> str:
         dep, job = f"d{len(rows):07d}-0000-4000-8000-000000000000", f"a{len(rows):07d}-0000-4000-8000-000000000000"
         name = "embed_deployments_job" if kind == "embed" else "annotate_deployments_job"
         rows.append(_queued_row(job_id=job, kind=kind, name=name, minutes_ago=90 - len(rows), args=[[dep], "u1"]))
         photos[dep] = n
+        to_analyse[dep] = n if analyse is None else analyse
+        with_crops[dep] = n if crops is None else crops
         return job
 
     def media(svc, dep, steps, **kw):
         read.append(dep)
-        return [{"id": f"{dep}-{i}", "deployment_id": dep, "file_path": "gdrive://x"} for i in range(photos[dep])]
+        return [{"id": f"{dep}-{i}", "deployment_id": dep, "file_path": "gdrive://x"} for i in range(to_analyse[dep])]
 
     async def crops(dep):
         read.append(dep)
-        return [{"id": f"{dep}-{i}", "deployment_id": dep, "crop_url": "https://x"} for i in range(photos[dep])]
+        return [{"id": f"{dep}-{i}", "deployment_id": dep, "crop_url": "https://x"} for i in range(with_crops[dep])]
 
     def count_media(deps):
         counted.append(deps)
@@ -479,7 +485,31 @@ async def test_a_job_that_does_not_fit_before_the_deadline_stays_queued(queue):
     manifest = await batch_lease.claim(slurm_job_id="77", deadline=_deadline(19 * 60))
     assert _leased_jobs(manifest) == [small, later]  # a later job that fits still goes
     assert upload not in {job_id for job_id, _, _ in queue.patches}  # left queued, untouched
-    assert len(queue.read) == 2  # and its photos never read
+    assert len(queue.read) == 4  # its photos and crops counted (#650), the other two jobs' photos read once
+
+
+async def test_a_job_counts_the_photos_it_still_has_to_analyse(queue):
+    """4 Dec 2026 on production (#650): at 17:05:15 an upload to a deployment of about 11,000 photos,
+    most of them analysed, counted as the 6-hour cap, 21,000 s, with 20,994 s left, and waited for
+    the next day's run. Its 1,000 photos still to analyse and its grouping need under 2 hours."""
+    upload = queue.add(11000, analyse=1000, crops=2000)
+    manifest = await batch_lease.claim(slurm_job_id="77", deadline=_deadline(20994 + batch_lease.LEASE_MARGIN_SECONDS))
+    assert _leased_jobs(manifest) == [upload]
+    assert len(queue.read) == 2  # its photos read once, its crops once, to count its grouping
+
+
+async def test_a_counted_job_with_nothing_to_analyse_is_completed(queue):
+    done = queue.add(11000, analyse=0)
+    assert await batch_lease.claim(deadline=_deadline(60 * 60)) is None
+    assert [(job_id, status) for job_id, _, status in queue.patches] == [(done, store.JobStatus.COMPLETED)]
+
+
+async def test_the_grouping_never_counts_more_than_the_deployment_photos(queue):
+    """Crops plus the photos sent can pass the bound when photos with a crop are sent again."""
+    queue.add(100, analyse=80, crops=90)
+    dispatch = _queued_row(args=[["d0000000-0000-4000-8000-000000000000"], "u1"])["job_data"]["dispatch"]
+    sources = [{"id": str(i)} for i in range(80)]
+    assert await batch_lease._sent_cost(dispatch, sources, (300.0, 100)) == (80 * batch_lease.SECONDS_PER_PHOTO_BUDGET, 100)
 
 
 async def test_without_a_deadline_the_lease_is_sized_by_photos_as_before(queue):
