@@ -140,7 +140,7 @@ def test_the_upload_jobs_old_name_still_runs(monkeypatch):
     """An invoke from an api function still on the previous release (remove in #564's Docs step)."""
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "cpu")
     update = AsyncMock()
-    monkeypatch.setattr("app.jobs.definitions.update_job", update)
+    monkeypatch.setattr("app.jobs.upload.update_job", update)
     resp = _client().post("/events", json={"ww-job": "upload_drive_images_job", "args": ["job-3", {"files": []}], "kwargs": {}})
     assert resp.status_code == 200 and update.await_args.args[0] == "job-3"
 

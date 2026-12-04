@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.domain import upload_intake
 from app.domain.exif import ZERO_DEPLOYMENT_ID, is_test_photo, parse_exif_from_bytes
 from app.jobs import store
 from app.routers import exif as exif_router
@@ -75,9 +76,9 @@ def upload_job(monkeypatch):
         captured.update(kwargs)
         return {"enabled": True, "status": "queued", "job_id": "job-1"}
 
-    monkeypatch.setattr(exif_router.settings, "S3_BUCKET", "bucket")
+    monkeypatch.setattr(upload_intake.settings, "S3_BUCKET", "bucket")
     monkeypatch.setattr(exif_router, "get_optional_user", user)
-    monkeypatch.setattr(exif_router, "_enqueue_upload_job_with_retry", enqueue)
+    monkeypatch.setattr(upload_intake, "_enqueue_upload_job_with_retry", enqueue)
     return captured
 
 
@@ -158,20 +159,18 @@ async def test_an_assigned_deployment_never_picks_up_a_test_photo(monkeypatch):
     async def create_job(**kwargs):
         return "job-1"
 
-    monkeypatch.setattr(exif_router, "create_service_client", lambda: SimpleNamespace(table=lambda _n: _Table()))
-    monkeypatch.setattr(exif_router, "classify_deployment_access", classify)
-    monkeypatch.setattr(exif_router, "store_blob", store_blob)
-    monkeypatch.setattr(exif_router, "create_job", create_job)
+    monkeypatch.setattr(upload_intake, "create_service_client", lambda: SimpleNamespace(table=lambda _n: _Table()))
+    monkeypatch.setattr(upload_intake, "store_blob", store_blob)
+    monkeypatch.setattr(upload_intake, "create_job", create_job)
 
     async def enqueue_job(name, job_id, payload):
         assert name == "upload_images_job"
         jobs.append(payload)
 
-    monkeypatch.setattr(exif_router, "enqueue_job", enqueue_job)
+    monkeypatch.setattr(upload_intake, "enqueue_job", enqueue_job)
 
     files = [SimpleNamespace(filename="test.jpg"), SimpleNamespace(filename="loose.jpg")]
-    out = await exif_router._enqueue_upload_job(
-        request=None,
+    out = await upload_intake._enqueue_upload_job(
         files=files,
         file_contents=[b"test", b"loose"],
         results=[
@@ -182,6 +181,7 @@ async def test_an_assigned_deployment_never_picks_up_a_test_photo(monkeypatch):
         user_id="user-1",
         assigned_deployment_id=assigned,
         test_photos_skipped=1,
+        classify_access=classify,
     )
     assert out["file_count"] == 1
     assert stored == [b"loose"]

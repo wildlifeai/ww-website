@@ -19,6 +19,7 @@ from structlog.testing import capture_logs
 from app.domain import pipeline
 from app.domain.pipeline import PipelineBusyError, deployment_lock_name, run_pipeline
 from app.jobs import definitions
+from app.jobs import upload as upload_job
 from app.schemas.job import JobStatus
 from app.schemas.pipeline import PipelineStepResult, PipelineStepType
 from app.services import locks
@@ -327,8 +328,8 @@ def test_plan_joins_a_queued_job_and_follows_a_processing_one():
         {"job_id": "q1", "status": "queued", "deployment_ids": ["a"]},
         {"job_id": "p1", "status": "processing", "deployment_ids": ["a", "b"]},
     ]
-    assert definitions.plan_ai_coalescing(["a", "b", "c"], jobs) == (["b", "c"], {"a": "q1"}, {"b": "p1"})
-    assert definitions.plan_ai_coalescing(["a"], jobs) == ([], {"a": "q1"}, {})
+    assert upload_job.plan_ai_coalescing(["a", "b", "c"], jobs) == (["b", "c"], {"a": "q1"}, {"b": "p1"})
+    assert upload_job.plan_ai_coalescing(["a"], jobs) == ([], {"a": "q1"}, {})
 
 
 async def test_a_300_photo_upload_makes_one_job_and_one_follow_up(monkeypatch):
@@ -348,16 +349,16 @@ async def test_a_300_photo_upload_makes_one_job_and_one_follow_up(monkeypatch):
     async def flush(job_id=None):
         return None
 
-    monkeypatch.setattr(definitions, "find_active_ai_jobs", find_active)
-    monkeypatch.setattr(definitions, "create_job", create_job)
-    monkeypatch.setattr(definitions, "flush_pending_syncs", flush)
+    monkeypatch.setattr(upload_job, "find_active_ai_jobs", find_active)
+    monkeypatch.setattr(upload_job, "create_job", create_job)
+    monkeypatch.setattr(upload_job, "flush_pending_syncs", flush)
 
-    first = await asyncio.gather(*(definitions.reserve_ai_job([DEP], "u") for _ in range(30)))
+    first = await asyncio.gather(*(upload_job.reserve_ai_job([DEP], "u") for _ in range(30)))
     assert list(api_jobs) == ["job0"]
     assert sum(1 for r in first if r[0]) == 1 and all(r[2] == {DEP: "job0"} for r in first if not r[0])
 
     api_jobs["job0"]["status"] = "processing"  # it has read its media; new photos need a follow-up
-    later = await asyncio.gather(*(definitions.reserve_ai_job([DEP], "u") for _ in range(10)))
+    later = await asyncio.gather(*(upload_job.reserve_ai_job([DEP], "u") for _ in range(10)))
     assert list(api_jobs) == ["job0", "job1"]
     made = [r for r in later if r[0]]
     assert made == [("job1", [DEP], {}, {DEP: "job0"})]

@@ -7,7 +7,7 @@ dropped BMP frames on upload and made ``/deployments/validate`` misreport existi
 deployments as ``not_found``.
 """
 
-from app.authz import deployment_id_prefix_bounds
+from app.domain.exif import deployment_id_prefix_bounds
 
 
 def test_bounds_bracket_a_matching_uuid():

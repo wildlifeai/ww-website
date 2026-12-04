@@ -249,7 +249,7 @@ def presign_post(key: str, max_bytes: int, ttl_seconds: int, content_type: Optio
     return s3_client().generate_presigned_post(Bucket=_bucket(), Key=key, Fields=fields or None, Conditions=conditions, ExpiresIn=ttl_seconds)
 
 
-# ── Upload buffer (the three functions exif.py and the upload job use) ──
+# ── Upload buffer (the three functions the upload intake and the upload job use) ──
 
 
 async def store_blob(key: str, data: bytes, metadata: dict | None = None) -> None:

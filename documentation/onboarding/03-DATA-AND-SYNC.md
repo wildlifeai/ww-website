@@ -294,7 +294,7 @@ where creating its deployment collided with the row the list was about to show.
 
 Two server-side retries cover transient failures: an S3 write uses boto3's standard retries
 (`object_store.new_s3_client`), and the upload job enqueue is retried once with a fresh Supabase
-client after an HTTP/2 `ConnectionTerminated` (`routers/exif.py`).
+client after an HTTP/2 `ConnectionTerminated` (`domain/upload_intake.py`).
 
 > [!NOTE]
 > Docker trap: the dev compose bind-mounts `./service-account.json` and points

@@ -3,7 +3,7 @@
  *
  * Why this exists: media rows are only created for files that reach the
  * archive, and `candidates` in the upload job requires a deployment_id
- * (backend/app/jobs/definitions.py). A photo with no deployment is therefore
+ * (backend/app/jobs/upload.py). A photo with no deployment is therefore
  * never stored and never appears anywhere, while the dock still reports the
  * run as complete. Silently dropping a card's photos is the failure this
  * screen prevents.

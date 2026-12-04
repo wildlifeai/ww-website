@@ -4,14 +4,14 @@
 
 From the 2026-09-05 person-detection bench run: a whole batch lost its archive
 job because the shared Supabase client's HTTP/2 connection had been closed
-(ConnectionTerminated) while the previous batch's job was using it (exif router,
+(ConnectionTerminated) while the previous batch's job was using it (domain/upload_intake.py,
 _enqueue_upload_job).
 """
 
 import httpx
 import pytest
 
-from app.routers import exif as exif_router
+from app.domain import upload_intake
 from app.services.supabase_client import is_dropped_connection
 
 
@@ -31,9 +31,9 @@ class TestEnqueueRetry:
                 raise RuntimeError("<ConnectionTerminated error_code:1, last_stream_id:33, additional_data:None>")
             return {"enabled": True, "status": "queued", "job_id": "job-2"}
 
-        monkeypatch.setattr(exif_router, "_enqueue_upload_job", enqueue)
-        monkeypatch.setattr(exif_router, "reset_service_client", lambda: resets.append(1))
-        out = await exif_router._enqueue_upload_job_with_retry(files=[], run_ai=True)
+        monkeypatch.setattr(upload_intake, "_enqueue_upload_job", enqueue)
+        monkeypatch.setattr(upload_intake, "reset_service_client", lambda: resets.append(1))
+        out = await upload_intake._enqueue_upload_job_with_retry(files=[], run_ai=True)
         assert out["job_id"] == "job-2"
         assert len(attempts) == 2 and attempts[0] == attempts[1]
         assert resets == [1]
@@ -42,10 +42,10 @@ class TestEnqueueRetry:
         async def enqueue(**kwargs):
             raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
 
-        monkeypatch.setattr(exif_router, "_enqueue_upload_job", enqueue)
-        monkeypatch.setattr(exif_router, "reset_service_client", lambda: None)
+        monkeypatch.setattr(upload_intake, "_enqueue_upload_job", enqueue)
+        monkeypatch.setattr(upload_intake, "reset_service_client", lambda: None)
         with pytest.raises(httpx.RemoteProtocolError):
-            await exif_router._enqueue_upload_job_with_retry(files=[])
+            await upload_intake._enqueue_upload_job_with_retry(files=[])
 
     async def test_other_errors_are_not_retried(self, monkeypatch):
         attempts = []
@@ -55,8 +55,8 @@ class TestEnqueueRetry:
             attempts.append(1)
             raise ValueError("no such deployment")
 
-        monkeypatch.setattr(exif_router, "_enqueue_upload_job", enqueue)
-        monkeypatch.setattr(exif_router, "reset_service_client", lambda: resets.append(1))
+        monkeypatch.setattr(upload_intake, "_enqueue_upload_job", enqueue)
+        monkeypatch.setattr(upload_intake, "reset_service_client", lambda: resets.append(1))
         with pytest.raises(ValueError):
-            await exif_router._enqueue_upload_job_with_retry(files=[])
+            await upload_intake._enqueue_upload_job_with_retry(files=[])
         assert attempts == [1] and resets == []
