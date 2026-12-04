@@ -55,7 +55,19 @@ export function aiQueued(state: PipelineState): boolean {
   return !state.jobs.some((j) => j.fileCount === 0) && state.jobs.some((j) => j.fileCount > 0 && j.aiQueued)
 }
 
-/** The dock's title. A finished upload whose AI was not run or still waits says only the upload is complete. */
+/**
+ * Photos not sent when others were: the upload is partial, not failed, since what arrived is
+ * stored and analysed (#647). 0 when every photo arrived or none did.
+ */
+export function photosNotSent(state: PipelineState): number {
+  const failed = state.failedFiles ?? 0
+  return state.uploadedFiles > 0 ? failed : 0
+}
+
+/**
+ * The dock's title. A finished upload whose AI was not run or still waits says only the upload is
+ * complete; one that sent some photos but not all says how many were not sent.
+ */
 export function dockLabel(phase: string, state: PipelineState): string {
   const images = `${state.totalFiles} image${state.totalFiles !== 1 ? 's' : ''}`
   switch (phase) {
@@ -70,7 +82,10 @@ export function dockLabel(phase: string, state: PipelineState): string {
     }
     case 'stalled':    return 'Still working…'
     case 'completed':  return aiNotRun(state) != null || aiQueued(state) ? 'Upload complete' : 'Upload & analysis complete'
-    case 'failed':     return 'Upload failed'
+    case 'failed': {
+      const notSent = photosNotSent(state)
+      return notSent > 0 ? `${notSent} photo${notSent !== 1 ? 's' : ''} not sent` : 'Upload failed'
+    }
     default:           return 'Upload'
   }
 }
@@ -149,4 +164,13 @@ export function cardSafeText(total: number, skipped: number): string {
   const all = `All ${total} photo${total !== 1 ? 's are' : ' is'} on the server`
   const already = skipped > 0 ? ` (${skipped} ${skipped !== 1 ? 'were' : 'was'} already in your library)` : ''
   return `${all}${already}. You can remove the SD card.`
+}
+
+/**
+ * The dock's line when photos were not sent: how many, the first batch's reason, and what to do.
+ * Before #647 a batch with no reason left the line to the skipped note, "Nothing to do".
+ */
+export function notSentText(failed: number, reason?: string | null): string {
+  const why = reason?.trim().replace(/\.$/, '')
+  return `${failed} photo${failed !== 1 ? 's' : ''} not sent${why ? `: ${why}` : ''}. Upload the same photos again before you clear the SD card; those already in your library are skipped.`
 }

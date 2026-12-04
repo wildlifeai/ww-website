@@ -400,7 +400,18 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           if (plan.assigned) formData.append('assigned_deployment_id', plan.assigned)
 
           try {
-            const response = await apiClient.upload('/api/exif/parse', formData)
+            // A batch the API refuses for its rate limit waits and goes again, never failed for
+            // it (#647): a folder already in the library answers each batch at once.
+            const response = await apiClient.upload('/api/exif/parse', formData, (seconds) =>
+              setPipelineState((prev) => ({
+                ...prev,
+                logs: [
+                  ...prev.logs,
+                  { ts: Date.now(), level: 'warning', message: `Batch ${batchNum}: the server asks to slow down, sending it again in ${seconds} s.` },
+                ],
+                lastUpdateTs: Date.now(),
+              })),
+            )
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const data: any = response.data ?? {}
             const driveInfo = data.drive_upload
