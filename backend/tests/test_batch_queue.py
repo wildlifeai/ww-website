@@ -136,7 +136,7 @@ async def test_invoke_job_inlines_small_payloads_and_spills_large_ones(monkeypat
         assert event == {"ww-job": "convert_model_job", "args": ["j", "u", "m"], "kwargs": {}}
         assert client.invoke.call_args.kwargs["InvocationType"] == "Event"
 
-        await lambda_invoke.invoke_job("upload_drive_images_job", ["j", {"files": ["x" * 300_000]}], {})
+        await lambda_invoke.invoke_job("upload_images_job", ["j", {"files": ["x" * 300_000]}], {})
         event = json.loads(client.invoke.call_args.kwargs["Payload"])
         assert event["payload_key"].startswith("payloads/") and "args" not in event
         assert event["payload_key"] in stored

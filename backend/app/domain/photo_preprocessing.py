@@ -145,7 +145,7 @@ def preprocess_file_batch(
 
     1. Sorts files by timestamp for deterministic sequence numbering.
     2. Assigns sequence numbers for same-second captures.
-    3. Builds a ``drive_filename`` for each file.
+    3. Builds a ``archive_filename`` for each file.
 
     Parameters
     ----------
@@ -158,7 +158,7 @@ def preprocess_file_batch(
     Returns
     -------
     files
-        Modified in-place with ``drive_filename`` added.
+        Modified in-place with ``archive_filename`` added.
     """
     dep_lat = deployment.get("latitude")
     dep_lon = deployment.get("longitude")
@@ -173,7 +173,7 @@ def preprocess_file_batch(
         ts = f.get("timestamp")
         if not ts:
             # No timestamp — keep original filename
-            f["drive_filename"] = f.get("filename", "unknown.jpg")
+            f["archive_filename"] = f.get("filename", "unknown.jpg")
             continue
 
         second_key = ts.strip()[:19]  # "YYYY:MM:DD HH:MM:SS"
@@ -184,7 +184,7 @@ def preprocess_file_batch(
         img_lat = f.get("latitude") or dep_lat
         img_lon = f.get("longitude") or dep_lon
 
-        f["drive_filename"] = build_photo_filename(ts, img_lat, img_lon, seq)
+        f["archive_filename"] = build_photo_filename(ts, img_lat, img_lon, seq)
 
     logger.info("photo_batch_preprocessed", file_count=len(files), deployment_id=deployment.get("id"))
 

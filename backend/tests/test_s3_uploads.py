@@ -46,7 +46,7 @@ def test_config_says_multipart_until_the_store_is_s3(api, monkeypatch):
     assert api.get("/api/uploads/config").json()["mode"] == "multipart"
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "s3")
     body = api.get("/api/uploads/config").json()
-    assert body["mode"] == "s3" and body["max_bytes"]["photos"] == settings.GOOGLE_DRIVE_MAX_FILE_SIZE_MB * 1024 * 1024
+    assert body["mode"] == "s3" and body["max_bytes"]["photos"] == settings.UPLOAD_MAX_FILE_SIZE_MB * 1024 * 1024
 
 
 def test_presign_is_off_without_s3(api):
@@ -71,7 +71,7 @@ def test_presign_hands_out_posts_under_the_callers_prefix(api, s3):
 
 
 def test_presign_refuses_a_file_over_the_cap(api, s3):
-    big = settings.GOOGLE_DRIVE_MAX_FILE_SIZE_MB * 1024 * 1024 + 1
+    big = settings.UPLOAD_MAX_FILE_SIZE_MB * 1024 * 1024 + 1
     resp = api.post("/api/uploads/presign", json={"purpose": "photos", "files": [{"name": "huge.jpg", "size": big}]})
     assert resp.status_code == 413 and "huge.jpg" in resp.json()["detail"]
 

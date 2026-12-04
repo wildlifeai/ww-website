@@ -34,7 +34,7 @@ test.describe('SD-card upload with EXIF deployment binding', () => {
   test.skip(!fs.existsSync(SDCARD), `fixture folder missing: ${SDCARD}`)
 
   test('upload fixture SD card; all media bound to deployments', async ({ page }) => {
-    test.setTimeout(600_000) // real upload + Drive sync
+    test.setTimeout(600_000) // real upload + archive
 
     await login(page)
     await page.goto('/upload-data')
@@ -74,7 +74,7 @@ test.describe('SD-card upload with EXIF deployment binding', () => {
       expect(FOLDERS, `deployment ${id} is not one of the card's folders`).toContain(id.slice(0, 8).toUpperCase())
     }
 
-    // The progress dock follows the upload and the Drive sync to the end, and says no analysis
+    // The progress dock follows the upload and the archive to the end, and says no analysis
     // ran, since the AI was switched off (#432).
     const outcome = page.getByText(/^(Upload complete|Upload & analysis complete|Upload failed)$/).first()
     await expect(outcome).toBeVisible({ timeout: 480_000 })

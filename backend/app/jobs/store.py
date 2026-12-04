@@ -1015,13 +1015,13 @@ async def update_summary(
 
 _PHASE_START_MSG = {
     ProgressPhase.DOWNLOAD: "📥 Downloading images from temporary storage...",
-    ProgressPhase.DRIVE_UPLOAD: "☁️ Saving images to storage...",
+    ProgressPhase.ARCHIVE: "☁️ Saving images to storage...",
     ProgressPhase.CLEANUP: "🧹 Cleaning up temporary files...",
 }
 
 _PHASE_COMPLETE_MSG = {
     ProgressPhase.DOWNLOAD: "📥 All images downloaded from temporary storage ✓",
-    ProgressPhase.DRIVE_UPLOAD: "☁️ All images saved to storage ✓",
+    ProgressPhase.ARCHIVE: "☁️ All images saved to storage ✓",
     ProgressPhase.CLEANUP: "🧹 Temporary files cleaned up ✓",
 }
 

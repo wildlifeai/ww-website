@@ -106,6 +106,19 @@ async def test_no_ids_reads_nothing(db):
     assert db.calls == []
 
 
+async def test_a_job_stored_before_the_archive_phase_was_renamed_still_reads(monkeypatch):
+    """Rows from before #564's C5 say "drive_upload" and may hold a "folder_created" event."""
+    old_events = [
+        {"seq": 0, "type": "folder_created", "phase": "drive_upload", "message": "Folder", "timestamp": T1},
+        {"seq": 1, "type": "file_success", "phase": "drive_upload", "message": "Uploaded", "timestamp": T1},
+    ]
+    fake = FakeDB({"api_jobs": [_row(A, "failed", T2, current_phase="drive_upload", events=old_events)]})
+    monkeypatch.setattr(store, "create_service_client", lambda: fake.client())
+    (got,) = await store.get_jobs([A])
+    assert got.current_phase is not None and got.current_phase.value == "archive"
+    assert [e.phase.value for e in got.events] == ["archive", "archive"]
+
+
 def _api(user: str = "u1") -> TestClient:
     app = FastAPI()
     app.include_router(jobs.router)

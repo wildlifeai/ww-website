@@ -19,7 +19,7 @@ import structlog
 from app.domain import zip_limits
 from app.domain.open_deployments import is_open_deployment_conflict
 from app.domain.photo_preprocessing import resolve_timezone
-from app.schemas.camtrapdp import CamtrapImportResult, PendingDriveUpload
+from app.schemas.camtrapdp import CamtrapImportResult, PendingArchiveFile
 
 logger = structlog.get_logger()
 
@@ -504,7 +504,7 @@ def import_package(
     # observation below, so a failed media batch can't FK-violate the blanks.
     inserted_media_ids: set[str] = set()
     media_batch: list[dict] = []
-    pending_drive_uploads: list[PendingDriveUpload] = []
+    pending_archive: list[PendingArchiveFile] = []
     BULK_CHUNK = 100  # PostgREST bulk insert chunk size
 
     for m in pkg.media:
@@ -532,10 +532,10 @@ def import_package(
             # Look up in the zip by full relative path or basename
             zip_bytes = pkg.zip_files.get(file_path) or pkg.zip_files.get(file_path.split("/")[-1])
             if zip_bytes:
-                # Resolve deployment context for Drive folder naming
+                # The deployment's context, which the archived file carries
                 dep_row = next((d for d in pkg.deployments if dep_id_map.get((d.get("deploymentID") or "").strip()) == ww_dep_id), {})
-                pending_drive_uploads.append(
-                    PendingDriveUpload(
+                pending_archive.append(
+                    PendingArchiveFile(
                         filename=file_name,
                         mime_type=mime,
                         file_bytes=zip_bytes,
@@ -586,7 +586,7 @@ def import_package(
     logger.info(
         "camtrapdp_import_media",
         inserted=media_inserted,
-        pending_drive_uploads=len(pending_drive_uploads),
+        pending_archive=len(pending_archive),
     )
 
     # ── 5. Insert observations (bulk, chunked) ─────────────────────────
@@ -757,5 +757,5 @@ def import_package(
         media_imported=media_inserted,
         observations_imported=obs_inserted,
         warnings=warnings,
-        pending_drive_uploads=pending_drive_uploads,
+        pending_archive=pending_archive,
     )

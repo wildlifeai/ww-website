@@ -7,7 +7,7 @@ from typing import Any, Optional
 from pydantic import BaseModel
 
 
-class PendingDriveUpload(BaseModel):
+class PendingArchiveFile(BaseModel):
     """A media file extracted from the zip that the archive (S3) stores."""
 
     filename: str
@@ -33,6 +33,6 @@ class CamtrapImportResult(BaseModel):
     warnings: list[str]
     # Files inside the zip that the archive stores (stripped before
     # returning to the client — handled inside the router).
-    pending_drive_uploads: list[PendingDriveUpload] = []
-    drive_uploads: Optional[dict[str, Any]] = None  # summary after upload
+    pending_archive: list[PendingArchiveFile] = []
+    archive: Optional[dict[str, Any]] = None  # the archive's counts: uploaded, skipped, failed
     ai_job_id: Optional[str] = None  # set when run_ai enqueued a SpeciesNet/Brain job

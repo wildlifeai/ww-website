@@ -32,7 +32,7 @@ Purpose = Literal["photos", "camtrapdp", "model"]
 def size_cap(purpose: str) -> int:
     """The largest file each upload endpoint takes, in bytes."""
     if purpose == "photos":
-        return settings.GOOGLE_DRIVE_MAX_FILE_SIZE_MB * 1024 * 1024
+        return settings.UPLOAD_MAX_FILE_SIZE_MB * 1024 * 1024
     return 50 * 1024 * 1024  # CamtrapDP packages (domain/camtrapdp.py MAX_UPLOAD_BYTES) and model files
 
 
