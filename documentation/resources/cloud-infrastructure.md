@@ -34,8 +34,9 @@ or orphaned, and both are bugs.
 > [step 8](../development%20reports/2026-10_aws-reannz-migration/README.md#migration-steps), about
 > 13 Dec 2026.** Production moved to [AWS](#aws) on
 > 2026-11-29. The `ww-backend` and `ww-embedding-worker` revisions are deactivated, not deleted,
-> and `deploy-backend.yml` is disabled (`gh workflow disable`), so a push to `main` no longer
-> rolls Azure; `ww-redis` still runs. The rollback steps are in the
+> and `ww-redis`'s since 2026-12-04. Nothing builds or deploys to Azure any more: `deploy-backend.yml`
+> and the Dockerfile's `api` stage went in [#564](https://github.com/wildlifeai/ww-website/issues/564),
+> so a rollback switches these revisions back on with the images they hold. The rollback steps are in the
 > [production checklist](../development%20reports/2026-10_aws-reannz-migration/README.md#production-checklist-steps-5-and-6);
 > before any of them, read
 > [why Azure stays inactive while AWS production runs jobs](../../.agents/skills/references/backend.md#async-job-system).
@@ -62,19 +63,17 @@ extra Log Analytics workspaces — that is the main source of sprawl and cost co
 | Resource | Type | Purpose | Status | Maintenance |
 |----------|------|---------|--------|-------------|
 | `ww-env` | Container Apps **environment** | Hosts all container apps; workload profiles **`Consumption`** (CPU apps) + **`gpu-t4`** (`Consumption-GPU-NC8as-T4`, serverless T4 for the worker); KEDA. | ✅ | Region-locked, so recreating it means recreating its apps. GPU profile: `az containerapp env workload-profile list -g WW-AE -n ww-env`. |
-| `wwregistry` | Container Registry (ACR) | Image repos `ww-backend` (api, `--target api`) + `ww-backend-worker` (worker). | ✅ | Standard SKU, admin-enabled; `az acr build` builds in-cloud (no local Docker). Login server `wwregistry.azurecr.io`. **`weekly-purge` task** keeps sha tags to the 5 newest per repo (SHA-only filter; `stable`/`latest` immune), see the cost-review action. |
+| `wwregistry` | Container Registry (ACR) | Image repos `ww-backend` (the API) + `ww-backend-worker` (the ML worker), the images the rollback's revisions hold; nothing pushes to them since #564. | ✅ | Standard SKU, admin-enabled; `az acr build` builds in-cloud (no local Docker). Login server `wwregistry.azurecr.io`. **`weekly-purge` task** keeps sha tags to the 5 newest per repo (SHA-only filter; `stable`/`latest` immune), see the cost-review action. |
 | `wwuploadsae` | Storage account | **Azure Blob** temporary upload buffer (deleted after Drive archival), container `wildlife-watcher-uploads`, and `wildlife-watcher-uploads-dev` for a local backend on the Azure path (`OBJECT_STORE_BACKEND=azure`, the code default). Also `camtrapdp-exports`, the private container for the CamtrapDP export ZIPs (#387), shared by every Azure-backed API (prod, and a local one with the connection string): job ids never collide and nothing lists it. | ✅ | Connection string is an ACA secret on the apps. Public blob access is off for the account, so export links are read-only SAS links. The exports' lifecycle rule is [below](#wwuploadsae-lifecycle-rule). |
-| `ww-backend` | Container App | **Production's rollback API** (`--target api`), its revision deactivated since 2026-11-29; min 1 / max 2 when active. `REDIS_URL` → `ww-redis` (since 2026-07-26), so it offloads jobs to `ww-embedding-worker`. FQDN `ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io`. | ✅ | Prod Supabase project; secrets as **ACA secrets**. **`min-replicas` is set by CI, not by hand**, see the note below. Google Drive archival configured **2026-07-26**: `GOOGLE_DRIVE_ENABLED`, `GOOGLE_DRIVE_FOLDER_ID`, secret `google-sa-json` (⚠️ currently the **same service account as dev**, `ww-drive-uploader@…`; split it before it matters for rotation or audit). Before that date all three were unset, so prod stored no images at all. Console logs can lag ~1 day, so don't use them to prove live traffic. |
-| `ww-redis` | Container App | **The rollback's ARQ broker**, still running: internal `redis:7-alpine`, TCP, `exposedPort=6379`, no volume. 0.5 vCPU / 1 Gi, min 1 / max 1, created 2026-07-26. | ✅ | Reach it app-to-app by the **short name** `redis://ww-redis:6379` (the `.internal.*` FQDN times out for TCP). **Not KEDA-reachable**, see the worker scaling note. Still at the runbook's size; the dev broker ran on 0.25 vCPU / 0.5 Gi. |
-| `ww-embedding-worker` | Container App | **The rollback's ML worker** (`--target worker`), its revision deactivated since 2026-11-29, on the **`gpu-t4`** profile, 4 vCPU / 16 Gi, created 2026-07-26 from the [runbook](prod-worker-provisioning-runbook.md). SpeciesNet detect + per-crop BioCLIP + DINOv3 (Wildlife Brain), about 1 to 2 s an image against 30 to 50 s on CPU, over the prod Supabase project; `REDIS_URL` → `ww-redis`. | ✅ | `EMBEDDING_DEVICE=cuda` / `BIOCLIP_DEVICE=cuda` (SpeciesNet auto-detects CUDA); the gated DINOv3 weights need the `hf-token` secret (else `image_count=0`). Scales **0↔1** on its own KEDA rule over **prod** `api_jobs`, 1-hour window (see below). `deploy-backend.yml`, disabled since 2026-11-29, rolled it with `revision copy` on each push to `main`. Secrets as ACA secrets, including its own `pg-conn` and `hf-token`. |
+| `ww-backend` | Container App | **Production's rollback API**, its revision deactivated since 2026-11-29; min 1 / max 2 when active. `REDIS_URL` → `ww-redis` (since 2026-07-26), so it offloads jobs to `ww-embedding-worker`. FQDN `ww-backend.bravesand-8bd2f1d4.australiaeast.azurecontainerapps.io`. | ✅ | Prod Supabase project; secrets as **ACA secrets**. **`min-replicas` is set by CI, not by hand**, see the note below. Google Drive archival configured **2026-07-26**: `GOOGLE_DRIVE_ENABLED`, `GOOGLE_DRIVE_FOLDER_ID`, secret `google-sa-json` (⚠️ currently the **same service account as dev**, `ww-drive-uploader@…`; split it before it matters for rotation or audit). Before that date all three were unset, so prod stored no images at all. Console logs can lag ~1 day, so don't use them to prove live traffic. |
+| `ww-redis` | Container App | **The rollback's ARQ broker**, its revision deactivated since 2026-12-04: internal `redis:7-alpine`, TCP, `exposedPort=6379`, no volume. 0.5 vCPU / 1 Gi, min 1 / max 1, created 2026-07-26. | ✅ | Reach it app-to-app by the **short name** `redis://ww-redis:6379` (the `.internal.*` FQDN times out for TCP). **Not KEDA-reachable**, see the worker scaling note. Still at the runbook's size; the dev broker ran on 0.25 vCPU / 0.5 Gi. |
+| `ww-embedding-worker` | Container App | **The rollback's ML worker**, its revision deactivated since 2026-11-29, on the **`gpu-t4`** profile, 4 vCPU / 16 Gi, created 2026-07-26 from the [runbook](prod-worker-provisioning-runbook.md). SpeciesNet detect + per-crop BioCLIP + DINOv3 (Wildlife Brain), about 1 to 2 s an image against 30 to 50 s on CPU, over the prod Supabase project; `REDIS_URL` → `ww-redis`. | ✅ | `EMBEDDING_DEVICE=cuda` / `BIOCLIP_DEVICE=cuda` (SpeciesNet auto-detects CUDA); the gated DINOv3 weights need the `hf-token` secret (else `image_count=0`). Scales **0↔1** on its own KEDA rule over **prod** `api_jobs`, 1-hour window (see below). `deploy-backend.yml`, disabled since 2026-11-29, rolled it with `revision copy` on each push to `main`. Secrets as ACA secrets, including its own `pg-conn` and `hf-token`. |
 | `ww-kv-dev-ae` | Key Vault | **The old shared dev `.env`**, one secret, `ww-website-dotenv`, holding the whole file. Nothing reads it: `scripts/fetch-env.sh` and `fetch-env.ps1` write the `.env` from `/ww/dev/` ([#466](https://github.com/wildlifeai/ww-website/issues/466)). | ✅ | None; deleted with `WW-AE` in step 8. |
 | Log Analytics workspace `workspace-g5jt` | Log Analytics | Container Apps logs (auto-created with the env). | ✅ | Keep exactly one. |
 
-> **`min-replicas` is owned by [`deploy-backend.yml`](../../.github/workflows/deploy-backend.yml), not by
-> `az`.** The deploy step passes `--min-replicas 1` on every run, so a manual
-> `az containerapp update --min-replicas …` survives only until the next deploy. Change it in the
-> workflow's *Determine target* step, or it silently reverts. (Prod stays warm so the public
-> "Try the demo" button doesn't hit the ~1-min cold start.)
+> **`min-replicas` 1 on the API** was set by `deploy-backend.yml` on each deploy, so prod stayed
+> warm for the public "Try the demo" button; the workflow went in #564, and the value stays as it
+> last set it.
 
 **Worker scaling (the one subtlety).** The ARQ broker is an internal Redis container, fine for
 **app-to-app** (worker/API reach it by short name) but **the ACA KEDA operator cannot reach it**
@@ -435,7 +434,7 @@ Run quarterly (or before a cost review):
 - [ ] Exactly one Log Analytics workspace.
 - [ ] `ww-embedding-worker` returns to **0 replicas when idle** (KEDA `pg-conn` working), or it is
       silently billing always-on.
-- [ ] Container Apps `min/max-replicas` match intent (API min 1, set by `deploy-backend.yml`;
+- [ ] Container Apps `min/max-replicas` match intent (API min 1, as `deploy-backend.yml` last set it;
       worker min 0 + KEDA).
 - [ ] ACR repo tags aren't accumulating unbounded (`az acr repository show-tags`).
 - [ ] Secrets are ACA secrets, not plaintext env (the legacy dev app stored Supabase/Azure/Google

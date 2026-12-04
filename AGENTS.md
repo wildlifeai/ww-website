@@ -57,8 +57,8 @@ interpreter, and its count is wrong.
 `react-doctor.yml` runs React Doctor on every pull request and fails one that introduces any
 warning. `ci.yml` runs the other gates, the unit tests (`npm test`, vitest) inside the required
 Frontend Lint (ESLint) check, and adds three that only run there: pytest
-with a statement-coverage floor, builds of the backend's `lambda` (arm64, what AWS runs) and `api` (the
-Azure rollback, until #564) Docker stages, each started and asked for `/docs`, and a check that `backend/openapi.json` matches the app (regenerate it with
+with a statement-coverage floor, a build of the backend's `lambda` Docker stage (arm64, what AWS
+runs), started and asked for `/docs`, and a check that `backend/openapi.json` matches the app (regenerate it with
 `python scripts/export_openapi.py` in `backend/` when a route or a model changes). The coverage
 floor and the `size-limit` budgets in `frontend/package.json` are ratchets set just under today's
 figures: raising one is a deliberate change in the pull request that needs it. The comment above

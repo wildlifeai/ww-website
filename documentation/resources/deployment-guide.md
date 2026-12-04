@@ -2,12 +2,12 @@
 
 How to deploy the Wildlife Watcher V2 platform (backend + frontend) to production.
 
-> **AWS:** dev and production run on AWS, with the GPU work as batches on the REANNZ cluster: the dev site since 2026-11-26, the production site since 2026-11-29 ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). The code defaults still keep the Azure path. The Azure sections below describe production's rollback, kept until step 8 ([cloud-infrastructure.md](cloud-infrastructure.md#azure)). Status, design and the AWS deploy steps: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md); signing in to AWS: [cloud-infrastructure.md](cloud-infrastructure.md#signing-in-to-aws).
+> **AWS:** dev and production run on AWS, with the GPU work as batches on the REANNZ cluster: the dev site since 2026-11-26, the production site since 2026-11-29 ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). The code defaults still keep the Azure path, but nothing deploys to Azure any more. The Azure sections below describe production's rollback, switched off and kept until step 8 ([cloud-infrastructure.md](cloud-infrastructure.md#azure)). Status, design and the AWS deploy steps: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md); signing in to AWS: [cloud-infrastructure.md](cloud-infrastructure.md#signing-in-to-aws).
 
 ## Table of Contents
 
 - [Environments](#environments)
-- [Backend Deployment (Azure Container Apps)](#backend-deployment-azure-container-apps)
+- [Backend Deployment](#backend-deployment)
 - [Frontend Deployment (Cloudflare Pages)](#frontend-deployment-cloudflare-pages)
 - [Environment Variables](#environment-variables)
 - [Supabase Setup](#supabase-setup)
@@ -42,63 +42,19 @@ How to deploy the Wildlife Watcher V2 platform (backend + frontend) to productio
 
 ---
 
-## Backend Deployment (Azure Container Apps)
+## Backend Deployment
 
-Production's rollback until step 8 ([cloud-infrastructure.md](cloud-infrastructure.md#azure)): a containerised FastAPI application on **Azure Container Apps** (Consumption plan), deployed via **Azure Container Registry (ACR)**.
+Dev and production deploy to AWS through [`deploy-aws.yml`](#aws-deploy-awsyml), with the settings in
+[AWS and the REANNZ batch](#aws-and-the-reannz-batch).
 
-### Architecture
+### The Azure rollback
 
-```
-GitHub Actions (CI/CD)
-  │
-  ├── Build Docker image (backend/Dockerfile, --target api)
-  ├── Push to Azure Container Registry (wwregistry.azurecr.io)
-  └── Update Azure Container App
-        │
-        ▼
-Azure Container App ("ww-backend", rollback)           ──REDIS_URL set──▶  ARQ GPU worker
-  ├── FastAPI API Server (port 8000)                                       ("ww-embedding-worker",
-  ├── Job dispatch: ARQ when REDIS_URL is set, else in-process asyncio       --target worker, serverless T4)
-  └── Supabase sync for job persistence (api_jobs table)
-```
-
-> **Note**: heavy ML work (SpeciesNet, BioCLIP, DINOv3) runs in a **separate ARQ GPU worker**, not in
-> the API container, because the lean `--target api` image carries no ML deps. The Azure rollback
-> has its worker (serverless T4, scale-to-zero) since 2026-07-26; on AWS, dev's and production's
-> GPU work runs as REANNZ batches ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). With `REDIS_URL` unset, `dispatch.py`
-> falls back to running jobs in-process.
-> Live state: [cloud-infrastructure.md](cloud-infrastructure.md) · how the prod worker was built:
-> [prod-worker-provisioning-runbook.md](prod-worker-provisioning-runbook.md).
-
-### Manual Deployment
-
-```bash
-# 1. Build the Docker image (--target api: the lean image, no ML deps)
-docker build --target api -t wwregistry.azurecr.io/ww-backend:latest -f backend/Dockerfile backend/
-
-# 2. Push to ACR
-docker push wwregistry.azurecr.io/ww-backend:latest
-
-# 3. Update the Container App
-az containerapp update \
-  --name ww-backend \
-  --resource-group WW-AE \
-  --image wwregistry.azurecr.io/ww-backend:latest
-```
-
-### Verify Deployment
-
-```bash
-# Get the FQDN
-FQDN=$(az containerapp show \
-  --name ww-backend \
-  --resource-group WW-AE \
-  --query "properties.configuration.ingress.fqdn" -o tsv)
-
-# Health check
-curl "https://${FQDN}/health"
-# → {"status": "ok"}
-```
+Until step 8 deletes the resource group `WW-AE` ([#564](https://github.com/wildlifeai/ww-website/issues/564)),
+production's last Azure revisions are kept, switched off: `ww-backend` (the API),
+`ww-embedding-worker` (its ML worker) and `ww-redis` (their queue). Nothing builds or deploys
+Azure images any more: the workflow `deploy-backend.yml` and the Dockerfile's `api` stage went in
+#564, so a rollback switches those revisions back on with the images they hold
+([cloud-infrastructure.md](cloud-infrastructure.md#azure)).
 
 ---
 
@@ -482,35 +438,6 @@ vector database.
 
 ## CI/CD Pipeline
 
-### Backend: GitHub Actions → ACR → Azure Container App
-
-The workflow `.github/workflows/deploy-backend.yml` deployed production to Azure until 2026-11-29.
-It is disabled since (`gh workflow disable`), so a push to `main` no longer rolls Azure, and
-enabling it is the first rollback step ([cloud-infrastructure.md](cloud-infrastructure.md#azure)).
-Enabled, it triggers on pushes to `main`
-that touch what the images are built from: `backend/app/`, `backend/requirements*.txt`, `backend/Dockerfile`,
-`backend/.dockerignore` or the workflow itself. A frontend, docs or test push does not rebuild or
-redeploy anything; `workflow_dispatch` forces a run. The filter exists because every push used to
-rebuild the worker image in the registry, about 12 minutes of paid build time each (NZ$34 in
-October 2026).
-
-| Branch | Target Container Apps | Image Tag |
-|--------|---------------------|-----------|
-| `main` | `ww-backend` + `ww-embedding-worker` | `latest` + `<sha>` |
-
-Dev and production deploy to AWS: [`deploy-aws.yml`](#aws-deploy-awsyml).
-
-### Required GitHub Secrets
-
-| Secret | Description |
-|--------|-------------|
-| `ACR_LOGIN_SERVER` | Azure Container Registry login server |
-| `ACR_USERNAME` | ACR admin username |
-| `ACR_PASSWORD` | ACR admin password |
-| `AZURE_CREDENTIALS` | Azure service principal JSON (for `az login`) |
-| `DEMO_EMAIL`, `DEMO_PASSWORD` | Set on the API at each deploy, for *Try the demo* ([demo-account.md](demo-account.md)) |
-| `HF_TOKEN` | Synced to the worker's `hf-token` secret for the gated DINOv3 weights; the workflow warns when it is missing |
-
 ### AWS: `deploy-aws.yml`
 
 `.github/workflows/deploy-aws.yml` builds the `lambda` and `gpu` images and deploys `ww-<env>` with SAM,
@@ -616,9 +543,8 @@ This automatically captures:
 
 ### Azure Container Apps
 
-> `min-replicas` for the API is **set by [`deploy-backend.yml`](../../.github/workflows/deploy-backend.yml)
-> on every deploy** (1). A manual `az containerapp update --min-replicas …` is overwritten by the next
-> deploy, so change the workflow's *Determine target* step instead.
+> The rollback's settings, as `deploy-backend.yml` last set them; the workflow went in
+> [#564](https://github.com/wildlifeai/ww-website/issues/564).
 
 | Setting | `ww-backend` (the rollback) |
 |---------|-----------------------------|
@@ -641,7 +567,7 @@ az containerapp update \
 ### GPU Worker + Scale-to-Zero (the ML worker)
 
 Heavy ML (SpeciesNet detect, BioCLIP classify, DINOv3 embeddings) runs in a **separate ARQ worker** on
-a serverless T4 GPU that scales to zero when idle. The API keeps the lean `--target api` image. The seam:
+a serverless T4 GPU that scales to zero when idle. The API keeps its lean image, with no ML deps. The seam:
 
 - [`dispatch.py`](../../backend/app/jobs/dispatch.py): `REDIS_URL` set → `enqueue_job` pushes to Redis and the worker runs the job; empty → in-process. The lean API image never imports torch/SpeciesNet.
 - Dockerfile **`worker`** target bundles `requirements-ml.txt` (torch, transformers, hdbscan, umap, speciesnet); its CMD is `arq app.jobs.worker.WorkerSettings`.
