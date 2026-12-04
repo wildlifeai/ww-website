@@ -18,6 +18,7 @@ import pytest
 from app.config import settings
 from app.domain import pipeline
 from app.jobs import definitions, dispatch, store
+from app.jobs import upload as upload_job
 from app.schemas.job import JobStatus
 from app.schemas.pipeline import PipelineStepType
 from app.services import object_store
@@ -60,20 +61,20 @@ def test_the_outcome_says_what_the_ai_did(monkeypatch, deps, steps, run_ai, queu
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 60)
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 240)
     monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
-    assert definitions.upload_ai_outcome(deps, steps, run_ai, queued) == (result, words)
+    assert upload_job.upload_ai_outcome(deps, steps, run_ai, queued) == (result, words)
 
 
 def test_a_batch_with_no_stated_wait_says_only_the_next_gpu_run(monkeypatch):
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 0)
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 0)
     monkeypatch.setattr(settings, "BATCH_CRON_UTC_TIMES", "")
-    _, words = definitions.upload_ai_outcome([DEP], STEPS, True, (AI_JOB, "batch"))
+    _, words = upload_job.upload_ai_outcome([DEP], STEPS, True, (AI_JOB, "batch"))
     assert words == "AI analysis queued for the next GPU run (job a1b2c3d4)"
 
 
 def test_a_batch_with_a_schedule_counts_down_to_the_next_run(monkeypatch):
-    monkeypatch.setattr(definitions, "batch_wait_phrase", lambda: "in about 4 hours")
-    _, words = definitions.upload_ai_outcome([DEP], STEPS, True, (AI_JOB, "batch"))
+    monkeypatch.setattr(upload_job, "batch_wait_phrase", lambda: "in about 4 hours")
+    _, words = upload_job.upload_ai_outcome([DEP], STEPS, True, (AI_JOB, "batch"))
     assert words == "AI analysis queued for the next GPU run, in about 4 hours (job a1b2c3d4)"
 
 
@@ -112,10 +113,10 @@ def upload(monkeypatch):
 
     monkeypatch.setattr(object_store, "retrieve_blob", retrieve)
     monkeypatch.setattr(object_store, "delete_blob", noop)
-    monkeypatch.setattr(definitions, "make_batch_thumbnails", noop)
-    monkeypatch.setattr(definitions, "emit_detection_notifications", noop)
-    monkeypatch.setattr(definitions, "build_pipeline_steps", lambda: STEPS)
-    monkeypatch.setattr(definitions, "auto_embed_deployment", noop)
+    monkeypatch.setattr(upload_job, "make_batch_thumbnails", noop)
+    monkeypatch.setattr(upload_job, "emit_detection_notifications", noop)
+    monkeypatch.setattr(upload_job, "build_pipeline_steps", lambda: STEPS)
+    monkeypatch.setattr(upload_job, "auto_embed_deployment", noop)
     monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
     monkeypatch.setattr(settings, "BATCH_MAX_WAIT_MINUTES", 60)
     monkeypatch.setattr(settings, "BATCH_CRON_INTERVAL_MINUTES", 240)
@@ -160,7 +161,7 @@ async def test_a_run_handed_on_says_queued_with_its_job(upload, monkeypatch):
         assert name == "annotate_deployments_job" and args[0] == AI_JOB
         return "batch"
 
-    monkeypatch.setattr(definitions, "reserve_ai_job", reserve)
+    monkeypatch.setattr(upload_job, "reserve_ai_job", reserve)
     monkeypatch.setattr(dispatch, "enqueue_job", enqueue)
     job = await upload()
     assert job.status == JobStatus.COMPLETED
@@ -179,7 +180,7 @@ async def test_a_run_left_for_the_gpu_batch_states_the_wait(upload, monkeypatch)
         made.append(await store.create_job(user_id=user_id, kind="ai_pipeline", label="AI", deployment_ids=dep_ids))
         return made[0], dep_ids, {}, {}
 
-    monkeypatch.setattr(definitions, "reserve_ai_job", reserve)
+    monkeypatch.setattr(upload_job, "reserve_ai_job", reserve)
     job = await upload()
     ai = await store.get_job(made[0])
     assert ai is not None and ai.batch_wait is not None and ai.batch_wait.usual_wait_minutes == 300
@@ -193,7 +194,7 @@ async def test_joining_a_queued_batch_job_names_that_job(upload, monkeypatch):
     async def reserve(dep_ids, user_id):
         return None, [], {d: AI_JOB for d in dep_ids}, {}
 
-    monkeypatch.setattr(definitions, "reserve_ai_job", reserve)
+    monkeypatch.setattr(upload_job, "reserve_ai_job", reserve)
     job = await upload()
     assert job.message == "✅ Done: 2 images stored, AI analysis queued for the next GPU run, usually within 5 hours (job a1b2c3d4)"
     assert job.result == {"ai": "queued", "ai_job_id": AI_JOB}
@@ -208,13 +209,13 @@ async def test_joining_a_queued_batch_job_names_that_job(upload, monkeypatch):
     ],
 )
 async def test_an_upload_that_did_not_run_the_ai_says_why(upload, monkeypatch, kwargs, steps, reason):
-    monkeypatch.setattr(definitions, "build_pipeline_steps", lambda: steps)
+    monkeypatch.setattr(upload_job, "build_pipeline_steps", lambda: steps)
     monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")  # offload configured, nothing queued
 
     async def must_not_run(*_a, **_k):
         raise AssertionError("the AI must not be dispatched")
 
-    monkeypatch.setattr(definitions, "reserve_ai_job", must_not_run)
+    monkeypatch.setattr(upload_job, "reserve_ai_job", must_not_run)
     job = await upload(**kwargs)
     assert job.status == JobStatus.COMPLETED
     assert job.message == f"✅ Done: 2 images stored, AI not run ({reason})"
@@ -258,9 +259,9 @@ def stored(monkeypatch):
     async def none_reflected(_dep_id):
         return 0
 
-    monkeypatch.setattr(definitions, "unregistered_uploads", lambda _svc, candidates: candidates)
+    monkeypatch.setattr(upload_job, "unregistered_uploads", lambda _svc, candidates: candidates)
     monkeypatch.setattr("app.domain.edge_reflection.reflect_edge_deployment", none_reflected)
-    monkeypatch.setattr(definitions, "make_batch_thumbnails", make)
+    monkeypatch.setattr(upload_job, "make_batch_thumbnails", make)
     return files, batches
 
 
@@ -270,7 +271,7 @@ async def test_a_batch_left_for_the_gpu_run_makes_the_thumbnails_of_its_own_rows
     async def reserve(dep_ids, user_id):
         return None, [], {d: AI_JOB for d in dep_ids}, {}
 
-    monkeypatch.setattr(definitions, "reserve_ai_job", reserve)
+    monkeypatch.setattr(upload_job, "reserve_ai_job", reserve)
     files, batches = stored
     await upload(stored=files)
     assert [[(r["file_path"], r["timestamp"]) for r in rows] for rows in batches] == [

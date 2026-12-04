@@ -156,8 +156,9 @@ parameters into the environment) and `app/lambda_events.py`; `services/object_st
 local directory, and the archive), `services/incoming.py` (presigned uploads),
 `services/lambda_invoke.py` (jobs to the `cpu` function); `jobs/batch_infer.py` (the cluster's
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
-`jobs/pipeline_run.py` (*Run AI again*), `jobs/camtrapdp_import.py`, `jobs/inat_sync.py`,
-`jobs/drive_archive.py` (`migrate_archive_job`, migration step 7).
+`jobs/upload.py` (the upload job, one function per phase), `jobs/pipeline_run.py` (*Run AI again*),
+`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`, `jobs/drive_archive.py` (`migrate_archive_job`,
+migration step 7).
 
 ### Adding a feature (backend)
 

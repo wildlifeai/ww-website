@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Upload dedup sees every media row, not just PostgREST's first 1,000 (#317)."""
 
-from app.jobs.definitions import _DEDUP_CHUNK, unregistered_uploads
+from app.jobs.upload import _DEDUP_CHUNK, unregistered_uploads
 
 DEP = "00000000-0000-0000-0000-0000000000d1"
 OTHER = "00000000-0000-0000-0000-0000000000d2"
