@@ -405,10 +405,10 @@ class GeminiPresenceStep(PipelineStep):
         media_ids = [m["id"] for m in media]
 
         def _already_done() -> set[str]:
-            if not media_ids:
-                return set()
-            resp = svc.table("observations").select("media_id").in_("media_id", media_ids).eq("source_model_version", model).execute()
-            return {r["media_id"] for r in rows_of(resp)}
+            rows = read_by_media(
+                media_ids, lambda ids: svc.table("observations").select("media_id").in_("media_id", ids).eq("source_model_version", model).order("id")
+            )
+            return {r["media_id"] for r in rows}
 
         done = await asyncio.to_thread(_already_done)
         todo = [m for m in media if m["id"] not in done]
@@ -1063,6 +1063,17 @@ def cloud_annotated_media_ids(ai_rows: list[dict]) -> set[str]:
 HUMAN_VERDICT_STATES = ("human_reviewed", "expert_reviewed", "consensus_approved")
 
 
+def read_by_media(media_ids: list[str], build: Callable[[list[str]], Any]) -> list[dict]:
+    """Every row of a read filtered on ``media_ids``: 100 ids a request, each paged past
+    PostgREST's 1,000-row cap (#599). ``build(ids)`` returns the query for those ids, ordered on a
+    unique key. A run in process can hand a step its whole photo list. Blocking."""
+    rows: list[dict] = []
+    for i in range(0, len(media_ids), 100):
+        chunk = media_ids[i : i + 100]
+        rows.extend(read_all(lambda: build(chunk)))
+    return rows
+
+
 def human_verdict_media_ids(svc, *, deployment_id: str | None = None, media_ids=None, model_version: str | None = None) -> set[str]:
     """Media that carry a live human verdict, by deployment or by media id.
 
@@ -1479,8 +1490,10 @@ class BioCLIPStep(PipelineStep):
         media_ids = [m["id"] for m in media]
 
         def _fetch_crops() -> dict[str, str]:
-            resp = svc.table("media_assets").select("media_id, animal_crop_url").in_("media_id", media_ids).execute()
-            return {r["media_id"]: r["animal_crop_url"] for r in rows_of(resp) if r.get("animal_crop_url")}
+            rows = read_by_media(
+                media_ids, lambda ids: svc.table("media_assets").select("media_id, animal_crop_url").in_("media_id", ids).order("media_id")
+            )
+            return {r["media_id"]: r["animal_crop_url"] for r in rows if r.get("animal_crop_url")}
 
         crop_map = await asyncio.to_thread(_fetch_crops)
 
@@ -1491,19 +1504,20 @@ class BioCLIPStep(PipelineStep):
         suppress_when_confident = not config.get("bioclip_always", False)
 
         def _fetch_confident_speciesnet() -> set[str]:
-            if not media_ids:
-                return set()
-            resp = (
-                svc.table("observations")
-                .select("media_id")
-                .in_("media_id", media_ids)
-                .eq("source_type", "ai")
-                .eq("observation_type", "animal")
-                .like("source_model_version", "speciesnet%")
-                .gte("confidence", SPECIES_CONFIDENCE)
-                .execute()
+            rows = read_by_media(
+                media_ids,
+                lambda ids: (
+                    svc.table("observations")
+                    .select("media_id")
+                    .in_("media_id", ids)
+                    .eq("source_type", "ai")
+                    .eq("observation_type", "animal")
+                    .like("source_model_version", "speciesnet%")
+                    .gte("confidence", SPECIES_CONFIDENCE)
+                    .order("id")
+                ),
             )
-            return {r["media_id"] for r in rows_of(resp)}
+            return {r["media_id"] for r in rows}
 
         confident_ids = await asyncio.to_thread(_fetch_confident_speciesnet) if suppress_when_confident else set()
 
@@ -1624,18 +1638,19 @@ class BioCLIPStep(PipelineStep):
         observations_created = 0
 
         def _fetch_animal_crops() -> list[dict]:
-            if not media_ids:
-                return []
-            resp = (
-                svc.table("observations")
-                .select("id, media_id, crop_url, confidence, bbox_x, bbox_y, bbox_w, bbox_h")
-                .in_("media_id", media_ids)
-                .eq("source_type", "ai")
-                .eq("observation_type", "animal")
-                .like("source_model_version", "speciesnet%")
-                .execute()
+            rows = read_by_media(
+                media_ids,
+                lambda ids: (
+                    svc.table("observations")
+                    .select("id, media_id, crop_url, confidence, bbox_x, bbox_y, bbox_w, bbox_h")
+                    .in_("media_id", ids)
+                    .eq("source_type", "ai")
+                    .eq("observation_type", "animal")
+                    .like("source_model_version", "speciesnet%")
+                    .order("id")
+                ),
             )
-            return [r for r in rows_of(resp) if r.get("crop_url")]
+            return [r for r in rows if r.get("crop_url")]
 
         obs_rows = await asyncio.to_thread(_fetch_animal_crops)
 

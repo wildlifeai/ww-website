@@ -104,15 +104,17 @@ async def list_clusters(request: Request, deployment_id: str, user=Depends(get_c
         if not latest.data:
             return None, []
         run_id = rows_of(latest)[0]["id"]
-        clusters = (
-            svc.table("cluster_assignments")
-            .select("*")
-            .eq("deployment_id", deployment_id)
-            .eq("embedding_run_id", run_id)
-            .order("image_count", desc=True)
-            .execute()
+        clusters = read_all(
+            lambda: (
+                svc.table("cluster_assignments")
+                .select("*")
+                .eq("deployment_id", deployment_id)
+                .eq("embedding_run_id", run_id)
+                .order("image_count", desc=True)
+                .order("id")
+            )
         )
-        return run_id, rows_of(clusters)
+        return run_id, clusters
 
     run_id, clusters = await asyncio.to_thread(_fetch)
     photos, crops = (None, None) if run_id else await asyncio.to_thread(embedding_lifecycle.photos_and_crops, svc, deployment_id)
@@ -168,29 +170,33 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
             return ApiResponse(error=ApiError(code="TOO_MANY_PHOTOS", message=message), meta=ApiMeta(request_id=req_id))
 
     def _fetch():
-        # 1. Get the latest completed embedding run per deployment.
-        runs_resp = (
-            svc.table("embedding_runs")
-            .select("id, deployment_id, model_name")
-            .in_("deployment_id", body.deployment_ids)
-            .eq("status", "complete")
-            .order("created_at", desc=True)
-            .execute()
+        # 1. Get the latest completed embedding run per deployment, from every page: a
+        # deployment whose latest run fell past row 1,000 would drop out (#599).
+        runs = read_all(
+            lambda: (
+                svc.table("embedding_runs")
+                .select("id, deployment_id, model_name")
+                .in_("deployment_id", body.deployment_ids)
+                .eq("status", "complete")
+                .order("created_at", desc=True)
+                .order("id")
+            )
         )
-        if not runs_resp.data:
+        if not runs:
             return [], {}, [], []
 
         # Keep only the latest run per deployment.
         seen: dict[str, dict] = {}
-        for r in rows_of(runs_resp):
+        for r in runs:
             if r["deployment_id"] not in seen:
                 seen[r["deployment_id"]] = r
         latest_runs = list(seen.values())
         run_ids = [r["id"] for r in latest_runs]
 
-        # 2. Fetch cluster assignments for all runs.
-        clusters_resp = svc.table("cluster_assignments").select("*").in_("embedding_run_id", run_ids).order("image_count", desc=True).execute()
-        clusters = rows_of(clusters_resp)
+        # 2. Fetch cluster assignments for all runs, every page.
+        clusters = read_all(
+            lambda: svc.table("cluster_assignments").select("*").in_("embedding_run_id", run_ids).order("image_count", desc=True).order("id")
+        )
 
         # 3. Fetch member media per cluster (with optional confidence filter), every page.
         members = read_all(lambda: _members_query("media_id, cluster_id, deployment_id, cluster_confidence, is_outlier").order("media_id"))

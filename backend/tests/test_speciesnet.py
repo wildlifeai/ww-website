@@ -484,7 +484,8 @@ async def test_per_crop_run_inserts_beside_speciesnet_and_never_updates_it(monke
     from app.domain import media_resolver, pipeline
 
     svc = MagicMock()
-    fetch = svc.table.return_value.select.return_value.in_.return_value.eq.return_value.eq.return_value.like.return_value.execute
+    like = svc.table.return_value.select.return_value.in_.return_value.eq.return_value.eq.return_value.like
+    fetch = like.return_value.order.return_value.range.return_value.execute
     fetch.return_value.data = [_DETECTION]
     monkeypatch.setattr(pipeline, "create_service_client", lambda: svc)
     deleted = []
@@ -552,7 +553,8 @@ async def test_per_crop_rows_take_the_bioclip_floor_not_the_run_threshold(monkey
 
     async def written(config):
         svc = MagicMock()
-        fetch = svc.table.return_value.select.return_value.in_.return_value.eq.return_value.eq.return_value.like.return_value.execute
+        like = svc.table.return_value.select.return_value.in_.return_value.eq.return_value.eq.return_value.like
+        fetch = like.return_value.order.return_value.range.return_value.execute
         fetch.return_value.data = detections
         monkeypatch.setattr(pipeline, "create_service_client", lambda: svc)
         await pipeline.BioCLIPStep().run([{"id": "m1", "deployment_id": "dep"}], "dep", config)
