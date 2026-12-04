@@ -283,12 +283,12 @@ where creating its deployment collided with the row the list was about to show.
 `derivePhase` returns **`failed`** — the dock can no longer end green when nothing was stored:
 
 - a batch request throws → `failedFiles` + `uploadError` (per-batch catch in `startUpload`);
-- the server refuses storage → the response's `drive_upload.enabled === false`
+- the server refuses storage → the response's `upload_job.enabled === false`
   (nowhere to archive, `settings.archive_enabled` false because `S3_BUCKET` is unset →
   `reason: "server_disabled"`) is logged as an error and
   fails the run. Production ran exactly this way for weeks while the dock showed a green tick
   (Jul 2026), the incident this branch guards against;
-- the server took the batch but could not start its upload job → `drive_upload.status === "error"`
+- the server took the batch but could not start its upload job → `upload_job.status === "error"`
   counts the whole batch as failed and surfaces the reason in the dock. On the 2026-09-05 bench
   run a batch lost its job to a dropped Supabase connection and only a log line said so.
 
@@ -310,11 +310,11 @@ POST /api/exif/parse  → parse EXIF, drop WW500 test photos (domain/exif.py is_
                         counted as `test_photos_skipped` in the response and the job summary),
                         bind deployment (EXIF Deployment_ID, else card-folder prefix;
                         `deployment_id_source` says which), buffer bytes in the object store
-                        (OBJECT_STORE_BACKEND), enqueue upload_drive_images_job
-upload_drive_images_job:
+                        (OBJECT_STORE_BACKEND), enqueue upload_images_job
+upload_images_job:
   DOWNLOAD → PREPROCESS (name each photo by its capture time)
-  → DRIVE_UPLOAD     the archive (object_store.archive_service): S3 under originals/, a key that
-                      already exists is skipped (the phase keeps its Drive-era name until #564's C5)
+  → ARCHIVE          the archive (object_store.archive_service): S3 under originals/, a key that
+                      already exists is skipped
   → REGISTER MEDIA   insert `media` rows (file_path = s3://..., file_hash) so images
                       appear in the Media grid and the pipeline has something to run on
                       (EXIF timestamps are normalised "YYYY:MM:DD HH:MM:SS" → ISO before insert —

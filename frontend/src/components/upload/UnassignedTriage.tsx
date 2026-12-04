@@ -1,8 +1,8 @@
 /**
  * UnassignedTriage, resolve photos that arrive without a deployment.
  *
- * Why this exists: media rows are only created for files that reach Google
- * Drive, and `candidates` in the drive-upload job requires a deployment_id
+ * Why this exists: media rows are only created for files that reach the
+ * archive, and `candidates` in the upload job requires a deployment_id
  * (backend/app/jobs/definitions.py). A photo with no deployment is therefore
  * never stored and never appears anywhere, while the dock still reports the
  * run as complete. Silently dropping a card's photos is the failure this

@@ -4,20 +4,20 @@ import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAi
 
 const WAIT = { queued_at: '2026-11-22T01:00:00+00:00', usual_wait_minutes: 300 }
 
-const drive = (status: string): PipelineJob => ({ id: `drive-${status}`, status, progress: 1, fileCount: 10 })
+const upload = (status: string): PipelineJob => ({ id: `upload-${status}`, status, progress: 1, fileCount: 10 })
 const ai = (status: string, batchWait: PipelineJob['batchWait'] = null): PipelineJob => ({ id: `ai-${status}`, status, progress: 0, fileCount: 0, batchWait })
 const state = (jobs: PipelineJob[]): PipelineState => ({ totalFiles: 10, uploadedFiles: 10, jobs, logs: [], lastUpdateTs: 0 })
 
 describe('aiBatchWait', () => {
   it('is the wait while the AI job waits for the GPU batch', () => {
-    expect(aiBatchWait(state([drive('completed'), ai('queued', WAIT)]))).toEqual(WAIT)
+    expect(aiBatchWait(state([upload('completed'), ai('queued', WAIT)]))).toEqual(WAIT)
   })
 
   it('is null on Azure, once the run starts, and while another AI job runs', () => {
-    expect(aiBatchWait(state([drive('completed'), ai('queued')]))).toBeNull()
+    expect(aiBatchWait(state([upload('completed'), ai('queued')]))).toBeNull()
     expect(aiBatchWait(state([ai('processing')]))).toBeNull()
     expect(aiBatchWait(state([ai('queued', WAIT), ai('processing')]))).toBeNull()
-    expect(aiBatchWait(state([drive('processing')]))).toBeNull()
+    expect(aiBatchWait(state([upload('processing')]))).toBeNull()
   })
 })
 
@@ -37,20 +37,20 @@ describe('jobChanged', () => {
   })
 
   it('counts an upload job that reports the AI was not run', () => {
-    expect(jobChanged(drive('completed'), { ...drive('completed'), aiNotRun: 'turned off for this upload' })).toBe(true)
-    expect(jobChanged({ ...drive('completed'), aiNotRun: null }, drive('completed'))).toBe(false)
+    expect(jobChanged(upload('completed'), { ...upload('completed'), aiNotRun: 'turned off for this upload' })).toBe(true)
+    expect(jobChanged({ ...upload('completed'), aiNotRun: null }, upload('completed'))).toBe(false)
   })
 
   it('counts an upload job that reports the AI was queued', () => {
-    expect(jobChanged(drive('completed'), { ...drive('completed'), aiQueued: true })).toBe(true)
-    expect(jobChanged({ ...drive('completed'), aiQueued: false }, drive('completed'))).toBe(false)
+    expect(jobChanged(upload('completed'), { ...upload('completed'), aiQueued: true })).toBe(true)
+    expect(jobChanged({ ...upload('completed'), aiQueued: false }, upload('completed'))).toBe(false)
   })
 })
 
 // An upload job by what its `result.ai` says (#432): ran, queued for another job, or not run.
-const ran = drive('completed')
-const queued: PipelineJob = { ...drive('completed'), aiQueued: true }
-const notRun: PipelineJob = { ...drive('completed'), aiNotRun: 'turned off for this upload' }
+const ran = upload('completed')
+const queued: PipelineJob = { ...upload('completed'), aiQueued: true }
+const notRun: PipelineJob = { ...upload('completed'), aiNotRun: 'turned off for this upload' }
 
 describe('aiQueued', () => {
   it('is true when an upload queued the AI and the dock follows no AI job (#573)', () => {
@@ -116,39 +116,39 @@ describe('aiNotRunReason', () => {
 })
 
 describe('aiNotRun', () => {
-  const skipped = (reason: string): PipelineJob => ({ ...drive('completed'), aiNotRun: reason })
+  const skipped = (reason: string): PipelineJob => ({ ...upload('completed'), aiNotRun: reason })
 
   it('is the reason once every upload job finished without running the AI', () => {
     expect(aiNotRun(state([skipped('turned off for this upload'), skipped('turned off for this upload')]))).toBe('turned off for this upload')
   })
 
   it('is null while an upload job is still running, or when one ran or queued the AI', () => {
-    expect(aiNotRun(state([skipped('turned off for this upload'), drive('processing')]))).toBeNull()
-    expect(aiNotRun(state([skipped('no photo matched a deployment'), drive('completed')]))).toBeNull()
-    expect(aiNotRun(state([drive('completed'), ai('queued')]))).toBeNull()
+    expect(aiNotRun(state([skipped('turned off for this upload'), upload('processing')]))).toBeNull()
+    expect(aiNotRun(state([skipped('no photo matched a deployment'), upload('completed')]))).toBeNull()
+    expect(aiNotRun(state([upload('completed'), ai('queued')]))).toBeNull()
     expect(aiNotRun(state([]))).toBeNull()
   })
 })
 
 describe('serverDone', () => {
   it("waits for the server, not the dock's 99.9% shortcut", () => {
-    expect(serverDone({ ...drive('completed'), serverStatus: 'processing' })).toBe(false)
-    expect(serverDone({ ...drive('completed'), serverStatus: 'completed' })).toBe(true)
-    expect(serverDone(drive('completed'))).toBe(true)
+    expect(serverDone({ ...upload('completed'), serverStatus: 'processing' })).toBe(false)
+    expect(serverDone({ ...upload('completed'), serverStatus: 'completed' })).toBe(true)
+    expect(serverDone(upload('completed'))).toBe(true)
     expect(serverDone(ai('queued', WAIT))).toBe(false)
   })
 })
 
 describe("jobChanged, the server's end", () => {
   it('counts the server ending a job the dock already showed complete, and its summary', () => {
-    const shortcut = { ...drive('completed'), serverStatus: 'processing' }
+    const shortcut = { ...upload('completed'), serverStatus: 'processing' }
     expect(jobChanged(shortcut, { ...shortcut, serverStatus: 'completed' })).toBe(true)
     expect(jobChanged(shortcut, { ...shortcut, summary: { uploaded: 10, skipped: 0, failed: 0 } as PipelineJob['summary'] })).toBe(true)
   })
 })
 
 describe('uploadsStored', () => {
-  const stored = { ...drive('completed'), serverStatus: 'completed', summary: { uploaded: 10, skipped: 0, failed: 0 } as PipelineJob['summary'] }
+  const stored = { ...upload('completed'), serverStatus: 'completed', summary: { uploaded: 10, skipped: 0, failed: 0 } as PipelineJob['summary'] }
 
   it('is true once every upload job ended on the server, while the AI still waits for the GPU run', () => {
     expect(uploadsStored(state([stored, ai('queued', WAIT)]))).toBe(true)

@@ -97,7 +97,7 @@ class _Archive:
 
 @pytest.fixture
 def upload(monkeypatch):
-    """Run ``upload_drive_images_job`` on two photos of ``dep``; returns ``run(...) -> JobInfo``."""
+    """Run ``upload_images_job`` on two photos of ``dep``; returns ``run(...) -> JobInfo``."""
     store._memory_store.clear()
     store._memory_events.clear()
     fake = FakeDB({"api_jobs": []})
@@ -125,7 +125,7 @@ def upload(monkeypatch):
         monkeypatch.setattr(object_store, "archive_service", lambda: _Archive(fail_first, stored))
         job_id = await store.create_job(user_id="u1", kind="upload", label="Upload")
         files = [{"blob_id": f"b{i}", "filename": f"{i}.jpg", "deployment": {"id": dep}, "project": None} for i in range(2)]
-        await definitions.upload_drive_images_job(job_id, {"files": files, "user_id": "u1", "run_ai": run_ai})
+        await definitions.upload_images_job(job_id, {"files": files, "user_id": "u1", "run_ai": run_ai})
         job = await store.get_job(job_id)
         assert job is not None
         return job

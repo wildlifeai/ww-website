@@ -136,7 +136,9 @@ async def parse_exif(
     project_id: Optional[str] = Form(None),
     deployment_id: Optional[str] = Form(None),
     assigned_deployment_id: Optional[str] = Form(None),
-    upload_to_drive: Optional[bool] = Form(False),
+    archive: bool = Form(False),
+    # The old name of `archive`, for a page still on the previous release: remove in #564's Docs step.
+    upload_to_drive: bool = Form(False, deprecated=True),
     run_ai: bool = Form(True),
     auto_create_deployment: bool = Form(False),
     authorization: Optional[str] = Header(None),
@@ -157,12 +159,14 @@ async def parse_exif(
         User-selected project ID the photos belong to.
     deployment_id : str, optional
         User-selected deployment ID the photos belong to.
-    upload_to_drive : bool, optional
-        Whether to enqueue the archive job (default ``False``).
+    archive : bool, optional
+        Whether to store the photos: enqueue the upload job, which archives the originals
+        (default ``False``). ``upload_to_drive`` is its old name, accepted for one release.
     run_ai : bool, optional
         Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).
         ``False`` uploads/archives only — no SpeciesNet/embedding.
     """
+    archive = archive or upload_to_drive
     results = []
     file_contents: List[bytes] = []
     test_photos_skipped = 0
@@ -204,7 +208,7 @@ async def parse_exif(
 
     # Block storage-consuming uploads for authenticated-but-unverified accounts
     # (anonymous EXIF-only parsing without the archive is still allowed up to the cap).
-    if user and upload_to_drive and not is_email_confirmed(user):
+    if user and archive and not is_email_confirmed(user):
         return JSONResponse(
             status_code=403,
             content={
@@ -325,25 +329,23 @@ async def parse_exif(
                 content={"error": {"code": "AUTO_CREATE_FAILED", "message": str(exc)}},
             )
 
-    # ── 3. Archive pipeline (the response keeps its drive_upload name until C5) ──
+    # ── 3. Archive pipeline ──
     # user is already resolved from step 0 (image limit check)
 
     if not settings.archive_enabled:
-        drive_upload_info = {"enabled": False, "reason": "server_disabled"}
-    elif not upload_to_drive:
-        drive_upload_info = {"enabled": False, "reason": "not_requested"}
+        upload_job_info = {"enabled": False, "reason": "server_disabled"}
+    elif not archive:
+        upload_job_info = {"enabled": False, "reason": "not_requested"}
     elif not user:
-        drive_upload_info = {"enabled": True, "status": "error", "error": "Authentication required to archive uploaded photos. Please log in."}
+        upload_job_info = {"enabled": True, "status": "error", "error": "Authentication required to archive uploaded photos. Please log in."}
     elif not deployment_ids and not folder_prefixes and not assigned_deployment_id:
-        drive_upload_info = {"enabled": True, "status": "skipped", "reason": "no_deployment_id"}
+        upload_job_info = {"enabled": True, "status": "skipped", "reason": "no_deployment_id"}
     else:
-        drive_upload_info = None  # will be set below
+        upload_job_info = None  # will be set below
 
-    drive_enabled = drive_upload_info is None
-
-    if drive_enabled:
+    if upload_job_info is None:
         try:
-            drive_upload_info = await _enqueue_drive_upload_with_retry(
+            upload_job_info = await _enqueue_upload_job_with_retry(
                 request=request,
                 files=files,
                 file_contents=file_contents,
@@ -356,8 +358,8 @@ async def parse_exif(
                 test_photos_skipped=test_photos_skipped,
             )
         except Exception as exc:
-            logger.error("drive_enqueue_failed", error=str(exc))
-            drive_upload_info = {
+            logger.error("upload_intake_failed", error=str(exc))
+            upload_job_info = {
                 "enabled": True,
                 "status": "error",
                 "error": str(exc),
@@ -366,7 +368,7 @@ async def parse_exif(
     return ApiResponse(
         data={
             "images": results,
-            "drive_upload": drive_upload_info,
+            "upload_job": upload_job_info,
             "auto_created_deployments": auto_created,
             "test_photos_skipped": test_photos_skipped,
         },
@@ -374,21 +376,21 @@ async def parse_exif(
     )
 
 
-async def _enqueue_drive_upload_with_retry(**kwargs) -> dict:
-    """Enqueue the Drive job, retrying once with a fresh Supabase client after a
+async def _enqueue_upload_job_with_retry(**kwargs) -> dict:
+    """Enqueue the upload job, retrying once with a fresh Supabase client after a
     transient transport error. Re-running is safe: a second buffer copy is
     an orphan object at worst, and the job is only created on success."""
     try:
-        return await _enqueue_drive_upload(**kwargs)
+        return await _enqueue_upload_job(**kwargs)
     except Exception as exc:
         if not is_dropped_connection(exc):
             raise
-        logger.warning("drive_enqueue_retry", error=str(exc))
+        logger.warning("upload_enqueue_retry", error=str(exc))
         reset_service_client()
-        return await _enqueue_drive_upload(**kwargs)
+        return await _enqueue_upload_job(**kwargs)
 
 
-async def _enqueue_drive_upload(
+async def _enqueue_upload_job(
     *,
     request: Request,
     files: List[UploadFile],
@@ -510,7 +512,7 @@ async def _enqueue_drive_upload(
         if assign_status.get(assigned_deployment_id) == "valid":
             valid_assigned_id = assigned_deployment_id
             if assigned_deployment_id not in context_map:
-                # Load the assigned deployment's context for Drive folder naming.
+                # Load the assigned deployment's context, as for the deployments above.
                 try:
                     a_resp = (
                         client.table("deployments")
@@ -544,7 +546,7 @@ async def _enqueue_drive_upload(
     blocked_list = sorted(blocked_ids)
 
     # ── Upload files to Supabase Storage ─────────────────────────
-    max_size = settings.GOOGLE_DRIVE_MAX_FILE_SIZE_MB * 1024 * 1024
+    max_size = settings.UPLOAD_MAX_FILE_SIZE_MB * 1024 * 1024
     storage_entries = []
 
     sem = asyncio.Semaphore(10)
@@ -552,7 +554,7 @@ async def _enqueue_drive_upload(
     async def _process_file(i: int, upload: UploadFile, content: bytes):
         if len(content) > max_size:
             logger.warning(
-                "file_too_large_for_drive",
+                "file_too_large_to_archive",
                 filename=upload.filename,
                 size_bytes=len(content),
             )
@@ -634,16 +636,16 @@ async def _enqueue_drive_upload(
     payload = {
         "files": storage_entries,
         "user_id": user_id,
-        # Gate the post-upload AI/Brain phase (upload_drive_images_job reads this).
+        # Gate the post-upload AI/Brain phase (upload_images_job reads this).
         "run_ai": run_ai,
         # Counted into the job summary; the files themselves never reach the job.
         "test_photos_skipped": test_photos_skipped,
     }
 
     try:
-        await enqueue_job("upload_drive_images_job", job_id, payload)
+        await enqueue_job("upload_images_job", job_id, payload)
     except Exception as exc:
-        logger.error("arq_enqueue_failed", job_id=job_id, error=str(exc))
+        logger.error("upload_enqueue_failed", job_id=job_id, error=str(exc))
         return {
             "enabled": True,
             "status": "error",

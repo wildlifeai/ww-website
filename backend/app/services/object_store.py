@@ -37,7 +37,7 @@ INCOMING_PREFIX = "incoming/"
 ORIGINALS_PREFIX = "originals/"
 RESULTS_PREFIX = "results/"
 
-# Parallel archive writes per upload batch, as for Drive.
+# Parallel archive writes per upload batch.
 MAX_CONCURRENT_PUTS = 5
 
 
@@ -367,7 +367,7 @@ class S3Archive:
                         await asyncio.to_thread(s3_client().put_object, Bucket=_bucket(), Key=key, Body=data, ContentType="image/jpeg")
                     done += 1
                     stats["uploaded" if was_new else "skipped"] += 1
-                    archive_name = info.get("drive_filename") or sanitize_filename(info.get("timestamp"), name)
+                    archive_name = info.get("archive_filename") or sanitize_filename(info.get("timestamp"), name)
                     uploaded_files.append(
                         {
                             "file_id": key,

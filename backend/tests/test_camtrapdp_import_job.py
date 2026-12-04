@@ -201,8 +201,8 @@ async def test_a_package_of_a_few_hundred_photos_completes_with_its_counts(impor
     assert job is not None and job.status == JobStatus.COMPLETED and job.progress == 1.0
     result = job.result or {}
     assert (result["deployments_imported"], result["media_imported"], result["observations_imported"]) == (1, 305, 305)
-    assert result["project_name"] == "Test package" and result["warnings"] == [] and "pending_drive_uploads" not in result
-    assert result["drive_uploads"] == {"uploaded": 300, "skipped": 0, "failed": 0}
+    assert result["project_name"] == "Test package" and result["warnings"] == [] and "pending_archive" not in result
+    assert result["archive"] == {"uploaded": 300, "skipped": 0, "failed": 0}
     assert "305 photos" in (job.message or "")
     # The 300 images in the ZIP point at their archived copies; the 5 public URLs stay as they were.
     paths = [m["file_path"] for m in importing.db.rows("media")]

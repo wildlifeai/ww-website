@@ -40,7 +40,7 @@ logger = structlog.get_logger()
 
 # Delay before an offloaded AI job runs, so the many per-chunk uploads of one upload collapse
 # into a single run (the job stays 'queued' during this window, letting later chunks coalesce
-# onto it, and every image is registered before it starts). See upload_drive_images_job.
+# onto it, and every image is registered before it starts). See upload_images_job.
 ANNOTATE_DEBOUNCE_SECONDS = 60
 
 # Human-readable labels for AI pipeline steps, surfaced in the upload progress log.
@@ -1045,12 +1045,12 @@ async def annotate_deployments_job(
         await update_job(job_id, status=JobStatus.FAILED, error=str(exc))
 
 
-async def upload_drive_images_job(job_id: str, payload: dict):
+async def upload_images_job(job_id: str, payload: dict):
     """Archive the uploaded originals to S3 (``S3_BUCKET``) and register their media rows.
 
     Emits structured ``ProgressEvent``\\s throughout so the frontend can
     render deterministic progress (no string parsing).  Runs through
-    three phases: DOWNLOAD → DRIVE_UPLOAD → CLEANUP.  Cleanup must
+    three phases: DOWNLOAD → ARCHIVE → CLEANUP.  Cleanup must
     finish before the job is marked complete.
 
     Payload shape::
@@ -1065,7 +1065,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
     """
     import asyncio
 
-    logger.info("job_start", job_type="upload_drive_images", job_id=job_id)
+    logger.info("job_start", job_type="upload_images", job_id=job_id)
 
     file_entries = payload.get("files", [])
     total_files = len(file_entries)
@@ -1138,7 +1138,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 content, _ = await retrieve_blob(entry["blob_id"])
 
                 download_completed += 1
-                # Budget: download 0.05→0.20, drive-upload 0.20→0.45, register/cleanup
+                # Budget: download 0.05→0.20, archive 0.20→0.45, register/cleanup
                 # →0.50, AI pipeline 0.50→1.0 (the AI phase is the longest, so it owns
                 # the bulk of the bar instead of the bar freezing at ~99%).
                 progress = 0.05 + (0.15 * (download_completed / total_files))
@@ -1211,7 +1211,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         await complete_phase(job_id, ProgressPhase.DOWNLOAD)
 
         if not files_with_bytes:
-            logger.warning("drive_upload_no_files_downloaded", job_id=job_id)
+            logger.warning("upload_job_no_files_downloaded", job_id=job_id)
             await update_job(
                 job_id,
                 status=JobStatus.FAILED,
@@ -1265,15 +1265,15 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 ),
             )
 
-        # ── Phase 2: DRIVE UPLOAD ────────────────────────────
-        await start_phase(job_id, ProgressPhase.DRIVE_UPLOAD)
+        # ── Phase 2: ARCHIVE ─────────────────────────────────
+        await start_phase(job_id, ProgressPhase.ARCHIVE)
 
-        drive = archive_service()
-        drive_total = len(files_with_bytes)
-        drive_completed = 0
+        archive = archive_service()
+        archive_total = len(files_with_bytes)
+        archive_completed = 0
         last_event_ts = time.monotonic()
 
-        async def on_drive_file_event(
+        async def on_archive_file_event(
             action,
             *,
             filename="",
@@ -1281,11 +1281,11 @@ async def upload_drive_images_job(job_id: str, payload: dict):
             total=0,
             error="",
         ):
-            nonlocal drive_completed, last_event_ts
+            nonlocal archive_completed, last_event_ts
             last_event_ts = time.monotonic()
 
             if action == "uploaded":
-                drive_completed = index
+                archive_completed = index
                 await update_summary(job_id, uploaded_inc=1)
                 progress = 0.20 + (0.25 * (index / total))
                 await update_job(job_id, progress=min(progress, 0.45))
@@ -1293,7 +1293,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                     job_id,
                     ProgressEvent(
                         type=EventType.FILE_SUCCESS,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
+                        phase=ProgressPhase.ARCHIVE,
                         current=index,
                         total=total,
                         filename=filename,
@@ -1301,7 +1301,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                     ),
                 )
             elif action == "skipped":
-                drive_completed = index
+                archive_completed = index
                 await update_summary(job_id, skipped_inc=1)
                 progress = 0.20 + (0.25 * (index / total))
                 await update_job(job_id, progress=min(progress, 0.45))
@@ -1309,7 +1309,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                     job_id,
                     ProgressEvent(
                         type=EventType.FILE_SKIP,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
+                        phase=ProgressPhase.ARCHIVE,
                         current=index,
                         total=total,
                         filename=filename,
@@ -1317,13 +1317,13 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                     ),
                 )
             elif action == "failed":
-                drive_completed = index
+                archive_completed = index
                 await update_summary(job_id, failed_inc=1)
                 await emit_event(
                     job_id,
                     ProgressEvent(
                         type=EventType.FILE_FAILURE,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
+                        phase=ProgressPhase.ARCHIVE,
                         current=index,
                         total=total,
                         filename=filename,
@@ -1334,15 +1334,15 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         hb_stop2 = asyncio.Event()
         hb_task2 = asyncio.create_task(
             _heartbeat_loop(
-                ProgressPhase.DRIVE_UPLOAD,
-                lambda: (drive_completed, drive_total),
+                ProgressPhase.ARCHIVE,
+                lambda: (archive_completed, archive_total),
                 hb_stop2,
             )
         )
 
-        stats = await drive.upload_analysis_images(
+        stats = await archive.upload_analysis_images(
             files=files_with_bytes,
-            file_callback=on_drive_file_event,
+            file_callback=on_archive_file_event,
         )
 
         hb_stop2.set()
@@ -1351,7 +1351,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         except asyncio.CancelledError:
             pass
 
-        await complete_phase(job_id, ProgressPhase.DRIVE_UPLOAD)
+        await complete_phase(job_id, ProgressPhase.ARCHIVE)
 
         # ── Register uploaded images as media rows ───────────
         # Without this the images live in the archive but never appear in the
@@ -1420,7 +1420,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 job_id,
                 ProgressEvent(
                     type=EventType.PROGRESS,
-                    phase=ProgressPhase.DRIVE_UPLOAD,
+                    phase=ProgressPhase.ARCHIVE,
                     message=f"🗂️ Registered {media_created} image(s) — view them in Annotations",
                 ),
             )
@@ -1446,7 +1446,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                     job_id,
                     ProgressEvent(
                         type=EventType.PROGRESS,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
+                        phase=ProgressPhase.ARCHIVE,
                         message=f"📟 Camera AI results recorded for {reflected} image(s)",
                     ),
                 )
@@ -1477,7 +1477,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
 
         deleted = await _cleanup_blobs()
         if deleted:
-            logger.info("drive_upload_intermediate_files_cleaned", count=deleted)
+            logger.info("upload_job_intermediate_files_cleaned", count=deleted)
             # One summary line instead of one event per buffer (which flooded the
             # dock log on small batches, where total // 10 rounded to 0 → emit-every).
             await emit_event(
@@ -1686,7 +1686,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
                 issue_parts.append(f"{pipeline_errors} AI error(s)")
             final_msg = f"⚠️ Done with issues — {uploaded_count} uploaded, {skipped_count} skipped, {', '.join(issue_parts)}"
         else:
-            final_msg = f"✅ Done: {drive_total} images stored, {ai_words}"
+            final_msg = f"✅ Done: {archive_total} images stored, {ai_words}"
 
         await update_job(
             job_id,
@@ -1698,7 +1698,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
 
         logger.info(
             "job_complete",
-            job_type="upload_drive_images",
+            job_type="upload_images",
             job_id=job_id,
             **stats,
         )
@@ -1712,7 +1712,7 @@ async def upload_drive_images_job(job_id: str, payload: dict):
         )
         logger.error(
             "job_failed",
-            job_type="upload_drive_images",
+            job_type="upload_images",
             job_id=job_id,
             error=str(e),
         )
@@ -2083,7 +2083,7 @@ JOBS = [
     import_camtrapdp_job,
     download_pretrained_job,
     download_github_pretrained_job,
-    upload_drive_images_job,
+    upload_images_job,
     annotate_deployments_job,
     backfill_thumbnails_job,
     embed_deployment_job,
@@ -2100,3 +2100,7 @@ JOBS = [
     migrate_archive_job,
     grouping_fill_in_job,
 ]
+
+# The upload job's old name: an invoke sent by an api function still on the previous release, or
+# queued before the deploy, still finds it (lambda_events.run_job_event). Remove in #564's Docs step.
+upload_drive_images_job = upload_images_job

@@ -93,12 +93,12 @@ const _TERMINAL = ['completed', 'completed_with_errors', 'failed', 'skipped']
 /**
  * Collapse the raw PipelineState into the three stages a user actually cares about —
  * Upload → Save to storage → AI analysis, with a plain-language issue summary.
- * Everything is derived from data the dock already has (uploadedFiles, the drive jobs'
+ * Everything is derived from data the dock already has (uploadedFiles, the upload jobs'
  * summaries, and the AI job's progress); no new backend surface.
  */
 function deriveSteps(state: PipelineState, phase: string): StepsResult {
   const total = state.totalFiles
-  const driveJobs = state.jobs.filter((j) => j.fileCount > 0)
+  const archiveJobs = state.jobs.filter((j) => j.fileCount > 0)
   const aiJobs = state.jobs.filter((j) => j.fileCount === 0)
   const done = phase === 'completed'
 
@@ -122,7 +122,7 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
   }
 
   // 2 · Save to storage (Google Drive on Azure, the S3 bucket on AWS)
-  const dt = driveJobs.reduce(
+  const archived = archiveJobs.reduce(
     (a, j) => {
       if (j.summary) {
         a.uploaded += j.summary.uploaded ?? 0
@@ -133,29 +133,29 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
     },
     { uploaded: 0, skipped: 0, failed: 0 },
   )
-  const driveFiles = driveJobs.reduce((s, j) => s + j.fileCount, 0)
-  const driveProg = driveFiles > 0
-    ? driveJobs.reduce((s, j) => s + Math.max(0, Math.min(1, j.progress || 0)) * j.fileCount, 0) / driveFiles
+  const archiveFiles = archiveJobs.reduce((s, j) => s + j.fileCount, 0)
+  const archiveProg = archiveFiles > 0
+    ? archiveJobs.reduce((s, j) => s + Math.max(0, Math.min(1, j.progress || 0)) * j.fileCount, 0) / archiveFiles
     : 0
-  // A drive job can fail (crash / network) *before* it writes a summary, so dt.failed stays 0 —
+  // An upload job can fail (crash / network) *before* it writes a summary, so archived.failed stays 0:
   // fall back to the job status so a hard failure still shows as an error, not "done".
-  const driveFailed = driveJobs.some((j) => j.status === 'failed')
-  const driveTerm = driveJobs.length > 0 && driveJobs.every((j) => _TERMINAL.includes(j.status))
-  let driveStatus: StepStatus
-  if (state.uploadError && driveJobs.length === 0) driveStatus = 'error'
-  else if (driveJobs.length === 0) driveStatus = done ? 'done' : upDone ? 'active' : 'pending'
-  else if (done || driveTerm) driveStatus = driveFailed || dt.failed > 0 ? 'error' : dt.skipped > 0 ? 'warn' : 'done'
-  else driveStatus = 'active'
-  const driveDetail =
-    driveStatus === 'pending' ? 'Waiting for upload'
-    : dt.failed > 0 ? `${dt.uploaded} saved · ${dt.failed} failed`
-    : driveFailed ? 'Saving to storage failed'
-    : dt.skipped > 0 ? `${dt.uploaded} saved · ${dt.skipped} skipped`
-    : driveStatus === 'active' ? `${dt.uploaded} saved so far…`
-    : `${dt.uploaded} saved`
-  const driveStep: StepView = {
-    key: 'drive', label: 'Saved to storage', detail: driveDetail,
-    status: driveStatus, progress: driveStatus === 'active' ? driveProg : null,
+  const archiveFailed = archiveJobs.some((j) => j.status === 'failed')
+  const archiveTerm = archiveJobs.length > 0 && archiveJobs.every((j) => _TERMINAL.includes(j.status))
+  let archiveStatus: StepStatus
+  if (state.uploadError && archiveJobs.length === 0) archiveStatus = 'error'
+  else if (archiveJobs.length === 0) archiveStatus = done ? 'done' : upDone ? 'active' : 'pending'
+  else if (done || archiveTerm) archiveStatus = archiveFailed || archived.failed > 0 ? 'error' : archived.skipped > 0 ? 'warn' : 'done'
+  else archiveStatus = 'active'
+  const archiveDetail =
+    archiveStatus === 'pending' ? 'Waiting for upload'
+    : archived.failed > 0 ? `${archived.uploaded} saved · ${archived.failed} failed`
+    : archiveFailed ? 'Saving to storage failed'
+    : archived.skipped > 0 ? `${archived.uploaded} saved · ${archived.skipped} skipped`
+    : archiveStatus === 'active' ? `${archived.uploaded} saved so far…`
+    : `${archived.uploaded} saved`
+  const archiveStep: StepView = {
+    key: 'archive', label: 'Saved to storage', detail: archiveDetail,
+    status: archiveStatus, progress: archiveStatus === 'active' ? archiveProg : null,
   }
 
   // 3 · AI analysis (deriveAiStep: running, waiting for the GPU run, not run, done or failed)
@@ -172,23 +172,23 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
     issue = { level: 'error', text: notSentText(upFailed, state.uploadError) }
   } else if (state.uploadError) {
     issue = { level: 'error', text: state.uploadError }
-  } else if (driveFailed || dt.failed > 0) {
+  } else if (archiveFailed || archived.failed > 0) {
     issue = {
       level: 'error',
-      text: dt.failed > 0
-        ? `${dt.failed} photo${dt.failed !== 1 ? 's' : ''} couldn't be saved to storage. See technical details.`
+      text: archived.failed > 0
+        ? `${archived.failed} photo${archived.failed !== 1 ? 's' : ''} couldn't be saved to storage. See technical details.`
         : 'Saving to storage failed. See technical details.',
     }
   } else if (aiFailed) {
     issue = { level: 'error', text: 'AI analysis hit an error on some deployments. Your photos are safe; you can retry from Processing history.' }
   } else if (uploadsStored(state)) {
     // Before the skipped note: photos already in the library are stored too, so the card is free.
-    issue = { level: 'ok', text: cardSafeText(total, dt.skipped) }
-  } else if (dt.skipped > 0) {
-    issue = { level: 'warn', text: `${dt.skipped} photo${dt.skipped !== 1 ? 's' : ''} skipped: already in your library. Nothing to do.` }
+    issue = { level: 'ok', text: cardSafeText(total, archived.skipped) }
+  } else if (archived.skipped > 0) {
+    issue = { level: 'warn', text: `${archived.skipped} photo${archived.skipped !== 1 ? 's' : ''} skipped: already in your library. Nothing to do.` }
   }
 
-  return { steps: [uploadStep, driveStep, aiStep], issue }
+  return { steps: [uploadStep, archiveStep, aiStep], issue }
 }
 
 const ISSUE_BG: Record<IssueLevel, string> = {
@@ -281,7 +281,7 @@ function deriveSectionTitle(state: PipelineState, phase: string): string {
 
   switch (jobPhase) {
     case 'download':     return `Reading ${state.totalFiles} uploaded images…`
-    case 'drive_upload': return `Saving ${state.totalFiles} images to storage…`
+    case 'archive':      return `Saving ${state.totalFiles} images to storage…`
     case 'cleanup':      return `Cleaning up temporary files…`
     case 'ai_pipeline':  return `Running AI analysis…`
     default:             return `Processing ${state.totalFiles} images…`
@@ -304,7 +304,7 @@ function estimateEta(state: PipelineState, elapsedMs: number): string | null {
     case 'download':
       completedInPhase = s.downloaded + s.failed
       break
-    case 'drive_upload':
+    case 'archive':
       completedInPhase = s.uploaded + s.skipped + s.failed - (s.total - s.downloaded)
       if (completedInPhase < 0) completedInPhase = s.uploaded + s.skipped
       break
@@ -443,7 +443,7 @@ export function PipelineStatusBox({ state, phase }: { state: PipelineState; phas
         />
       </div>
 
-      {/* ── Stages: Upload → Save to Drive → AI analysis ── */}
+      {/* ── Stages: Upload → Save to storage → AI analysis ── */}
       <div style={{ marginTop: '0.9rem' }}>
         {steps.map((s, i) => (
           <StepRow key={s.key} step={s} last={i === steps.length - 1} />

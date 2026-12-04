@@ -77,6 +77,15 @@ def test_a_retired_setting_left_in_ssm_or_a_dotenv_is_ignored(monkeypatch, tmp_p
     assert not hasattr(loaded, "FF_CLUSTERING_ENABLED")
 
 
+def test_the_upload_size_cap_still_reads_its_old_name(monkeypatch):
+    """GOOGLE_DRIVE_MAX_FILE_SIZE_MB, until /ww/<env>/ holds UPLOAD_MAX_FILE_SIZE_MB (#564's Docs step)."""
+    monkeypatch.delenv("UPLOAD_MAX_FILE_SIZE_MB", raising=False)
+    monkeypatch.setenv("GOOGLE_DRIVE_MAX_FILE_SIZE_MB", "7")
+    assert Settings(_env_file=None).UPLOAD_MAX_FILE_SIZE_MB == 7
+    monkeypatch.setenv("UPLOAD_MAX_FILE_SIZE_MB", "9")
+    assert Settings(_env_file=None).UPLOAD_MAX_FILE_SIZE_MB == 9
+
+
 # ── /events ──────────────────────────────────────────────────────────
 
 
@@ -125,6 +134,15 @@ def test_a_spilled_payload_is_read_then_dropped(monkeypatch, tmp_path):
     resp = _client().post("/events", json={"ww-job": "embed_deployments_job", "payload_key": "payloads/p1.json"})
     assert resp.status_code == 200 and update.await_args.args[0] == "job-2"
     assert asyncio.run(object_store.retrieve_blob("payloads/p1.json")) == (None, None)
+
+
+def test_the_upload_jobs_old_name_still_runs(monkeypatch):
+    """An invoke from an api function still on the previous release (remove in #564's Docs step)."""
+    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "cpu")
+    update = AsyncMock()
+    monkeypatch.setattr("app.jobs.definitions.update_job", update)
+    resp = _client().post("/events", json={"ww-job": "upload_drive_images_job", "args": ["job-3", {"files": []}], "kwargs": {}})
+    assert resp.status_code == 200 and update.await_args.args[0] == "job-3"
 
 
 def test_jobs_are_refused_on_the_api_function_and_unknown_names_everywhere(monkeypatch):

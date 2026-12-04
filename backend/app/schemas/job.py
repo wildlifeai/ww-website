@@ -32,9 +32,16 @@ class ProgressPhase(str, Enum):
 
     UPLOAD = "upload"
     DOWNLOAD = "download"
-    DRIVE_UPLOAD = "drive_upload"
+    ARCHIVE = "archive"
     CLEANUP = "cleanup"
     AI_PIPELINE = "ai_pipeline"
+
+    @classmethod
+    def _missing_(cls, value: object) -> Optional["ProgressPhase"]:
+        # Jobs stored before #564's C5 name the archive phase "drive_upload"; they read as
+        # ARCHIVE. delete_finished_jobs removes them FINISHED_JOB_RETENTION_DAYS (90) after
+        # their last update, so this can go 90 days after C5 reaches production.
+        return cls.ARCHIVE if value == "drive_upload" else None
 
 
 class EventType(str, Enum):
@@ -47,6 +54,8 @@ class EventType(str, Enum):
     FILE_SUCCESS = "file_success"
     FILE_FAILURE = "file_failure"
     FILE_SKIP = "file_skip"
+    # No emitter since #564's C4 (the Drive folders). Kept so jobs stored before then still
+    # read; it can go with ProgressPhase._missing_, 90 days after C5 reaches production.
     FOLDER_CREATED = "folder_created"
     HEARTBEAT = "heartbeat"
     STALL_WARNING = "stall_warning"
