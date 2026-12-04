@@ -71,7 +71,8 @@ def _check_enabled():
 
 
 # ── In-memory PKCE state (per-session, short-lived) ─────────────────
-# In production, use Redis or a DB table for multi-instance deployments.
+# One process's memory: the callback must reach the instance that started the sign-in, so the
+# OAuth sign-in cannot work on Lambda (deployment-guide.md, iNaturalist).
 _pending_oauth: dict = {}  # state -> {code_verifier, user_id}
 
 

@@ -55,7 +55,7 @@ Two house rules an agent must follow here:
 - **Database / Auth / Storage**: Supabase (PostgreSQL + RLS, Auth, Storage)
 - **AI**: SpeciesNet ensemble (detector + species classifier); DINOv3 "Wildlife Brain" embeddings → HDBSCAN clustering → active-learning review
 - **Charts / Maps**: Vega-Lite (`vega-embed`), Leaflet (`react-leaflet`)
-- **Hosting**: Cloudflare Pages (frontend) + AWS (backend: Lambda, S3, GPU batches on the REANNZ cluster), the dev site since 2026-11-26 and production since 2026-11-29; Azure Container Apps is production's rollback until step 8 ([cloud infrastructure](./documentation/resources/cloud-infrastructure.md#azure))
+- **Hosting**: Cloudflare Pages (frontend) + AWS (backend: Lambda, S3, GPU batches on the REANNZ cluster), the dev site since 2026-11-26 and production since 2026-11-29
 - **External services**: Google Drive (originals uploaded before the move to AWS, read only), iNaturalist, Sentry (DINOv3 embedding vectors live in Supabase via **pgvector**)
 - **Schema owner**: the database schema is owned by the [`ww-backend`](https://github.com/wildlifeai/ww-backend) repo (see [Database Migrations](#database-migrations))
 
@@ -110,11 +110,6 @@ production's since 2026-11-29 (see the
 6. Photos uploaded before 2026-11-29 stay in **Google Drive** (`gdrive://…`) and are read from there.
 
 The browser reads observations **directly from Supabase** (RLS-scoped by the user's JWT) and only calls the **API** for privileged/heavy work. **iNaturalist** is contacted when reviewers publish observations or look up taxa.
-
-> **Azure:** production's rollback until step 8 runs the same flow with Azure Blob and Google Drive
-> in place of S3, and an ARQ GPU worker in place of Lambda and the REANNZ batch
-> ([cloud infrastructure](./documentation/resources/cloud-infrastructure.md#azure),
-> [settings](./documentation/resources/deployment-guide.md#aws-and-the-reannz-batch)).
 
 ## Prerequisites
 
@@ -210,7 +205,7 @@ self-serve:
 
 The full env-var reference lives in [`backend/app/config.py`](./backend/app/config.py) (validated
 at boot) and [00-GETTING-STARTED.md](./documentation/onboarding/00-GETTING-STARTED.md). Cloud
-resource inventory (which AWS, REANNZ, Azure, Supabase and Drive resources exist and why):
+resource inventory (which AWS, REANNZ, Supabase and Drive resources exist and why):
 [cloud-infrastructure.md](./documentation/resources/cloud-infrastructure.md).
 
 ## Building & Deployment
@@ -224,7 +219,7 @@ cp .env.example .env && docker compose up -d --build
 ```
 
 Set `VITE_API_BASE_URL` to your production backend URL at build time. Full hosting options
-(Cloudflare Pages frontend, AWS backend, the Azure rollback) and the production security checklist are in the
+(Cloudflare Pages frontend, AWS backend) and the production security checklist are in the
 [Deployment Guide](./documentation/resources/deployment-guide.md).
 
 > 💬 **Ask the agent:** "The pipeline is not annotating anything. Check the feature flags

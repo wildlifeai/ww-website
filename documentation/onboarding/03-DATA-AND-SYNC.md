@@ -166,7 +166,7 @@ create_job() → queued → processing → completed
 
 - **Persistence**: in-memory dict (fast path) + async sync to the Supabase `api_jobs` table (durable).
 - **Stale jobs**: a `queued` or `processing` job with no update for an hour is marked `failed` by
-  `reap_stale_jobs` (`jobs/store.py`), every 15 minutes from the API on Azure and from the scheduled
+  `reap_stale_jobs` (`jobs/store.py`), every 15 minutes from the API off Lambda and from the scheduled
   tick on Lambda. A job waiting for the REANNZ batch keeps its own limits. Nothing is failed at boot.
 - **Finished jobs**: the same run deletes a `completed`, `completed_with_errors` or `failed` job once
   its `updated_at` is `FINISHED_JOB_RETENTION_DAYS` old (`delete_finished_jobs`, `jobs/store.py`), so
@@ -336,7 +336,7 @@ upload_images_job:
 | Var | Notes |
 |-----|-------|
 | `S3_BUCKET` | The archive. Unset means the API parses EXIF, stores **nothing**, and reports `enabled: false`. The AWS template sets it ([AWS settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)); the `.env` from `scripts/fetch-env.sh` writes the dev bucket. |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Read only: `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` in SSM on AWS, ACA secret `google-sa-json` on Azure, to read `gdrive://` originals until [#586](https://github.com/wildlifeai/ww-website/issues/586). Dev and prod share one service account (`ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`). |
+| `GOOGLE_SERVICE_ACCOUNT_JSON` | Read only: `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` in SSM on AWS, to read `gdrive://` originals until [#586](https://github.com/wildlifeai/ww-website/issues/586). Dev and prod share one service account (`ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`). |
 
 **Idempotency guards** (so re-uploads / partial uploads are safe):
 - **Guard 1, media dedup + self-heal:** an original's S3 key is its content hash

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The nightly fill-in of the Wildlife Brain's groups (#652).
 
-An AI run queues its deployments' grouping (#572 on the batch, in process on Azure), so a
+An AI run queues its deployments' grouping (#572 on the batch, in process locally), so a
 deployment with animal crops and no groups is one analysed before that, or whose grouping failed.
 Once a day, from the reaper's loop and the Lambda tick, ``grouping_fill_in_job`` finds them
 (``embedding_lifecycle.ungrouped_deployments``) and queues a grouping for each, oldest first, up to

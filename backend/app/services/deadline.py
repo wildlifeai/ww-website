@@ -5,8 +5,8 @@
 ``lambda_events`` sets it for each job event from the Lambda Web Adapter's
 ``x-amzn-lambda-context`` header, and a step that can end early reads it. The Gemini presence
 step sends no new call within ``GEMINI_PRESENCE_RESERVE_SECONDS`` of it, so the steps after it
-and the part's writes finish inside the invocation (#531). In this process on Azure, locally and
-in tests there is no deadline unless a test sets one.
+and the part's writes finish inside the invocation (#531). Off Lambda (locally, in tests)
+there is no deadline unless a test sets one.
 """
 
 from __future__ import annotations

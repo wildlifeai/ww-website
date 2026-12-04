@@ -43,8 +43,8 @@ _summary_locks: Dict[str, asyncio.Lock] = {}
 
 # Strong references to in-flight detached Supabase syncs, keyed by job_id. asyncio
 # holds only a WEAK reference to a bare create_task(), so a fire-and-forget sync
-# could be garbage-collected before it ran — which is how the ARQ worker left
-# completed jobs stuck at 'processing' (and pinned the GPU awake). Keep a reference
+# could be garbage-collected before it ran, which once left completed jobs stuck at
+# 'processing' (and the GPU awake). Keep a reference
 # until the task finishes. Keying by job_id lets a terminal write drain only ITS
 # own syncs (flush_pending_syncs(job_id)) so a slow sync on another job can't block
 # it; the Lambda middleware and the cpu-function dispatch drain all (flush_pending_syncs()).
@@ -158,7 +158,7 @@ async def _sync_to_supabase(job_id: str, *, flush: bool = False) -> None:
 
     ``flush=True`` **awaits** the write so it's durable before returning — used for
     terminal status writes: a detached task can be dropped when the coroutine
-    returns and the event loop settles (exactly what stranded ARQ-worker jobs at
+    returns and the event loop settles (what once stranded jobs at
     'processing'). Otherwise the write is detached for speed, but tracked in
     ``_pending_sync_tasks`` so it isn't garbage-collected mid-flight.
 
@@ -173,8 +173,8 @@ async def _sync_to_supabase(job_id: str, *, flush: bool = False) -> None:
         # Snapshot the LATEST memory state at *write* time, not when this sync was
         # scheduled. A detached sync queued mid-run (status 'processing') would
         # otherwise carry that stale snapshot and, if it lands after the awaited
-        # terminal write, clobber 'completed' back to 'processing' — exactly what
-        # stranded ARQ jobs and kept the GPU billing. Reading here means every sync
+        # terminal write, clobber 'completed' back to 'processing', what once
+        # stranded jobs and kept the GPU billing. Reading here means every sync
         # (however late) writes the current state.
         raw = _memory_store.get(key)
         if not raw:

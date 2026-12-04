@@ -207,7 +207,7 @@ Resources:
         Variables:
           WW_LAMBDA_ROLE: cpu
       EventInvokeConfig:
-        # As ARQ's max_tries = 1: a failed job is not rerun; the event waits in the DLQ.
+        # A failed job is not rerun; the event waits in the DLQ.
         MaximumRetryAttempts: 0
         MaximumEventAgeInSeconds: !Ref CpuEventMaxAgeSeconds
         DestinationConfig:

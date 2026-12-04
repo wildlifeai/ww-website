@@ -1,16 +1,11 @@
 # Spec — ARQ GPU Worker infrastructure (Wildlife Watcher AI pipeline)
 
-> **Status:** ✅ **Shipped**, dev 2026-07-03 and production 2026-07-26 (`ww-embedding-worker`); retained
-> as the original **design spec / history**, not as an operating procedure. The AWS migration retires
-> it at its step 8 ([2026-10_aws-reannz-migration](2026-10_aws-reannz-migration/README.md)). The dev worker `ww-embedding-worker-dev` ran on a **serverless T4 GPU** until its deletion on 2026-11-27 ([#538](https://github.com/wildlifeai/ww-website/pull/538))
-> (`gpu-t4` = `Consumption-GPU-NC8as-T4` profile on `ww-env`, `cuda`, scale-to-zero).
->
-> **Read the live docs first — parts of this spec were overridden during the build** (§3 Redis and §7
-> scale rule in particular; see the note at the end). What actually exists:
-> [cloud-infrastructure.md](../resources/cloud-infrastructure.md) · how to stand up prod:
-> [prod-worker-provisioning-runbook.md](../resources/prod-worker-provisioning-runbook.md).
-> All `--resource-group WW-Website` commands below are **stale** — everything now lives in `WW-AE`
-> (`australiaeast`); the old RG was deleted 2026-06-30.
+> **Status:** 🕰️ Historical snapshot, archived 2026-12-05. Shipped on dev 2026-07-03 and production
+> 2026-07-26 as the ARQ worker `ww-embedding-worker`; the AWS migration replaced it with batches on
+> the REANNZ cluster ([2026-10_aws-reannz-migration](../2026-10_aws-reannz-migration/README.md)), and
+> [#564](https://github.com/wildlifeai/ww-website/issues/564) removed its code. Parts were overridden
+> during the build (§3 Redis and §7 scale rule, see the note at the end). Below is the spec as written,
+> kept for the why.
 
 **Goal:** stand up the **ARQ GPU worker** that runs the heavy ML pipeline (SpeciesNet detect, BioCLIP
 classify, DINOv3 embeddings) off the lean API. This is the **infrastructure prerequisite** for (a)

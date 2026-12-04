@@ -75,7 +75,7 @@ def test_clusters_multi_refuses_a_selection_over_the_cap_on_lambda(multi, monkey
 
 
 def test_clusters_multi_answers_every_photo_within_the_cap_or_off_lambda(multi, monkeypatch):
-    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "")  # Azure: no cap, as before
+    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "")  # off Lambda: no cap, as before
     assert len(_multi(multi)["data"]["media_clusters"]) == 6
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "api")
     monkeypatch.setattr(brain, "MULTI_CLUSTER_MAX_PHOTOS", 6)
@@ -115,7 +115,7 @@ def test_parse_on_lambda_refuses_26_photos_before_reading_a_key(parse, monkeypat
     reader.assert_not_awaited()
 
 
-def test_parse_on_lambda_takes_25_and_azure_keeps_its_cap(parse, monkeypatch):
+def test_parse_on_lambda_takes_25_and_off_lambda_keeps_its_cap(parse, monkeypatch):
     client, reader = parse
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "api")
     assert client.post("/api/exif/parse", data=_keys(25)).status_code == 404  # past the cap, at the reader

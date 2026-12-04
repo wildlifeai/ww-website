@@ -138,7 +138,7 @@ deployment and project delete, or GBF report code changes.
 | Doc index, what's living vs frozen | [`documentation/README.md`](documentation/README.md) |
 | Agent reference files, by task | [`.agents/skills/SKILL.md`](.agents/skills/SKILL.md) |
 | UI design system | [`.agents/DESIGN.md`](.agents/DESIGN.md) |
-| What actually exists in Azure, AWS, REANNZ, Supabase and Cloudflare, and signing in to AWS | [`documentation/resources/cloud-infrastructure.md`](documentation/resources/cloud-infrastructure.md) |
+| What actually exists in AWS, REANNZ, Supabase and Cloudflare, and signing in to AWS | [`documentation/resources/cloud-infrastructure.md`](documentation/resources/cloud-infrastructure.md) |
 | API endpoints | [`documentation/resources/api-reference.md`](documentation/resources/api-reference.md) (authoritative: `/docs`) |
 | Deploys, previews and the deploy pipeline | [`documentation/resources/deployment-guide.md`](documentation/resources/deployment-guide.md) |
 | How the code got this way | [`documentation/development reports/`](documentation/development%20reports/README.md) |

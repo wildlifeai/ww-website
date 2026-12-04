@@ -45,7 +45,7 @@ export type PipelineState = {
   jobs: PipelineJob[]
   logs: LogEntry[]
   lastUpdateTs: number
-  /** Set when staging/enqueue failed before any job was created (e.g. Azure buffer
+  /** Set when staging/enqueue failed before any job was created (e.g. the upload buffer
    *  unreachable). Drives the failed phase + issue banner so the run can't read as
    *  a false success. */
   uploadError?: string | null
@@ -123,7 +123,7 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
     progress: total > 0 ? upSettled / total : null,
   }
 
-  // 2 · Save to storage (Google Drive on Azure, the S3 bucket on AWS)
+  // 2 · Save to storage (the S3 bucket)
   const archived = archiveJobs.reduce(
     (a, j) => {
       if (j.summary) {

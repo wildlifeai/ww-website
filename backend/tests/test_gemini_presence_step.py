@@ -202,9 +202,9 @@ async def test_step_writes_one_row_per_frame_and_skips_already_labelled(monkeypa
     monkeypatch.setattr(gp, "presence", fake_presence)
 
     media = [
-        {"id": "m1", "deployment_id": "dep1", "file_path": "azure://a", "timestamp": "2026-09-26T00:00:00+00:00"},
-        {"id": "m2", "deployment_id": "dep1", "file_path": "azure://b", "timestamp": "2026-09-26T00:00:01+00:00"},  # already has a Gemini row
-        {"id": "m3", "deployment_id": "dep1", "file_path": "azure://c", "timestamp": "2026-09-26T00:00:02+00:00"},
+        {"id": "m1", "deployment_id": "dep1", "file_path": "s3://a", "timestamp": "2026-09-26T00:00:00+00:00"},
+        {"id": "m2", "deployment_id": "dep1", "file_path": "s3://b", "timestamp": "2026-09-26T00:00:01+00:00"},  # already has a Gemini row
+        {"id": "m3", "deployment_id": "dep1", "file_path": "s3://c", "timestamp": "2026-09-26T00:00:02+00:00"},
     ]
     result = await GeminiPresenceStep().run(media, "dep1", {"confidence_threshold": 0.2})
 

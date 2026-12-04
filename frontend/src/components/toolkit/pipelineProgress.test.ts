@@ -13,7 +13,7 @@ describe('aiBatchWait', () => {
     expect(aiBatchWait(state([upload('completed'), ai('queued', WAIT)]))).toEqual(WAIT)
   })
 
-  it('is null on Azure, once the run starts, and while another AI job runs', () => {
+  it('is null for a job with no wait, once the run starts, and while another AI job runs', () => {
     expect(aiBatchWait(state([upload('completed'), ai('queued')]))).toBeNull()
     expect(aiBatchWait(state([ai('processing')]))).toBeNull()
     expect(aiBatchWait(state([ai('queued', WAIT), ai('processing')]))).toBeNull()

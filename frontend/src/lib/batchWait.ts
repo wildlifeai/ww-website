@@ -4,7 +4,7 @@
 // What to say while AI or grouping waits for the GPU batch (#460). On AWS a GPU job waits in
 // the queue for the next run on the REANNZ cluster. The job API sets `batch_wait` only while a
 // job waits, with `next_run_at`, the scheduled run that takes it (`store.next_batch_run_at`), and
-// `usual_wait_minutes` for a server with no schedule; on Azure, where the work runs at once, the
+// `usual_wait_minutes` for a server with no schedule; where the work runs at once (locally), the
 // wording stays as it was. Every place that states the wait words it with `batchWaitText`; the
 // upload job's final message states it in the same words (`store.batch_wait_phrase`, #432).
 import type { BatchWait, JobSummary } from '../types/job'

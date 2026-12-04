@@ -4,9 +4,9 @@
 
 Used by ``jobs/dispatch.py`` under ``WORKER_BACKEND=lambda``. The function's own retry
 setting and on-failure destination (the SAM template: no retries, a dead-letter queue) decide
-what happens to a failed run, as ``max_tries = 1`` did for ARQ; the stale-job reaper fails the
-``api_jobs`` row. A payload over :data:`MAX_INLINE_BYTES` travels in the object store's
-``buffer/`` and the event carries its key.
+what happens to a failed run, which is not rerun; the stale-job reaper fails the ``api_jobs``
+row. A payload over :data:`MAX_INLINE_BYTES` travels in the object store's ``buffer/`` and the
+event carries its key.
 """
 
 from __future__ import annotations

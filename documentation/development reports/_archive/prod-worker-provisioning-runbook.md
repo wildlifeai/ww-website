@@ -1,10 +1,10 @@
 # Runbook — Provision the **production** GPU ML worker
 
-> **Status:** ✅ Done. Run on **2026-07-26** (see the erratum under step 3) and checked with `az` on
-> 2026-10-26: `ww-redis`, `ww-embedding-worker` on `gpu-t4` with the step 4 rule, `REDIS_URL` on
-> `ww-backend` and the `ww-gpu-worker-stuck` alert all exist. Since 2026-11-29 this worker is
-> production's rollback, deactivated until step 8; the live state is in
-> [cloud-infrastructure.md](cloud-infrastructure.md#azure). Keep this page to rebuild it until then.
+> **Status:** 🕰️ Historical snapshot, archived 2026-12-05. Run on 2026-07-26; the worker it built
+> is production's rollback, switched off, until step 8 of
+> [#564](https://github.com/wildlifeai/ww-website/issues/564) deletes `WW-AE`, and nothing in the
+> repo deploys it any more. What exists: [cloud-infrastructure.md](../../resources/cloud-infrastructure.md#azure).
+> Below is the runbook as run, kept for the why.
 
 ## Why this is needed
 Until 2026-07-26 production was **API-only**: `ww-backend` (the lean `--target api` image, *no ML deps*)

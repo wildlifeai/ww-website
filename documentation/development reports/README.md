@@ -95,7 +95,6 @@ Ordered roughly by how likely you are to need them. Descriptions live in the
 | [dual-camera-rpi-analysis](dual-camera-rpi-analysis.md) | 📋 Analysis, not scheduled: the WW500 ships one camera per board in two variants, both packed by Prepare SD card; switching sensors by day and night is not built, and is the firmware's to decide |
 | [inaturalist-integration](inaturalist-integration.md) | 🔧 Built behind `FF_INAT_ENABLED`, on in dev and production (since 2026-12-04), pasted-token connect; the tables are in ww-backend's baseline |
 | [dual-layer-ai-architecture-proposal](dual-layer-ai-architecture-proposal.md) | ✅ Adopted — v0 built and merged |
-| [gpu-worker-infra-spec](gpu-worker-infra-spec.md) | ✅ Shipped, dev 2026-07-03 and production 2026-07-26; kept as design history; the AWS migration retires the worker at its step 8 |
 | [bmp-ingestion-analysis](bmp-ingestion-analysis.md) | ✅ Website side shipped |
 
 Closed reports are in [`_archive/`](_archive/), listed in the [documentation index](../README.md).
