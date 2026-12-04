@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PipelineJob, PipelineState } from './PipelineStatusBox'
-import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAiStep, dockLabel, jobChanged, serverDone, uploadsStored } from './pipelineProgress'
+import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAiStep, dockLabel, jobChanged, notSentText, photosNotSent, serverDone, uploadsStored } from './pipelineProgress'
 
 const WAIT = { queued_at: '2026-11-22T01:00:00+00:00', usual_wait_minutes: 300 }
 
@@ -173,5 +173,32 @@ describe('cardSafeText', () => {
     expect(cardSafeText(1439, 1230)).toBe('All 1439 photos are on the server (1230 were already in your library). You can remove the SD card.')
     expect(cardSafeText(1, 1)).toBe('All 1 photo is on the server (1 was already in your library). You can remove the SD card.')
     expect(cardSafeText(22, 0)).toBe('All 22 photos are on the server. You can remove the SD card.')
+  })
+})
+
+describe('notSentText (#647)', () => {
+  it('says how many photos were not sent, why, and what to do', () => {
+    expect(notSentText(1100, 'Too many requests (30 per 1 minute). Try again in 42 s.')).toBe(
+      '1100 photos not sent: Too many requests (30 per 1 minute). Try again in 42 s. Upload the same photos again before you clear the SD card; those already in your library are skipped.',
+    )
+    expect(notSentText(1, '')).toBe(
+      '1 photo not sent. Upload the same photos again before you clear the SD card; those already in your library are skipped.',
+    )
+  })
+})
+
+describe('a partial upload (#647)', () => {
+  const partial: PipelineState = { totalFiles: 6302, uploadedFiles: 5202, failedFiles: 1100, jobs: [], logs: [], lastUpdateTs: 0 }
+  const nothing: PipelineState = { totalFiles: 20, uploadedFiles: 0, failedFiles: 20, jobs: [], logs: [], lastUpdateTs: 0 }
+
+  it('counts the photos not sent only when others arrived', () => {
+    expect(photosNotSent(partial)).toBe(1100)
+    expect(photosNotSent(nothing)).toBe(0)
+  })
+
+  it('titles the dock with the photos not sent, and a total failure as failed', () => {
+    expect(dockLabel('failed', partial)).toBe('1100 photos not sent')
+    expect(dockLabel('failed', { ...partial, uploadedFiles: 6301, failedFiles: 1 })).toBe('1 photo not sent')
+    expect(dockLabel('failed', nothing)).toBe('Upload failed')
   })
 })

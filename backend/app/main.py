@@ -12,13 +12,12 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.config import settings
 from app.logging_setup import configure_logging
 from app.middleware.logging import LoggingMiddleware
-from app.middleware.rate_limit import limiter
+from app.middleware.rate_limit import limiter, rate_limit_exceeded
 from app.middleware.request_id import RequestIDMiddleware
 from app.routers import (
     admin,
@@ -154,8 +153,8 @@ if settings.WW_LAMBDA_ROLE:
 
 # Rate limiting
 app.state.limiter = limiter
-# slowapi's handler narrows the exception type, which Starlette's handler signature cannot express.
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # pyright: ignore[reportArgumentType]
+# The handler narrows the exception type, which Starlette's handler signature cannot express.
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded)  # pyright: ignore[reportArgumentType]
 
 
 # ── Unhandled-exception handler (CORS-safe) ──────────────────────────
