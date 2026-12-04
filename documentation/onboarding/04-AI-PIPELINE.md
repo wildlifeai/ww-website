@@ -13,14 +13,12 @@ classify) and the **Wildlife Brain** (DINOv3 embeddings → clustering → activ
 > **Running it locally** (the heavy ML deps live in the `dev` Docker image, feature flags, model
 > weights, HF token) → see [Running the AI/ML pipeline locally](../../readme.md#running-the-aiml-pipeline-locally).
 
-> **Where it runs in the cloud.** On Azure, everything below executes in a **dedicated ARQ GPU
-> worker** (serverless T4), *not* in the API container, whose image has no ML deps; the API only enqueues, so AI detection there needs `REDIS_URL` and a deployed
-> worker: the Azure rollback has both since 2026-07-26. Under `WORKER_BACKEND=lambda`
-> (the AWS path, dev since 2026-11-26, production since 2026-11-29) the GPU jobs wait in `api_jobs` for the REANNZ batch instead, with no Redis
+> **Where it runs in the cloud.** Under `WORKER_BACKEND=lambda` (the AWS path, dev since
+> 2026-11-26, production since 2026-11-29) the GPU jobs wait in `api_jobs` for the REANNZ batch,
+> *not* in the Lambda functions, whose image has no ML deps
 > (`backend/app/jobs/dispatch.py`, [settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)).
-> Flags must be set wherever the pipeline runs: on the **worker** as well as the API on Azure, in the
-> `/ww/<env>/` SSM parameters on AWS. See [cloud-infrastructure](../resources/cloud-infrastructure.md) and
-> [prod-worker-provisioning-runbook](../resources/prod-worker-provisioning-runbook.md).
+> Flags must be set wherever the pipeline runs: in the `/ww/<env>/` SSM parameters on AWS. See
+> [cloud-infrastructure](../resources/cloud-infrastructure.md).
 
 ## SpeciesNet inference pipeline
 
@@ -89,8 +87,7 @@ floor was the run's 0.2 detector threshold until #433, which let a dog crop thro
 (*Demodex canis*) at 0.21; the floor is 0.5, SpeciesNet's species bar (Victor, 27 Nov 2026). A re-run replaces BioCLIP's earlier rows only on the photos it writes a new row for,
 so a photo whose crops all fall under the floor keeps its old ones. With the
 flag on, `count` becomes **human-only** ("N individuals" annotations) since AI rows are 1-per-detection.
-Requires the GPU (the ARQ worker on Azure, the REANNZ batch on AWS); set it on the **worker** on Azure or in
-`/ww/<env>/` on AWS, and reprocess a deployment to migrate existing rows
+Requires the GPU (the REANNZ batch on AWS); set it in `/ww/<env>/` on AWS, and reprocess a deployment to migrate existing rows
 (`delete_superseded_ai_observations` makes re-runs replace, not append). Design detail:
 [per-crop-classification-spec](../development%20reports/_archive/per-crop-classification-spec.md).
 
@@ -115,16 +112,14 @@ those milliseconds can still race.
 
 **One run per deployment at a time (#284).** `run_pipeline` holds a per-deployment lock
 (`services/locks.py`) while it reads the media and runs the steps, so a second run waits and then
-sees what the first one wrote. The lock spans processes and has a renewed 10-minute TTL: a Redis key
-when `REDIS_URL` is set, otherwise a lease row in `api_jobs` (`status = 'lock'`, #323), which also
-covers runs in different processes: the API, the ARQ worker and the Lambda `cpu` function. When
-Redis or Supabase is unreachable it is an in-process lock only;
+sees what the first one wrote. The lock spans processes and has a renewed 10-minute TTL: a lease row in `api_jobs`
+(`status = 'lock'`, #323), which covers runs in different processes, the API and the Lambda `cpu`
+function. When Supabase is unreachable it is an in-process lock only;
 the module docstring has the exact guarantee.
 The upload job joins a **queued** `ai_pipeline` job on the deployment (under a lock, so chunks that
 arrive together make one); the job stays queued while it is deferred and while it waits for the
 lock, and turns `processing` only when it reads its media. A deployment whose job is already
-`processing` gets one follow-up job, which later chunks join. A follow-up's wait counts toward the
-ARQ `job_timeout` (1 hour).
+`processing` gets one follow-up job, which later chunks join.
 `POST /api/pipeline/run` and the grid's *Run AI again* (`POST /api/media/run-selected`, the
 selected photos only) answer at once with a job of kind `ai_run`: `annotate_deployments_job` with
 the request's steps and settings as its `pipeline` argument and the photos as its `media_ids`
@@ -197,8 +192,8 @@ animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ cluste
   UI offers none. A deployment left with crops and no grouping is picked up by the nightly fill-in
   (`jobs/grouping_fill_in.py`, #652), one lease's worth of crops a night. A process that can't embed (no ML stack,
   no `HF_TOKEN` for the gated weights, or `EMBEDDING_DEVICE=cuda` without a GPU) skips the step
-  before writing a run (`services/dinov3.py` `unavailable_reason`). What a deployed worker needs:
-  [deployment guide](../resources/deployment-guide.md#wildlife-brain-on-a-deployed-worker).
+  before writing a run (`services/dinov3.py` `unavailable_reason`). What it needs:
+  [deployment guide](../resources/deployment-guide.md#wildlife-brain).
 - **Clustering**: HDBSCAN groups visually similar crops; outliers flagged. The Annotations grid's
   **Group by → Cluster** reads the `media_id → cluster_id` map from `POST /api/brain/clusters/multi`;
   clusters are confirmed in `ClusterReviewPage` (`/clusters/:id`, reached from the grid's

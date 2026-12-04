@@ -116,8 +116,7 @@ deployment and project delete, or GBF report code changes.
   secrets, never bypass the auth dependencies.
 - **Gate unfinished work behind a feature flag** in `backend/app/config.py`, and set AI flags
   wherever the pipeline runs, or it silently no-ops: on AWS (dev and production) both functions
-  read the same `/ww/<env>/` parameters in SSM; on Azure, production's rollback, the
-  **ARQ worker** as well as the API.
+  read the same `/ww/<env>/` parameters in SSM; locally, the one `.env`.
 - **Every file is LF, UTF-8, no BOM.** `.gitattributes` enforces it; PowerShell's
   `Out-File`/`Set-Content` will quietly rewrite a whole file to CRLF, so don't edit through them.
 - **Update the docs with the change.** Route changes update the codebase guide; API changes

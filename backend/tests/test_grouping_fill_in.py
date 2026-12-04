@@ -163,7 +163,7 @@ async def test_the_tick_queues_the_fill_in_once(monkeypatch):
 
 async def test_the_fill_in_job_runs_on_the_cpu_function_and_says_what_it_queued(monkeypatch):
     assert definitions.grouping_fill_in_job in definitions.JOBS
-    assert "grouping_fill_in_job" in dispatch.IN_PROCESS_JOBS and "grouping_fill_in_job" not in dispatch.BATCH_JOBS
+    assert "grouping_fill_in_job" not in dispatch.BATCH_JOBS
     updates = []
 
     async def _queue():

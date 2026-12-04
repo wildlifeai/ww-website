@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """FastAPI application — entry point.
 
-Wires together: CORS, lifespan (Redis connect/disconnect), middleware, and routers.
+Wires together: CORS, lifespan, middleware, and routers.
 """
 
 import asyncio
@@ -141,7 +141,7 @@ app.add_middleware(
 )
 
 # On Lambda, finish every detached job-status sync before the response returns: a
-# frozen environment would otherwise drop it (the ARQ adapter's finally does the same).
+# frozen environment would otherwise drop it.
 if settings.WW_LAMBDA_ROLE:
 
     @app.middleware("http")

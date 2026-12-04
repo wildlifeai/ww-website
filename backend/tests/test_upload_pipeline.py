@@ -3,7 +3,7 @@
 """Unit tests for the model upload pipeline.
 
 Tests the /api/models/convert endpoint and convert_model_job function
-using mocked Supabase and Redis — no Docker required.
+using mocked Supabase, no Docker required.
 
 Covers:
   - Input validation (file type, size, required fields)

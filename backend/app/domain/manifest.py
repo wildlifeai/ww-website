@@ -3,7 +3,7 @@
 """Manifest generation domain — ported from app.py L721-852.
 
 Orchestrates: fetch config firmware → fetch AI model → fetch Himax firmware → assemble MANIFEST.zip.
-Reusable by both the API handler and the async ARQ worker.
+Reusable by both the API handler and the async job.
 
 The MANIFEST.zip is what gets deployed to the camera SD card. Structure:
     MANIFEST/

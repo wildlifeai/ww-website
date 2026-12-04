@@ -139,7 +139,7 @@ def test_train_with_edge_impulse_creates_the_model_row_first(auth_client, enable
     svc = MagicMock()
     svc.table.return_value = table
 
-    enqueue = AsyncMock(return_value="arq")
+    enqueue = AsyncMock(return_value="lambda")
     with (
         patch("app.routers.models.get_manager_roles", AsyncMock(return_value=ROLES)),
         patch("app.routers.models.create_service_client", lambda: svc),

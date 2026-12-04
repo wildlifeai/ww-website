@@ -3,8 +3,8 @@
 """The CamtrapDP import job (#454): the work ``POST /api/camtrapdp/import`` used to do in the request.
 
 The route keeps the package in the object store (or checks the key the browser uploaded it
-under, on S3) and starts ``import_camtrapdp_job``, which runs in the API process on Azure
-(``IN_PROCESS_JOBS``) and on the ``cpu`` function on AWS. The steps, each reported on the job:
+under, on S3) and starts ``import_camtrapdp_job``, which runs in the API process locally
+and on the ``cpu`` function on AWS. The steps, each reported on the job:
 read and parse the package, register missing taxa from iNaturalist,
 ``domain.camtrapdp.import_package``, archive the images inside the ZIP and point their ``media``
 rows at the copies, then the optional AI job. The finished job carries the import's counts and

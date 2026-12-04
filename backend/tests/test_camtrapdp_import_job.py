@@ -456,16 +456,13 @@ async def test_on_lambda_the_job_goes_to_the_cpu_function(monkeypatch):
         ("export_camtrapdp_originals_job", (JOB, {"project_id": "p"}, {"user_token": "t"})),
     ],
 )
-async def test_on_azure_the_camtrapdp_jobs_stay_in_the_api_process(monkeypatch, name, args):
-    """Never on the ARQ GPU worker, which would scale a T4 from zero for work with no model in it."""
-    import arq
+async def test_on_aws_the_camtrapdp_jobs_go_to_the_cpu_function(monkeypatch, name, args):
+    """Never to the REANNZ batch, which would wait hours for a GPU for work with no model in it."""
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
+    monkeypatch.setattr(settings, "CPU_FUNCTION_NAME", "ww-dev-cpu")
+    invoke = AsyncMock()
+    monkeypatch.setattr(lambda_invoke, "invoke_job", invoke)
 
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://localhost:6379")
-    pool = AsyncMock()
-    monkeypatch.setattr(arq, "create_pool", pool)
-    ran = []
-    monkeypatch.setattr("app.jobs.runner.enqueue_local_job", lambda coro: ran.append(coro.close()))
-
-    assert await dispatch.enqueue_job(name, *args) == "local"
-    assert len(ran) == 1
-    pool.assert_not_awaited()
+    assert name not in dispatch.BATCH_JOBS
+    assert await dispatch.enqueue_job(name, *args) == "lambda"
+    invoke.assert_awaited_once_with(name, args, {})

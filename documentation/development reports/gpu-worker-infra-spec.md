@@ -27,7 +27,7 @@ What's missing is **infra + config**, not implementation:
 |-------|--------------|-----------|
 | `dispatch.enqueue_job` routes ARQ vs in-process on `REDIS_URL` | ✅ [dispatch.py](../../backend/app/jobs/dispatch.py) | provision Redis, set `REDIS_URL` |
 | `worker` Dockerfile target (heavy ML, `CMD ["arq", …]`) | ✅ [Dockerfile](../../backend/Dockerfile) — **never built/deployed** | build `--target worker`, push, deploy |
-| ARQ registration + KEDA pending-list marker | ✅ [worker.py](../../backend/app/jobs/worker.py) (`ww:gpu:pending` LPUSH/LREM) | wire the KEDA scale rule |
+| ARQ registration + KEDA pending-list marker | ✅ `jobs/worker.py`, removed in #564 (`ww:gpu:pending` LPUSH/LREM) | wire the KEDA scale rule |
 | Redis broker | ❌ `REDIS_URL` unset on dev → in-process fallback | Azure Cache for Redis (Basic C0) |
 | GPU compute | ❌ no worker app exists | ACA GPU workload profile, scale-to-zero |
 | Vector store (DINOv3 vectors) | ❌ "NOT yet in cloud" — code targets Qdrant at a Docker address | **pgvector** in Supabase (chosen, §4); Qdrant = scale-up |
@@ -366,7 +366,7 @@ marker outlives the job → a needless wake. The code labels this "best-effort,"
 a real production-failure surface, not just a tidiness nit.
 
 **(b) `max_tries = 1`.** Deliberately coupled to the marker (a retry would strand the exactly-once
-marker — see [worker.py](../../backend/app/jobs/worker.py)), but the consequence is that **any** transient
+marker; see `jobs/worker.py`, removed in #564), but the consequence is that **any** transient
 failure — GPU OOM, HF download timeout, Redis blip, vector store unavailable, a single corrupt frame —
 *permanently* fails the job with no retry. That's dangerous for an ML pipeline where transient faults are
 routine.

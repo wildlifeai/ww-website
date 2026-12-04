@@ -48,14 +48,11 @@ services:
       # Observability
       - SENTRY_DSN=${SENTRY_DSN:-}
       - LOG_LEVEL=${LOG_LEVEL:-info}
-      # Redis (future)
-      - REDIS_URL=${REDIS_URL:-}
       # Wildlife Brain (vectors → Supabase pgvector) / Media Registry
       - FF_SPECIESNET_ENABLED=${FF_SPECIESNET_ENABLED:-false}
       - FF_BIOCLIP_ENABLED=${FF_BIOCLIP_ENABLED:-false}
       - BIOCLIP_DEVICE=${BIOCLIP_DEVICE:-cpu}
-      # Species Brain training (Annotations → Actions → Create species ID model). The job
-      # runs on the worker when REDIS_URL is set, so the worker carries the same values.
+      # Species Brain training (Annotations → Actions → Create species ID model).
       - FF_MODEL_TRAINING_ENABLED=${FF_MODEL_TRAINING_ENABLED:-false}
       - EDGE_IMPULSE_API_KEY=${EDGE_IMPULSE_API_KEY:-}
       - EDGE_IMPULSE_PROJECT_ID=${EDGE_IMPULSE_PROJECT_ID:-0}
@@ -68,49 +65,6 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-    restart: unless-stopped
-
-  # --- Redis (queue for GPU offload; only the 'gpu' profile uses it) ---
-  redis:
-    image: redis:7-alpine
-    profiles: ["gpu"]
-    restart: unless-stopped
-
-  # --- Embedding worker (DINOv3 / SpeciesNet on GPU) ---
-  # Opt-in:  docker compose --profile gpu up
-  # The default stack runs jobs in-process in the API; activating this worker also
-  # requires REDIS_URL + switching enqueue to ARQ (see backend/app/jobs/worker.py).
-  embedding-worker:
-    build:
-      context: ./backend
-      target: ml
-    profiles: ["gpu"]
-    command: ["arq", "app.jobs.worker.WorkerSettings"]
-    environment:
-      - SUPABASE_URL=${SUPABASE_URL}
-      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
-      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
-      - SUPABASE_MEDIA_BUCKET=${SUPABASE_MEDIA_BUCKET:-media-renditions}
-      # A Brain run here queues its projects' label checks (#448).
-      - FF_LABEL_CHECKS_ENABLED=${FF_LABEL_CHECKS_ENABLED:-false}
-      - HF_TOKEN=${HF_TOKEN:-}
-      - EMBEDDING_DEFAULT_MODEL=${EMBEDDING_DEFAULT_MODEL:-dinov3-vith}
-      - EMBEDDING_DEVICE=${EMBEDDING_DEVICE:-cuda}
-      - EMBEDDING_BATCH_SIZE=${EMBEDDING_BATCH_SIZE:-32}
-      - FF_MODEL_TRAINING_ENABLED=${FF_MODEL_TRAINING_ENABLED:-false}
-      - EDGE_IMPULSE_API_KEY=${EDGE_IMPULSE_API_KEY:-}
-      - EDGE_IMPULSE_PROJECT_ID=${EDGE_IMPULSE_PROJECT_ID:-0}
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-    depends_on:
-      - redis
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
     restart: unless-stopped
 
   # --- The REANNZ batch job, run here against this API (jobs/batch_infer.py) ---

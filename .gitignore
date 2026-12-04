@@ -26,9 +26,6 @@ env/
 # Docker
 docker-compose.override.yml
 
-# Redis
-dump.rdb
-
 # Node / Frontend
 node_modules/
 dist/

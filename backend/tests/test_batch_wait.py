@@ -111,7 +111,7 @@ async def test_a_leased_job_no_longer_waits_and_a_requeued_one_waits_again(db, m
 
 
 async def test_a_job_that_runs_at_once_carries_no_wait(db):
-    """Azure: the ARQ worker or this process runs the job, and no dispatch record is written."""
+    """This process or the cpu function runs the job, and no dispatch record is written."""
     job_id = await store.create_job(user_id="u1", kind="ai_embed", label="Embed", deployment_ids=[DEP])
     await store.flush_pending_syncs(job_id)
 

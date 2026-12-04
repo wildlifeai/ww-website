@@ -25,9 +25,6 @@ class Settings(BaseSettings):
     SUPABASE_ANON_KEY: str = Field("", description="Supabase anonymous/public key")
     SUPABASE_SERVICE_ROLE_KEY: str = Field("", description="Supabase service-role key (admin ops only)")
 
-    # ── Redis (future — not yet required) ────────────────────────────
-    REDIS_URL: str = Field("", description="Redis connection URL (empty = in-memory fallback)")
-
     # ── Security ─────────────────────────────────────────────────────
     ALLOWED_ORIGINS: str = Field(
         "https://wildlifewatcher.ai,http://localhost:5173",
@@ -157,7 +154,8 @@ class Settings(BaseSettings):
     # animal-present verdict as its own observation row (source_model_version = the
     # Gemini model id). Does not alter SpeciesNet's rows: the two are compared by
     # backend/scripts/eval_presence.py before any production wiring is decided.
-    # Set on the ARQ worker, not just the API, or the step silently no-ops.
+    # Set it wherever the pipeline runs (on AWS, both functions read /ww/<env>/), or the step
+    # silently no-ops.
     FF_GEMINI_PRESENCE_ENABLED: bool = Field(
         False,
         description="Run the Gemini animal-presence step before SpeciesNet (needs GEMINI_API_KEY)",
@@ -213,8 +211,8 @@ class Settings(BaseSettings):
     # bursts, scores every frame from the rows the other steps wrote plus motion
     # between the burst's frames, and writes ONE consensus observation per media
     # (source_type='consensus', classified_by='evidence_fusion_v1'). Signals are
-    # also written to the ww-backend table media_evidence when it exists. Set on
-    # the ARQ worker, not just the API.
+    # also written to the ww-backend table media_evidence when it exists. Set it
+    # wherever the pipeline runs.
     FF_EVIDENCE_FUSION_ENABLED: bool = Field(
         False,
         description="Write a consensus observation per frame from SpeciesNet + Gemini + burst evidence (domain/burst_evidence.py)",
@@ -313,10 +311,7 @@ class Settings(BaseSettings):
     LOCAL_OBJECT_STORE_DIR: str = Field("", description="Directory of OBJECT_STORE_BACKEND=local; empty = <system temp>/ww_objects")
     WORKER_BACKEND: Literal["local", "lambda"] = Field(
         "local",
-        description=(
-            "local: today (ARQ when REDIS_URL is set, else in-process). "
-            "lambda: GPU jobs wait in api_jobs for the REANNZ batch, CPU jobs go to CPU_FUNCTION_NAME"
-        ),
+        description="local: every job runs in-process. lambda: GPU jobs wait in api_jobs for the REANNZ batch, CPU jobs go to CPU_FUNCTION_NAME",
     )
     CPU_FUNCTION_NAME: str = Field("", description="Lambda function that runs CPU jobs under WORKER_BACKEND=lambda; empty = run them in-process")
     WORKER_TOKEN_SHA256: str = Field("", description="Hex SHA-256 of the cluster's lease token; empty disables /api/worker/*")
@@ -426,8 +421,8 @@ class Settings(BaseSettings):
 
     @property
     def gpu_offload_configured(self) -> bool:
-        """Heavy AI runs off this process: on the ARQ worker (REDIS_URL) or the REANNZ batch (WORKER_BACKEND=lambda)."""
-        return bool(self.REDIS_URL) or self.WORKER_BACKEND == "lambda"
+        """Heavy AI runs off this process, on the REANNZ batch (WORKER_BACKEND=lambda)."""
+        return self.WORKER_BACKEND == "lambda"
 
     @property
     def archive_enabled(self) -> bool:

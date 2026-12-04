@@ -18,7 +18,6 @@ from app.services import blob_store, locks, object_store
 
 @pytest.fixture(autouse=True)
 def _local_store(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings, "REDIS_URL", "")
     monkeypatch.setattr(locks, "_lease_client", lambda: None)
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
     monkeypatch.setattr(settings, "LOCAL_OBJECT_STORE_DIR", str(tmp_path))

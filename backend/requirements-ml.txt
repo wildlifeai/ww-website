@@ -15,4 +15,3 @@ speciesnet==5.0.6                # Detector + species classifier ensemble. 5.0.6
 #                                  format (classification moved into detections[].processed_classification)
 #                                  without a major bump, so check speciesnet_service's parser before raising it.
 pybioclip==2.1.6                 # BioCLIP secondary/zero-shot classifier (Tree-of-Life)
-# arq lives in requirements.txt (base) so both the API (enqueue) and worker (execute) have it.
