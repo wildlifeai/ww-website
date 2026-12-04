@@ -89,7 +89,8 @@ Where each runs, as of 2026-11-29:
   S3 and fails the job.
 * **Local**, in-process by default; the ML deps only exist in the `dev` Docker image.
 * Gemini presence (`FF_GEMINI_PRESENCE_ENABLED`) is on in dev only: production has no
-  `GEMINI_API_KEY`. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
+  `GEMINI_API_KEY`, held on 2026-12-04 until the privacy policy names Google's Gemini API and
+  production has its own key. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
   overstate production's.
 * `ARCHIVE_BACKEND=s3` writes new originals to S3, but `gdrive://` rows still resolve through Drive
   with `GOOGLE_SERVICE_ACCOUNT_JSON` everywhere until the copy, `migrate_archive_job`, run by hand

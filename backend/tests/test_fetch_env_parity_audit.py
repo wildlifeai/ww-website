@@ -43,7 +43,7 @@ DEV = {
     "/ww/dev/SUPABASE_SERVICE_ROLE_KEY": "eyJdev.service-secret.sig",
     "/ww/dev/DEMO_PASSWORD": "pa$s w#rd",
     "/ww/dev/GOOGLE_SERVICE_ACCOUNT_JSON": SA_JSON,
-    "/ww/dev/FF_INAT_ENABLED": "true",
+    "/ww/dev/FF_PUBLIC_API_ENABLED": "true",
     "/ww/dev/FF_BIOCLIP_ENABLED": "true",
     "/ww/dev/BATCH_CRON_INTERVAL_MINUTES": "240",
 }
@@ -173,7 +173,7 @@ def test_fetch_writes_dev_settings_only_and_prints_no_value(aws, tmp_path, capsy
     parsed = dotenv_values(dest)
     assert parsed["SUPABASE_SERVICE_ROLE_KEY"] == "eyJdev.service-secret.sig"
     assert "ALLOWED_ORIGINS" not in parsed  # production's only
-    assert (parsed["FF_BIOCLIP_ENABLED"], parsed["FF_INAT_ENABLED"]) == ("false", "true")  # only the AI is turned off
+    assert (parsed["FF_BIOCLIP_ENABLED"], parsed["FF_PUBLIC_API_ENABLED"]) == ("false", "true")  # only the AI is turned off
     assert [profile for _, profile in aws.calls] == ["ww-dev"]
     if os.name == "posix":
         assert dest.stat().st_mode & 0o777 == 0o600
@@ -265,9 +265,9 @@ def test_fetch_warns_when_dev_lacks_a_supabase_setting(monkeypatch, tmp_path, ca
 
 
 def test_name_gaps_report_one_sided_settings_and_honour_the_allowlist():
-    gaps, expected = parity_audit.name_gaps({"A", "FF_INAT_ENABLED"}, {"A", "ALLOWED_ORIGINS"})
+    gaps, expected = parity_audit.name_gaps({"A", "FF_PUBLIC_API_ENABLED"}, {"A", "ALLOWED_ORIGINS"})
     assert gaps == ["ALLOWED_ORIGINS: only in prod"]
-    assert expected == ["FF_INAT_ENABLED: only in dev, " + parity_audit.EXPECTED_PARAM_DIFFS["FF_INAT_ENABLED"]]
+    assert expected == ["FF_PUBLIC_API_ENABLED: only in dev, " + parity_audit.EXPECTED_PARAM_DIFFS["FF_PUBLIC_API_ENABLED"]]
 
 
 def test_value_gaps_name_the_setting_and_never_the_values():
@@ -302,7 +302,7 @@ def test_audit_compares_names_without_decrypting_them(aws, no_supabase, capsys):
     assert parity_audit.main([]) == 1
     out = capsys.readouterr().out
     assert "GAP ALLOWED_ORIGINS: only in prod" in out
-    assert "(expected) FF_INAT_ENABLED: only in dev" in out
+    assert "(expected) FF_PUBLIC_API_ENABLED: only in dev" in out
     assert "values not compared: rerun with --values" in out
     _no_secret_in(out)
     by_path = [a for a, _ in aws.calls if a[1] == "get-parameters-by-path"]
