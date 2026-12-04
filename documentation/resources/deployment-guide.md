@@ -513,10 +513,21 @@ Dev and production deploy to AWS: [`deploy-aws.yml`](#aws-deploy-awsyml).
 
 ### AWS: `deploy-aws.yml`
 
-`.github/workflows/deploy-aws.yml` builds the `lambda` and `gpu` images and deploys `ww-<env>` with SAM.
-It runs only by `workflow_dispatch`, from a workflow on `main`, when the repository variable
-`AWS_DEPLOY_ENABLED` is `true`: target `dev` in the GitHub environment `dev`, target `prod` in
-`staging`, which deploys only from `main`. Each environment holds its account's OIDC role
+`.github/workflows/deploy-aws.yml` builds the `lambda` and `gpu` images and deploys `ww-<env>` with SAM,
+when the repository variable `AWS_DEPLOY_ENABLED` is `true`. A push to `dev` deploys `ww-dev` (GitHub
+environment `dev`) and a push to `main`, a release, deploys `ww-prod` (environment `staging`, which
+deploys only from `main`), when the push changes `backend/`, `infra/aws/` or the workflow (Victor,
+2026-12-04). A run by hand (`workflow_dispatch`, from the workflow on `main`) names its target. Two
+cases need one:
+
+- **A push that changes `cluster/reannz/` is held**, with or without a backend change. The cluster
+  runs its own copy of those scripts, one for both environments, and a new image can need them. The
+  run fails, and its summary gives the one command that copies the changed scripts to the cluster;
+  run it there, then deploy by hand.
+- **A release that starts no run.** GitHub matches the paths against at most 300 of a push's changed
+  files, and a release can change more ([#553](https://github.com/wildlifeai/ww-website/pull/553) changed 314).
+
+Each environment holds its account's OIDC role
 `AWS_DEPLOY_ROLE_ARN` and `ECR_REGISTRY` as **secrets**, because this repository's Actions logs are
 public and print variables unmasked, and both values carry the account ID; the workflow also masks
 the account ID after it signs in. It reached `main` with the 2026-11-29 release

@@ -1,5 +1,6 @@
 import { supabase } from '../config/supabase'
 import { postFileToS3, prepareUpload } from './objectStoreUpload'
+import { resendWhileRateLimited } from './rateLimited'
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
 
@@ -8,18 +9,22 @@ export class ApiError extends Error {
   retryable: boolean
   /** A FastAPI `detail` that is an object, e.g. the label-map route's `{ message, problems }`. */
   detail?: unknown
+  /** A 429's `retry_after`: the seconds until the API lets the next call through (#647). */
+  retryAfter?: number
 
   constructor(
     code: string,
     message: string,
     retryable: boolean = false,
     detail?: unknown,
+    retryAfter?: number,
   ) {
     super(message)
     this.name = 'ApiError'
     this.code = code
     this.retryable = retryable
     this.detail = detail
+    this.retryAfter = retryAfter
   }
 }
 
@@ -81,14 +86,16 @@ async function request(path: string, options: RequestInit = {}) {
   }
 
   if (!response.ok) {
-    // Try ApiResponse envelope format first, then FastAPI HTTPException format
-    const error = body?.error || { code: 'UNKNOWN', message: 'Request failed' }
+    // Try ApiResponse envelope format first, then FastAPI HTTPException format. An `error` that
+    // is a string (slowapi's own 429 before #647) is the message.
+    const error = typeof body?.error === 'string' ? { message: body.error } : body?.error || { code: 'UNKNOWN', message: 'Request failed' }
     const detail = body?.detail
     let message = error.message
     if (detail) {
       message = typeof detail === 'string' ? detail : Array.isArray(detail) ? detail.map((d: any) => d.msg || d.message || JSON.stringify(d)).join('; ') : detail.message || JSON.stringify(detail)
     }
-    throw new ApiError(error.code || `HTTP_${response.status}`, message, error.retryable, detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : undefined)
+    const retryAfter = typeof error.retry_after === 'number' ? error.retry_after : undefined
+    throw new ApiError(error.code || `HTTP_${response.status}`, message || `Request failed (${response.status} ${response.statusText})`, error.retryable, detail && typeof detail === 'object' && !Array.isArray(detail) ? detail : undefined, retryAfter)
   }
 
   // Honour the {data, error, meta} envelope: handlers that return an error
@@ -109,16 +116,19 @@ export const apiClient = {
     request(path, { method: 'PATCH', body: JSON.stringify(data) }),
   put: (path: string, data?: unknown) =>
     request(path, { method: 'PUT', body: JSON.stringify(data) }),
-  /** A multipart upload; on an S3-backed server the files go to the bucket first (objectStoreUpload). */
-  upload: async (path: string, formData: FormData) =>
-    request(path, {
-      method: 'POST',
-      body: await prepareUpload(path, formData, {
-        getConfig: () => request('/api/uploads/config'),
-        presign: (purpose, files) => request('/api/uploads/presign', { method: 'POST', body: JSON.stringify({ purpose, files }) }),
-        postFile: postFileToS3,
-      }),
-    }),
+  /**
+   * A multipart upload; on an S3-backed server the files go to the bucket first (objectStoreUpload).
+   * A rate-limit refusal is sent again after the API's `retry_after`, with `onRateLimited` told
+   * first (lib/rateLimited.ts): the same body, so files already in the bucket are not sent twice.
+   */
+  upload: async (path: string, formData: FormData, onRateLimited?: (seconds: number) => void) => {
+    const body = await prepareUpload(path, formData, {
+      getConfig: () => request('/api/uploads/config'),
+      presign: (purpose, files) => request('/api/uploads/presign', { method: 'POST', body: JSON.stringify({ purpose, files }) }),
+      postFile: postFileToS3,
+    })
+    return resendWhileRateLimited(() => request(path, { method: 'POST', body }), onRateLimited)
+  },
   del: (path: string, data?: any) =>
     request(path, { method: 'DELETE', body: data ? JSON.stringify(data) : undefined }),
 }

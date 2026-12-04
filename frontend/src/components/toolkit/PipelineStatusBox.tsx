@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from 'react'
 import { CircleCheck, Info, TriangleAlert } from 'lucide-react'
 import type { BatchWait, ProgressPhase, ProgressSummary } from '../../types/job'
-import { aiAnalysisStatus, aiBatchWait, cardSafeText, deriveAiStep, uploadsStored } from './pipelineProgress'
+import { aiAnalysisStatus, aiBatchWait, cardSafeText, deriveAiStep, notSentText, photosNotSent, uploadsStored } from './pipelineProgress'
 
 export type LogEntry = {
   ts: number
@@ -168,7 +168,9 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
   }
 
   let issue: StepsResult['issue'] = null
-  if (state.uploadError) {
+  if (upFailed > 0) {
+    issue = { level: 'error', text: notSentText(upFailed, state.uploadError) }
+  } else if (state.uploadError) {
     issue = { level: 'error', text: state.uploadError }
   } else if (driveFailed || dt.failed > 0) {
     issue = {
@@ -263,7 +265,7 @@ function deriveSectionTitle(state: PipelineState, phase: string): string {
     }
     return 'Pipeline Complete'
   }
-  if (phase === 'failed') return 'Pipeline Failed'
+  if (phase === 'failed') return photosNotSent(state) > 0 ? 'Upload incomplete' : 'Pipeline Failed'
   if (phase === 'stalled') return 'Still working… (taking longer than usual)'
 
   // Processing — phase 2: if the offloaded AI-analysis job is running, surface ITS

@@ -503,15 +503,23 @@ There is no global limit. Limits are per route (`@limiter.limit`, `backend/app/m
 keyed by the signed-in user (the JWT `sub`), else the IP: `POST /api/auth/demo-session` 10,
 `POST /api/exif/parse` 30, `POST /api/pipeline/run` 10, `POST /api/brain/embed/{deployment_id}` 10,
 `POST /api/models/train` 10, `POST /api/exports/camtrapdp` 5 and `GET /api/reports/gbf` 10 a minute.
-The `/api/v1` limits are per API key ([public API guide](public-api-guide.md)). When exceeded:
+The `/api/v1` limits are per API key ([public API guide](public-api-guide.md)). When exceeded, a
+429 in the error envelope, with `retry_after`, the seconds until the caller's next call gets
+through, also sent as `Retry-After` (#647):
 
 ```json
 {
-  "error": "Rate limit exceeded: 10 per 1 minute"
+  "error": {
+    "code": "RATE_LIMITED",
+    "message": "Too many requests (30 per 1 minute). Try again in 42 s.",
+    "retryable": true,
+    "retry_after": 42
+  }
 }
 ```
 
-Include `Retry-After` header in your retry logic.
+The browser sends an upload refused this way again after `retry_after`, the same request, up to
+10 times (`frontend/src/lib/rateLimited.ts`).
 
 ### Request Tracing
 
