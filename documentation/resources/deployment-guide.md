@@ -128,7 +128,8 @@ no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that f
 | Var | Enables |
 |-----|---------|
 | `OBJECT_STORE_BACKEND`, `S3_BUCKET` | The upload buffer, the export ZIPs and the originals in the environment's bucket. The template sets them on AWS; nothing in SSM. |
-| `SUPABASE_MEDIA_BUCKET` | Supabase Storage bucket for media. |
+| `RENDITIONS_BASE_URL` | Thumbnails, previews and crops written to `renditions/` in `S3_BUCKET` and served from this URL, the stack's CloudFront distribution ([#688](https://github.com/wildlifeai/ww-website/issues/688)). The template sets it on AWS; nothing in SSM. Empty, as on local stacks and in CI, they go to `SUPABASE_MEDIA_BUCKET`. |
+| `SUPABASE_MEDIA_BUCKET` | The public Supabase Storage bucket for renditions while `RENDITIONS_BASE_URL` is empty, and where the rendition move reads the older ones from. |
 
 **AI pipeline** — *missing → "No animals detected"; no `speciesnet`/`pipeline` log lines:*
 
@@ -178,6 +179,7 @@ which `backend/app/aws_params.py` loads at each cold start. Status and design:
 | `S3_PRESIGN_GET_SECONDS` | 300 | | Lifetime of a presigned GET handed to a browser or the cluster, 30 to 3,600 |
 | `EXPORT_LINK_SECRET` | empty | SSM | HMAC key of the export download route ([API reference](api-reference.md#camtrapdp-export)) on `s3`. Empty, an export link is a plain presigned GET, which dies with the Lambda role's session |
 | `LOCAL_OBJECT_STORE_DIR` | empty, `<system temp>/ww_objects` | | The `local` backend's directory |
+| `RENDITIONS_BASE_URL` | empty, renditions go to Supabase Storage | `https://<id>.cloudfront.net`, set by the template from the stack's distribution (its `RenditionsUrl` output) | Where renditions are written (`renditions/` in `S3_BUCKET`) and served from ([#688](https://github.com/wildlifeai/ww-website/issues/688)). Not an SSM parameter: the template's environment value wins over one there |
 | `WORKER_BACKEND` | `local` | `lambda` | `local`: every job in-process. `lambda`: the jobs in `BATCH_JOBS` (`backend/app/jobs/dispatch.py`) wait in `api_jobs` for the REANNZ batch, and every other job goes to `CPU_FUNCTION_NAME` |
 | `CPU_FUNCTION_NAME` | empty, the job runs in-process | `ww-<env>-cpu` | The Lambda function for CPU jobs |
 | `WORKER_TOKEN_SHA256` | empty, `/api/worker/*` answers 404 | SSM | Hex SHA-256 of the cluster's lease token |
@@ -312,7 +314,7 @@ The backend expects these Supabase resources:
 |--------|---------|--------|
 | `firmware` | Config firmware, manifest results | Yes (mobile app downloads) |
 | `ai-models` | Compiled models — `{fw_id}V{ver}.TFL` + `.TXT` stored as **independent blobs, no ZIP** ([ai-model-pipeline](./ai-model-pipeline.md#storage-architecture)) | No (signed URLs) |
-| `media-renditions` | Thumbnails, previews and animal crops (`SUPABASE_MEDIA_BUCKET`); the Annotations grid reads these instead of the originals | **Yes** |
+| `media-renditions` | Thumbnails, previews and animal crops (`SUPABASE_MEDIA_BUCKET`) where `RENDITIONS_BASE_URL` is empty (local stacks, CI), and those written on AWS before [#688](https://github.com/wildlifeai/ww-website/issues/688), until the rendition move rewrites their URLs; the Annotations grid reads these instead of the originals. Removed by [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428) once the rewrite is checked | **Yes** |
 
 Create them in Supabase Dashboard → Storage → New Bucket.
 

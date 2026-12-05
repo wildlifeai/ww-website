@@ -16,6 +16,7 @@ from typing import Any
 import structlog
 
 from app.jobs.inat_sync import sync_inat_job
+from app.jobs.rendition_move import move_renditions_job
 from app.jobs.store import (
     batch_wait_phrase,
     create_job,
@@ -1205,6 +1206,7 @@ JOBS = [
     label_checks_job,
     nightly_label_checks_job,
     grouping_fill_in_job,
+    move_renditions_job,
 ]
 
 # The upload job's old name: an invoke sent by an api function still on the previous release, or

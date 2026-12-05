@@ -41,7 +41,7 @@ Every setting, its default and its value on AWS: [deployment-guide.md, AWS and t
 
 **Results part** (`backend/app/services/inference_cache.py`, contract 1): gzipped JSON lines. Header: `contract`, `lease_id`, `job_id`, `part`, `kind`, `image`, `slurm_job_id`, `bioclip_labels`, `bioclip_rank`, `embedding_model`. Record per photo: `media_id`, `deployment_id`, then `speciesnet` (the `ImagePrediction` fields), `bioclip` (`bbox` or null for a whole frame, name, score, rank), `dinov3` (the vector), or `error`.
 
-**Keys**: `originals/{project}/{deployment}/{file_hash}.jpg`, `incoming/{user}/{upload}/{n}-{name}`, `buffer/...`, `exports/{job}.zip`, `results/{lease}/{job}/part-NNNN.jsonl.gz` with `.attempt`, `.ingested`, `_done.json` and `_finalized` markers, `migration/drive-archive/{media}.json` (step 7's record of a photo's Drive path). Lifecycle in `infra/aws/template.yaml`.
+**Keys**: `originals/{project}/{deployment}/{file_hash}.jpg`, `incoming/{user}/{upload}/{n}-{name}`, `buffer/...`, `exports/{job}.zip`, `results/{lease}/{job}/part-NNNN.jsonl.gz` with `.attempt`, `.ingested`, `_done.json` and `_finalized` markers, `migration/drive-archive/{media}.json` (step 7's record of a photo's Drive path), `renditions/thumbnails/{deployment}/{media}.jpg`, `renditions/previews/...` and `renditions/crops/...` (the only folder CloudFront can read, [#688](https://github.com/wildlifeai/ww-website/issues/688)), `migration/renditions/STOP`. Lifecycle in `infra/aws/template.yaml`.
 
 **`api_jobs.job_data`** (jsonb, no schema change): `dispatch` (`backend: batch`, `name`, `kind`, `args`, `kwargs`, `queued_at`, `not_before`, `attempts`) and, once leased, `lease` (`id`, `leased_at`, `slurm_job_id`). The lease itself is a `services/locks.py` lease row named `batch-lease:<id>`.
 
@@ -76,7 +76,7 @@ Every setting, its default and its value on AWS: [deployment-guide.md, AWS and t
 | Accounts not specified | One AWS account per environment (`ww-dev`, later `ww-prod`) in wildlife.ai's organization; `ww-shared` deploys in each, its role trusting only that account's GitHub environment (parameter `Env`, `dev` or `prod`; `prod` deploys from the `staging` environment) | A dev mistake cannot reach prod, and the management account holds no workloads |
 | Compose `gpu` profile replaces Redis and the ARQ worker | `batch-infer` added to the `gpu` profile, inert without `WW_WORKER_TOKEN` | The Azure path stays until teardown |
 | The `api` function on a Function URL with response streaming | An API Gateway HTTP API (`$default` route to the `api` function), the Web Adapter in buffered mode | Function URLs do not exist in `ap-southeast-6` (found at the first deploy, 2026-11-20; Victor chose this over a REST API or a Sydney API). A request must finish in 30 s and a response stay under 6 MB; the routes that cannot are under "Left" |
-| Renditions stay on Supabase's CDN, no CloudFront | Kept (Victor, 2026-11-26): thumbnails, previews and animal crops stay in Supabase Storage's public `media-renditions` bucket on every backend, AWS included. The Supabase projects move to the Pro plan (100 GB of storage, 250 GB of egress a month) when usage nears the Free plan's 1 GB of storage or 5 GB of egress a month. Moving them to S3 behind CloudFront is not planned; [#388](https://github.com/wildlifeai/ww-website/issues/388) (to Azure Blob) and [ww-backend#352](https://github.com/wildlifeai/ww-backend/issues/352) (remove the bucket) are closed as not planned | CloudFront would add a bill line without removing a risk ([approach-b.md](approach-b.md), "No CloudFront, no API Gateway") |
+| Renditions stay on Supabase's CDN, no CloudFront | Changed (Victor, 2026-12-06, [#688](https://github.com/wildlifeai/ww-website/issues/688)): thumbnails, previews and crops go to `renditions/` in the environment's bucket, public through a CloudFront distribution in `template.yaml` that can read only that folder; its address is the functions' `RENDITIONS_BASE_URL`. The ones written before are copied and their URLs rewritten by a job run by hand ([running the rendition move](#running-the-rendition-move)). Local stacks and CI, with no `RENDITIONS_BASE_URL`, still write to Supabase Storage's public `media-renditions` bucket, where every backend wrote from 2026-11-26 (Victor) until then, and the bucket goes with [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428) once the rewrite is checked | Every photo file in AWS, and the grid's images served by CloudFront instead of Supabase's storage and egress: production's bucket held 1.9 GB in 71,152 files on 2026-12-06, past the Free plan's 1 GB. CloudFront adds a bill line, small at this traffic |
 | A budget in the environment stack | One organization-wide budget, `wildlife-ai-monthly`, set by hand in the management account ([cloud-infrastructure.md](../../resources/cloud-infrastructure.md#how-to-keep-aws-clean)) | CloudFormation in `ap-southeast-6` has no `AWS::Budgets::Budget`, and a member account cannot create budgets until the payer account enables them |
 
 On the hero-crop BioCLIP path (`FF_PER_CROP_CLASSIFY_ENABLED` off) a Gemini box that outranks every SpeciesNet box gives a hero the cluster did not crop; that photo gets no BioCLIP row and the part counts a miss. The per-crop path, on in production, matches exactly (parity tests).
@@ -165,6 +165,47 @@ After the window:
 ## Step 7, the Drive archive copy
 
 Run on production on 2026-12-04, each step with Victor's yes ([#465](https://github.com/wildlifeai/ww-website/issues/465)): a dry run of each of the six projects with `gdrive://` originals, then the real runs, smallest project first, from 07:46 to 08:14 UTC. 1,104 photos, 28 MB, every one copied to `originals/<project>/<deployment>/<file_hash>.jpg` and its row rewritten to that `s3://` path, with no problems; a check afterwards found no `gdrive://` row left. Each photo's Drive path is recorded in the production bucket under `migration/drive-archive/<media id>.json`. The job, `migrate_archive_job`, was removed with the Drive read path ([#586](https://github.com/wildlifeai/ww-website/issues/586)); what is left in Google Drive and Google Cloud is listed in [cloud-infrastructure.md](../../resources/cloud-infrastructure.md#google-drive).
+
+## Running the rendition move
+
+`move_renditions_job` (`backend/app/jobs/rendition_move.py`, the work in `backend/app/domain/rendition_move.py`) copies the renditions written to Supabase Storage before `RENDITIONS_BASE_URL` was set to `renditions/<path>` in the environment's bucket, the key `upload_rendition` writes, and rewrites `media_assets.thumbnail_url`, `preview_url`, `animal_crop_url` and `observations.crop_url` from `<SUPABASE_URL>/storage/v1/object/public/media-renditions/<path>` to `<RENDITIONS_BASE_URL>/<path>` ([#688](https://github.com/wildlifeai/ww-website/issues/688)). A photo's `media_assets` row and an observation's crop are each one row of the run. Each file is read over its public URL, written to S3 and its size checked there; then the row's columns change, on the condition that each still holds the URL it was read with. It runs on the `cpu` function in calls of at most 10 minutes, each queuing the next, over every project, or one with `"project_id"`. A dry run, the default, reads S3 and the files' sizes in Supabase and writes nothing. Nothing in Supabase or S3 is deleted. It refuses to run without `RENDITIONS_BASE_URL` and `S3_BUCKET`, so it runs only once the stack has its distribution. Reading the files out of Supabase counts as Supabase egress, about 1.9 GB on production.
+
+Start it with an event on the `cpu` function, dev first, from PowerShell after `aws sso login --sso-session wildlife`. The payload goes through a file, written without a BOM, to keep the JSON away from PowerShell's quoting:
+
+```powershell
+[IO.File]::WriteAllText("$env:TEMP\ww-688.json", '{"ww-job": "move_renditions_job", "kwargs": {"dry_run": true}}')
+aws lambda invoke --function-name ww-dev-cpu --invocation-type Event --payload "fileb://$env:TEMP\ww-688.json" "$env:TEMP\ww-688-out.json" --profile ww-dev
+aws logs tail /aws/lambda/ww-dev-cpu --follow --since 5m --filter-pattern rendition_move --profile ww-dev
+```
+
+`"dry_run": false` makes the real run; only the JSON `false` does, a string is refused. `"reverse": true` points the URLs back at Supabase, for the files still there (a dry run too, unless `"dry_run": false`). Production: `ww-prod-cpu`, `/aws/lambda/ww-prod-cpu`, `--profile ww-prod`, bucket `wildlifewatcher-prod-media`.
+
+| Log line | Says |
+|---|---|
+| `rendition_move_started` | the job's id (its `api_jobs` row, kind `rendition_move`) |
+| `rendition_move_row` | one per row with a URL to move: `table` (`media` or `observations`), `id`, `outcome`, `columns`, `detail` |
+| `rendition_move_batch` | after each call: the counts so far, the `cursor` the next call starts from, `halted` |
+| `rendition_move_done` | the job's last `message`, such as `Dry run, 1,234 rows: 1,200 to copy (2,400 files, 31.5 MB), 34 already in S3` |
+
+Outcomes: `copy`; `rewrite`, every file already in S3 (a run that stopped before the rewrite); `restore` (reverse only). The problems end the job `completed_with_errors`, the first 200 named in its `result.problems`: `missing` (a file is not in the bucket read from; that URL is left and the row's others are moved), `changed` (the row changed meanwhile; left as it is), `failed` (an error; left as it is). Twenty failures in a row end the job `failed`.
+
+To stop a run before its next row, put the object `migration/renditions/STOP` (`aws s3api put-object --bucket wildlifewatcher-dev-media --key migration/renditions/STOP --profile ww-dev`); delete it before the next run. A run that stopped for any reason is started again the same way and carries on: URLs already on `RENDITIONS_BASE_URL` are not read again, and a file already in S3 is not written again.
+
+Checks, read only, in the project's SQL editor; every count is 0 after a run with no problems:
+
+```sql
+select count(*) filter (where thumbnail_url like '%/storage/v1/object/public/media-renditions/%') as thumbnails,
+       count(*) filter (where preview_url like '%/storage/v1/object/public/media-renditions/%') as previews,
+       count(*) filter (where animal_crop_url like '%/storage/v1/object/public/media-renditions/%') as animal_crops
+from media_assets;
+
+select count(*) as crops from observations where crop_url like '%/storage/v1/object/public/media-renditions/%';
+
+select status, job_data->>'message' as message, job_data->'result'->'problems' as problems
+from api_jobs where job_data->>'kind' = 'rendition_move' order by created_at desc limit 5;
+```
+
+Then the grid, a photo's detail panel and a crop open on the site, their addresses on the stack's `RenditionsUrl`.
 
 ## Setting up step 1 and step 4 by hand
 

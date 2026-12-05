@@ -113,7 +113,7 @@ def newest_first(media: list[dict]) -> list[dict]:
 
 
 class MediaPreparationStep(PipelineStep):
-    """Generate thumbnail + preview renditions into media_assets (Supabase Storage CDN).
+    """Generate thumbnail + preview renditions into media_assets (``services/storage.upload_rendition``).
 
     Runs before SpeciesNet so the UI grid and (later) crops have CDN URLs and
     never read the originals on the hot path. Creates no observations.
@@ -1133,13 +1133,14 @@ def delete_superseded_ai_observations(svc, media_ids, model_version: str) -> Non
 
     Each removed observation's per-observation crop
     (``crops/{deployment}/{media}/{observation}.jpg``) is deleted from storage
-    first so reprocessing doesn't leak orphaned crops. Storage cleanup is
-    best-effort — a failure there never blocks the row deletion.
+    first so reprocessing doesn't leak orphaned crops: from S3 and from the
+    Supabase bucket, which still holds the crops written before #688
+    (``services/storage.remove_renditions``). Storage cleanup is best-effort,
+    a failure there never blocks the row deletion.
     """
-    from app.config import settings
+    from app.services.storage import remove_renditions
 
     ids = list(media_ids)
-    bucket = settings.SUPABASE_MEDIA_BUCKET
     for i in range(0, len(ids), 100):
         chunk = ids[i : i + 100]
         # Identify the rows about to be deleted so their crops can be removed too.
@@ -1152,11 +1153,7 @@ def delete_superseded_ai_observations(svc, media_ids, model_version: str) -> Non
             .execute()
         ).data or []
         crop_paths = [f"crops/{r['deployment_id']}/{r['media_id']}/{r['id']}.jpg" for r in doomed if r.get("media_id") and r.get("deployment_id")]
-        if crop_paths:
-            try:
-                svc.storage.from_(bucket).remove(crop_paths)
-            except Exception as exc:  # best-effort; never block the row deletion
-                logger.warning("superseded_crop_cleanup_failed", count=len(crop_paths), error=str(exc))
+        remove_renditions(svc, crop_paths)  # best-effort; never blocks the row deletion
         (
             svc.table("observations")
             .delete()

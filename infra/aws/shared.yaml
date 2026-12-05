@@ -206,10 +206,19 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/*
               # The bucket's settings only: no object ARN, so no read or write of the media, and no
               # DeleteBucket (the template retains it). The name matches AWS_BUCKET_<ENV> in GitHub.
+              # The bucket policy is the one that lets CloudFront read renditions/ (#688).
               - Sid: MediaBucket
                 Effect: Allow
-                Action: [s3:CreateBucket, s3:ListBucket, s3:Get*, s3:ListTagsForResource, s3:PutBucketOwnershipControls, s3:PutBucketPublicAccessBlock, s3:PutEncryptionConfiguration, s3:PutBucketCORS, s3:PutLifecycleConfiguration, s3:PutBucketTagging, s3:TagResource, s3:UntagResource]
+                Action: [s3:CreateBucket, s3:ListBucket, s3:Get*, s3:ListTagsForResource, s3:PutBucketOwnershipControls, s3:PutBucketPublicAccessBlock, s3:PutEncryptionConfiguration, s3:PutBucketCORS, s3:PutLifecycleConfiguration, s3:PutBucketTagging, s3:TagResource, s3:UntagResource, s3:PutBucketPolicy, s3:DeleteBucketPolicy]
                 Resource: !Sub arn:${AWS::Partition}:s3:::wildlifewatcher-${Env}-media
+              # The renditions distribution and its origin access control (#688), the actions
+              # CloudFormation's handlers for the two types list (CreateDistributionWithTags is
+              # authorized as CreateDistribution and TagResource). CloudFront is global, so no region
+              # condition; the account holds one environment, so every distribution in it.
+              - Sid: Renditions
+                Effect: Allow
+                Action: [cloudfront:CreateDistribution, cloudfront:GetDistribution, cloudfront:GetDistributionConfig, cloudfront:UpdateDistribution, cloudfront:UpdateDistributionWithStagingConfig, cloudfront:DeleteDistribution, cloudfront:TagResource, cloudfront:UntagResource, cloudfront:ListTagsForResource, cloudfront:CreateConnectionGroup, cloudfront:GetConnectionGroup, cloudfront:GetVpcOrigin, cloudfront:CreateOriginAccessControl, cloudfront:GetOriginAccessControl, cloudfront:UpdateOriginAccessControl, cloudfront:DeleteOriginAccessControl]
+                Resource: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:*
               - Sid: DeadLetterQueue
                 Effect: Allow
                 Action: [sqs:CreateQueue, sqs:DeleteQueue, sqs:GetQueueUrl, sqs:GetQueueAttributes, sqs:SetQueueAttributes, sqs:ListQueueTags, sqs:TagQueue, sqs:UntagQueue]
