@@ -38,7 +38,6 @@ What is left:
 | What | Until |
 |---|---|
 | Key Vault `ww-kv-dev-ae`, soft-deleted, with the old shared dev `.env`; nothing reads it since [#466](https://github.com/wildlifeai/ww-website/issues/466) | Azure purges it on 2027-03-05 |
-| The prod Supabase pooler password, which the GPU worker's KEDA rule held in its `pg-conn` secret | Rotated, as #564 asks |
 
 How the worker was built: the archived
 [runbook](../development%20reports/_archive/prod-worker-provisioning-runbook.md).
