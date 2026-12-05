@@ -61,7 +61,7 @@ describe('derivePhase', () => {
     it('fails on uploadError when no job was ever created', () => {
       expect(
         derivePhase(
-          state({ totalFiles: 10, uploadedFiles: 10, uploadError: 'Azure buffer unreachable' }),
+          state({ totalFiles: 10, uploadedFiles: 10, uploadError: 'upload buffer unreachable' }),
         ),
       ).toBe('failed')
     })

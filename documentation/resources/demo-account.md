@@ -142,7 +142,7 @@ and persists. Steps, against the staging/prod Supabase project and the `ww-prod`
 
 | Setting | Where | Purpose |
 |---------|-------|---------|
-| `DEMO_EMAIL`, `DEMO_PASSWORD` | SSM `/ww/dev/` and `/ww/prod/` on AWS; the `ww-backend` container app env on the Azure rollback | Credentials `/api/auth/demo-session` signs in as. **Unset either → the endpoint self-disables** (`DEMO_DISABLED`) and the button hides the error. |
+| `DEMO_EMAIL`, `DEMO_PASSWORD` | SSM `/ww/dev/` and `/ww/prod/` on AWS | Credentials `/api/auth/demo-session` signs in as. **Unset either → the endpoint self-disables** (`DEMO_DISABLED`) and the button hides the error. |
 | `SUPABASE_SERVICE_ROLE_KEY` | GitHub `dev`/`staging` env (for seeders only) | Lets the seed scripts create the user, role, and media. |
 | `app_metadata.is_demo` | on the demo Supabase user | Drives the frontend banner and the backend `require_not_demo` / `get_verified_user` checks. |
 

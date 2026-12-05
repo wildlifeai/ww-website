@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // The review grid's "Run AI again" on the selected photos (POST /api/media/run-selected, #452).
-// The route answers at once with an `ai_run` job: the ARQ worker runs it on Azure, the next REANNZ
-// GPU batch on AWS. The grid follows it like any AI job, in the processing banner (GET /api/jobs)
+// The route answers at once with an `ai_run` job: the next REANNZ GPU batch runs it on AWS, the API
+// process locally. The grid follows it like any AI job, in the processing banner (GET /api/jobs)
 // and in Processing history, and reloads when it ends (useBusyDeployments).
 
 type Post = (path: string, body: unknown) => Promise<unknown>

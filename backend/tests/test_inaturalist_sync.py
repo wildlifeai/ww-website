@@ -1,7 +1,7 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The iNaturalist sync as a job (#455): the route answers with a job id, and the job runs on the
-cpu function on AWS and in the API process on Azure, carrying the user's id and no token."""
+cpu function on AWS and in the API process locally, carrying the user's id and no token."""
 
 from __future__ import annotations
 

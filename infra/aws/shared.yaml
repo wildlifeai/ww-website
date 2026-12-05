@@ -59,8 +59,8 @@ Resources:
             Condition:
               StringLike:
                 aws:sourceArn: !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:*
-      # Replaces the ACR weekly-purge task: keep stable, the ten newest tagged images (dev and
-      # prod together) and nothing untagged for more than a day.
+      # Keep stable, the ten newest tagged images (dev and prod together) and nothing untagged for
+      # more than a day.
       LifecyclePolicy:
         LifecyclePolicyText: |
           {

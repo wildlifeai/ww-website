@@ -114,8 +114,7 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
 - [x] **5. Set the feature flag.** On in production from the move to AWS on 2026-11-29, then
       deleted with its "on" path kept
       ([#563](https://github.com/wildlifeai/ww-website/issues/563)), so
-      reflection always runs. The firmware writes percentage scores (§4). The Azure rollback's
-      API and worker set `FF_EDGE_REFLECT_ENABLED=true` for the code they run.
+      reflection always runs. The firmware writes percentage scores (§4).
 - [ ] **6. Frontend badge** ships with the app (no separate step).
 
 ---

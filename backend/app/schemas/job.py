@@ -137,7 +137,9 @@ class JobInfo(BaseModel):
     summary: Optional[ProgressSummary] = Field(None, description="Aggregate progress counters")
     events: list[ProgressEvent] = Field(default_factory=list, description="Recent progress events (last N)")
     event_count: int = Field(0, description="Total number of events ever emitted")
-    batch_wait: Optional[BatchWait] = Field(None, description="Set while the job waits for the GPU batch; null once it runs, and on Azure")
+    batch_wait: Optional[BatchWait] = Field(
+        None, description="Set while the job waits for the GPU batch; null once it runs, and for a job that never waits"
+    )
     gpu_batch: bool = Field(False, description="The job runs through the REANNZ GPU batch, so it reports every few minutes, not seconds")
 
 

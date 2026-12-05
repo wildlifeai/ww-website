@@ -2,7 +2,7 @@
 
 How to deploy the Wildlife Watcher V2 platform (backend + frontend) to production.
 
-> **AWS:** dev and production run on AWS, with the GPU work as batches on the REANNZ cluster: the dev site since 2026-11-26, the production site since 2026-11-29 ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). The code defaults still keep the Azure path, but nothing deploys to Azure any more. The Azure sections below describe production's rollback, switched off and kept until step 8 ([cloud-infrastructure.md](cloud-infrastructure.md#azure)). Status, design and the AWS deploy steps: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md); signing in to AWS: [cloud-infrastructure.md](cloud-infrastructure.md#signing-in-to-aws).
+> **AWS:** dev and production run on AWS, with the GPU work as batches on the REANNZ cluster: the dev site since 2026-11-26, the production site since 2026-11-29 ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). Azure is production's rollback, switched off, until step 8 deletes it ([cloud-infrastructure.md](cloud-infrastructure.md#azure)). Status, design and the AWS deploy steps: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md); signing in to AWS: [cloud-infrastructure.md](cloud-infrastructure.md#signing-in-to-aws).
 
 ## Table of Contents
 
@@ -20,14 +20,12 @@ How to deploy the Wildlife Watcher V2 platform (backend + frontend) to productio
 
 ## Environments
 
-> **All Azure resources live in one resource group — `WW-AE`, region `australiaeast`.** The old
-> `WW-Website` RG was deleted on 2026-06-30. The authoritative inventory of what exists is
-> [cloud-infrastructure.md](cloud-infrastructure.md).
+> The authoritative inventory of what exists is [cloud-infrastructure.md](cloud-infrastructure.md).
 
 | Component | Dev | Production (the staging tier) |
 |-----------|-----|-------------------------------|
 | **Supabase** | Dev_Wildlife_Watcher ([project refs](cloud-infrastructure.md#supabase)) | Stag_Wildlife_Watcher |
-| **Backend** | AWS stack `ww-dev`, the API and CPU jobs on Lambda, GPU batches on REANNZ ([cloud-infrastructure](cloud-infrastructure.md#aws)) | AWS stack `ww-prod` in account `ww-prod`, the same shape, since 2026-11-29; Azure Container App `ww-backend` is the rollback until step 8 |
+| **Backend** | AWS stack `ww-dev`, the API and CPU jobs on Lambda, GPU batches on REANNZ ([cloud-infrastructure](cloud-infrastructure.md#aws)) | AWS stack `ww-prod` in account `ww-prod`, the same shape, since 2026-11-29 |
 | **Upload buffer** | S3 bucket `wildlifewatcher-dev-media` | S3 bucket `wildlifewatcher-prod-media` |
 | **CamtrapDP export ZIPs** | `exports/` in `wildlifewatcher-dev-media` | `exports/` in `wildlifewatcher-prod-media` |
 | **Frontend** | Cloudflare Pages build of `dev` (`dev.ww-website.pages.dev`); no other branch is built, see [Preview Deployments](#preview-deployments) | Cloudflare Pages build of `main` (`wildlifewatcher.ai`, `www.wildlifewatcher.ai`, `ww-website.pages.dev`) |
@@ -46,17 +44,6 @@ How to deploy the Wildlife Watcher V2 platform (backend + frontend) to productio
 
 Dev and production deploy to AWS through [`deploy-aws.yml`](#aws-deploy-awsyml), with the settings in
 [AWS and the REANNZ batch](#aws-and-the-reannz-batch).
-
-### The Azure rollback
-
-Until step 8 deletes the resource group `WW-AE` ([#564](https://github.com/wildlifeai/ww-website/issues/564)),
-production's last Azure revisions are kept, switched off: `ww-backend` (the API),
-`ww-embedding-worker` (its ML worker) and `ww-redis` (their queue). Nothing builds or deploys
-Azure images any more: the workflow `deploy-backend.yml` and the Dockerfile's `api` stage went in
-#564, so a rollback switches those revisions back on with the images they hold
-([cloud-infrastructure.md](cloud-infrastructure.md#azure)). Those images still hold the ARQ
-worker and its Redis queue, which this code no longer has; the
-[runbook](prod-worker-provisioning-runbook.md) that set them up stays until step 8.
 
 ---
 
@@ -83,7 +70,8 @@ The frontend is a static React+Vite app deployed to **Cloudflare Pages**, which 
    |----------|-------|
    | `SUPABASE_URL` | `https://nuhwmubvygxyddkycmpa.supabase.co` |
    | `SUPABASE_ANON_KEY` | _(from Supabase Dashboard)_ |
-   | `VITE_API_BASE_URL` | the production API's base URL, the `ww-prod` stack's `ApiUrl` output (since 2026-11-29); the dev preview takes the `ww-dev` stack's ([cloud-infrastructure.md](cloud-infrastructure.md#aws)). A rollback sets it back to the Azure address and redeploys Pages |
+   | `VITE_API_BASE_URL` | the production API's base URL, the `ww-prod` stack's `ApiUrl` output (since 2026-11-29); the dev preview takes the `ww-dev` stack's ([cloud-infrastructure.md](cloud-infrastructure.md#aws)). |
+   | `VITE_GOOGLE_CLIENT_ID` | Production only: the Google OAuth web client ID for Google's own sign-in button (public, it ships in the bundle). Without it the site has no Google sign-in ([#660](https://github.com/wildlifeai/ww-website/issues/660)). Never add a `pages.dev` or `supabase.co` URI or domain to that client: it would put the domain back on the consent screen and endanger the verified branding |
 
 5. Assign custom domain: `wildlifewatcher.ai` (DNS is already on Cloudflare)
 
@@ -118,26 +106,6 @@ See [00-GETTING-STARTED.md](../onboarding/00-GETTING-STARTED.md#environment-vari
 - [ ] `ALLOWED_ORIGINS` is set to your exact frontend domain(s)
 - [ ] `SENTRY_DSN` is set for error tracking
 - [ ] `LOG_LEVEL` is `info` (not `debug`)
-- [ ] On Azure, `AZURE_STORAGE_CONNECTION_STRING` is set for image buffering and the CamtrapDP export ZIPs (on AWS the stack sets the bucket)
-- [ ] On Azure, `GOOGLE_DRIVE_ENABLED` is set to `true` if Drive uploads are needed (AWS archives to S3)
-
-### Azure Container App Environment Variables
-
-Set environment variables on the Container App via Azure CLI:
-
-```bash
-az containerapp update \
-  --name ww-backend \
-  --resource-group WW-AE \
-  --set-env-vars \
-    SUPABASE_URL=<value> \
-    SUPABASE_ANON_KEY=<value> \
-    SUPABASE_SERVICE_ROLE_KEY=secretref:supabase-service-key \
-    ALLOWED_ORIGINS=https://wildlifewatcher.ai \
-    LOG_LEVEL=info
-```
-
-> **Tip:** Use `secretref:` prefix for sensitive values. Create secrets first with `az containerapp secret set`.
 
 ### Full-pipeline config checklist (per subsystem)
 
@@ -145,8 +113,7 @@ Feature flags and storage default to off or empty in code, so an environment has
 set for it: on AWS, one SSM SecureString per variable under `/ww/<env>/`, which both functions load
 at a cold start, beside what `infra/aws/template.yaml` sets ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)).
 A new environment needs the whole set below or the upload → store → AI → annotate flow silently
-no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that fix it. The Azure
-rollback's differences are [at the end](#on-the-azure-rollback).
+no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that fix it.
 
 **Core**
 
@@ -197,22 +164,6 @@ rollback's differences are [at the end](#on-the-azure-rollback).
 > subsystem is off regardless of what the UI seems to show. A change reaches the functions at their
 > next cold start ([restart them](#aws-and-the-reannz-batch)).
 
-#### On the Azure rollback
-
-Until step 8 ([cloud-infrastructure.md](cloud-infrastructure.md#azure)) the rollback's containers
-have only the env set on them. `az containerapp update --set-env-vars` merges (it won't wipe
-existing vars); secrets go in as `secretref:`. What differs from the set above:
-
-| Var | Notes |
-|-----|-------|
-| `AZURE_STORAGE_CONNECTION_STRING` (+ `AZURE_STORAGE_CONTAINER_NAME`) | Blob buffering of originals. **This is the one that bites.** The container *name* alone does nothing; without the **connection string** every upload logs `azure_storage_not_configured_for_store` and no media rows are created. It also stores the CamtrapDP export ZIPs (`CAMTRAPDP_EXPORT_CONTAINER`); without it the export answers `FEATURE_DISABLED`. |
-| `GOOGLE_DRIVE_ENABLED=true` + `GOOGLE_SERVICE_ACCOUNT_JSON` + `GOOGLE_DRIVE_FOLDER_ID` | Drive archival. **Folder ID alone does nothing**: without `ENABLED` + the service account, queued uploads stay `pending_drive_uploads` and the images never become servable. |
-
-```bash
-az containerapp show --name ww-backend -g WW-AE \
-  --query "properties.template.containers[0].env[].name" -o tsv | sort
-```
-
 ### AWS and the REANNZ batch
 
 The settings of the AWS path, checked against `backend/app/config.py` on 2026-11-26. The defaults
@@ -224,7 +175,7 @@ which `backend/app/aws_params.py` loads at each cold start. Status and design:
 | Var | Default | On AWS | What |
 |---|---|---|---|
 | `OBJECT_STORE_BACKEND` | `local` | `s3` | Where the upload buffer, the export ZIPs and the batch results parts live: `s3`, or `local` (a directory, for dev and tests) |
-| `S3_BUCKET`, `S3_REGION` | empty | the stack's bucket and region | The bucket of the `s3` object store and of the archive: the upload job writes originals to `originals/` as `s3://` paths whenever it is set, and without it uploads are parsed only. The only bucket `s3://` originals are read from, so an Azure API that serves them sets it too; an empty region is the SDK's default |
+| `S3_BUCKET`, `S3_REGION` | empty | the stack's bucket and region | The bucket of the `s3` object store and of the archive: the upload job writes originals to `originals/` as `s3://` paths whenever it is set, and without it uploads are parsed only. The only bucket `s3://` originals are read from; an empty region is the SDK's default |
 | `S3_PRESIGN_GET_SECONDS` | 300 | | Lifetime of a presigned GET handed to a browser or the cluster, 30 to 3,600 |
 | `EXPORT_LINK_SECRET` | empty | SSM | HMAC key of the export download route ([API reference](api-reference.md#camtrapdp-export)) on `s3`. Empty, an export link is a plain presigned GET, which dies with the Lambda role's session |
 | `LOCAL_OBJECT_STORE_DIR` | empty, `<system temp>/ww_objects` | | The `local` backend's directory |
@@ -280,7 +231,7 @@ functions read the same parameters.
 | Var | Value |
 |---|---|
 | `FF_INAT_ENABLED` | `true` |
-| `INAT_TOKEN_KEY` | any random value of 32 characters or more, kept secret: a container secret (`secretref:`) on Azure, the SSM SecureString `/ww/<env>/INAT_TOKEN_KEY` on AWS. It encrypts every stored token: missing or shorter than 32 characters, the routes that connect or use an account answer `503` with the reason, and changing it disconnects everyone. While it is unset, `INAT_CLIENT_SECRET` keys the tokens in its place (`config.py::Settings.inat_token_key_name`); to move such a server to `INAT_TOKEN_KEY` without disconnecting anyone, give it the same value |
+| `INAT_TOKEN_KEY` | any random value of 32 characters or more, kept secret: the SSM SecureString `/ww/<env>/INAT_TOKEN_KEY` on AWS. It encrypts every stored token: missing or shorter than 32 characters, the routes that connect or use an account answer `503` with the reason, and changing it disconnects everyone. While it is unset, `INAT_CLIENT_SECRET` keys the tokens in its place (`config.py::Settings.inat_token_key_name`); to move such a server to `INAT_TOKEN_KEY` without disconnecting anyone, give it the same value |
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(48))"   # one key per environment
@@ -507,23 +458,6 @@ aws logs tail /aws/lambda/ww-dev-api --follow --profile ww-dev
 aws logs tail /aws/lambda/ww-dev-cpu --since 2h --filter-pattern '"error"' --profile ww-dev
 ```
 
-### Azure Container App logs (the rollback)
-
-```bash
-# View recent logs
-az containerapp logs show \
-  --name ww-backend \
-  --resource-group WW-AE \
-  --type console \
-  --follow
-
-# View system logs (crashes, restarts)
-az containerapp logs show \
-  --name ww-backend \
-  --resource-group WW-AE \
-  --type system
-```
-
 ### Sentry
 
 For error tracking, set `SENTRY_DSN` to your Sentry project DSN:
@@ -540,29 +474,6 @@ This automatically captures:
 ---
 
 ## Scaling
-
-### Azure Container Apps
-
-> The rollback's settings, as `deploy-backend.yml` last set them; the workflow went in
-> [#564](https://github.com/wildlifeai/ww-website/issues/564).
-
-| Setting | `ww-backend` (the rollback) |
-|---------|-----------------------------|
-| `min-replicas` | 1 (keeps the public demo button warm) |
-| `max-replicas` | see [cloud-infrastructure.md](cloud-infrastructure.md#azure) |
-| CPU | 0.5 vCPU |
-| Memory | 1 Gi |
-
-```bash
-# Scale staging
-az containerapp update \
-  --name ww-backend \
-  --resource-group WW-AE \
-  --min-replicas 1 \
-  --max-replicas 3 \
-  --cpu 0.5 \
-  --memory 1.0Gi
-```
 
 ### Wildlife Brain
 
@@ -592,8 +503,7 @@ role, so those tables need ww-backend's service-role grants: a missing grant fai
 The API refuses to start without `SUPABASE_URL`, `SUPABASE_ANON_KEY` and `SUPABASE_SERVICE_ROLE_KEY`,
 and a setting it cannot parse fails validation. List what the functions load with the
 [quick audit](#full-pipeline-config-checklist-per-subsystem) and read the cold start in
-[`/aws/lambda/ww-<env>-api`](#lambda-logs); on the Azure rollback,
-`az containerapp show --name ww-backend --resource-group WW-AE --query "properties.template.containers[0].env"`.
+[`/aws/lambda/ww-<env>-api`](#lambda-logs).
 
 **Jobs stuck in `queued` status**
 

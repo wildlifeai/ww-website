@@ -204,8 +204,8 @@ az containerapp show -n ww-embedding-worker-dev -g WW-AE \
   --query "properties.template.scale.rules[0].custom.metadata.query"   # must not be empty
 ```
 
-Hard stop: [runbook](../../resources/prod-worker-provisioning-runbook.md#cost--rollback);
-the scaler: [deployment-guide](../../resources/deployment-guide.md#gpu-worker--scale-to-zero-the-ml-worker).
+Hard stop: [runbook](../prod-worker-provisioning-runbook.md#cost--rollback);
+the scaler: [runbook step 4](../prod-worker-provisioning-runbook.md#4--keda-scale-to-zero-on-prod-api_jobs).
 
 ## 4. Draft workflow, config differences, secrets
 

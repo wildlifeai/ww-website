@@ -157,7 +157,7 @@ history**. Read it for *why*, never as a description of current behaviour.
 
 ## Logging
 
-Each entry point (`main.py`, `jobs/worker.py`, `jobs/batch_infer.main`) calls
+Each entry point (`main.py`, `jobs/batch_infer.main`) calls
 `logging_setup.configure_logging()` once at startup; its docstring says what goes where. A new
 entry point calls it too, or it prints every debug event in structlog's development format.
 

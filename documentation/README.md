@@ -9,7 +9,7 @@ engineering hand-offs, whose status is on the [status board](development%20repor
 | Doc | Covers |
 |-----|--------|
 | [00-GETTING-STARTED](onboarding/00-GETTING-STARTED.md) | Local setup, env reference, run both services, verification checklist |
-| [01-TECHNOLOGY-STACK](onboarding/01-TECHNOLOGY-STACK.md) | Every dependency and external service (Supabase, Cloudflare, Azure, Drive, AWS, REANNZ, vector store, iNat), the requirements files, the feature flags |
+| [01-TECHNOLOGY-STACK](onboarding/01-TECHNOLOGY-STACK.md) | Every dependency and external service (Supabase, Cloudflare, Drive, AWS, REANNZ, vector store, iNat), the requirements files, the feature flags |
 | [02-CODEBASE-GUIDE](onboarding/02-CODEBASE-GUIDE.md) | Repo layout, frontend nav/routes, backend router→domain→service layering |
 | [03-DATA-AND-SYNC](onboarding/03-DATA-AND-SYNC.md) | Supabase, the RLS + GRANT model, async job system, the image-upload pipeline |
 | [04-AI-PIPELINE](onboarding/04-AI-PIPELINE.md) | SpeciesNet detect→crop→classify, dedup + taxonomic roll-up, blank handling, DINOv3 Wildlife Brain |
@@ -23,9 +23,8 @@ engineering hand-offs, whose status is on the [status board](development%20repor
 | [api-reference](resources/api-reference.md) | Backend `/api/*` endpoint reference |
 | [public-api-guide](resources/public-api-guide.md) | For partners: API keys, scopes, paging, errors, rate limits and the CamtrapDP export of the `/api/v1` public API, with curl examples |
 | [demo-account](resources/demo-account.md) | Read-only "Try the demo" account: access, 3-layer read-only enforcement, API usage, per-environment seeding |
-| [deployment-guide](resources/deployment-guide.md) | Dev/prod environments, AWS + Cloudflare (Azure is production's rollback until step 8), the settings each subsystem needs (the AWS and REANNZ ones included), CI/CD, vector store (pgvector in Supabase), security checklist |
-| [cloud-infrastructure](resources/cloud-infrastructure.md) | **Inventory + maintenance** of every Azure, AWS, REANNZ, Supabase, Cloudflare and Drive resource: what exists, what's essential vs sprawl, quarterly review checklist |
-| [prod-worker-provisioning-runbook](resources/prod-worker-provisioning-runbook.md) | Runbook that stood up the **production** GPU ML worker (ARQ + Redis + serverless T4) on 2026-07-26, kept to rebuild it |
+| [deployment-guide](resources/deployment-guide.md) | Dev/prod environments, AWS + Cloudflare, the settings each subsystem needs (the AWS and REANNZ ones included), CI/CD, vector store (pgvector in Supabase), security checklist |
+| [cloud-infrastructure](resources/cloud-infrastructure.md) | **Inventory + maintenance** of every AWS, REANNZ, Supabase, Cloudflare and Drive resource, and of Azure, production's rollback until step 8: what exists, what's essential vs sprawl, quarterly review checklist |
 | [ai-model-pipeline](resources/ai-model-pipeline.md) | Edge Impulse → Vela on-camera model conversion |
 | [embedded-model-lifecycle](resources/embedded-model-lifecycle.md) | End-to-end on-device model flow across website / backend / mobile / firmware |
 | [dual-ai-production-rollout](resources/dual-ai-production-rollout.md) | Runbook to promote dual-AI (Camera AI + Cloud AI / edge reflection) from dev → staging → production, incl. the firmware gating dependency and rollout checklist |
@@ -68,7 +67,6 @@ living docs in `resources/` and `onboarding/` win over any spec here.
 | [ww-backend-schema-handoff](development%20reports/ww-backend-schema-handoff.md) | ww-backend | Items for the schema/seed owners: the `qdrant_collection` rename (done 26 Nov), the seed's stale admin name, live GRANT/RLS parity, and the schema the storage-quota spec waits on |
 | [storage-quota-spec](development%20reports/storage-quota-spec.md) | ww-backend + website | Per-org storage quota: `organisation_usage` schema + trigger + enforcement hook |
 | [inaturalist-integration](development%20reports/inaturalist-integration.md) | website | iNaturalist publish + community-ID sync; the sync updates the badge only and writes no identifications (§6, 25 Oct 2026) |
-| [gpu-worker-infra-spec](development%20reports/gpu-worker-infra-spec.md) | website (infra + CI/CD) | Design history of the ARQ GPU worker (⚠️ §3 and §7 were overridden during the build): Redis + ACA GPU + pgvector + KEDA; versioning, observability, batching, retries. **Operate from** [cloud-infrastructure](resources/cloud-infrastructure.md) + [prod-worker-provisioning-runbook](resources/prod-worker-provisioning-runbook.md) |
 
 ## Archive — `development reports/_archive/` (frozen history)
 
@@ -89,6 +87,7 @@ are **not** kept current with the code.
 | [2026-09_gcp-pilot-and-migration](development%20reports/_archive/2026-09_gcp-pilot-and-migration/README.md) | The Azure to Google Cloud plan and its ML-worker pilot, superseded on 2026-11-22 by the AWS and REANNZ migration |
 | [per-crop-classification-spec](development%20reports/_archive/per-crop-classification-spec.md) | Per-detection species classification (BioCLIP per crop), shipped behind `FF_PER_CROP_CLASSIFY_ENABLED` |
 | [access-test-seed-spec](development%20reports/_archive/access-test-seed-spec.md) | The access-scenario seed deployments, shipped as ww-backend's `seeds/dev/access_test_deployments.sql` |
+| [gpu-worker-infra-spec](development%20reports/_archive/gpu-worker-infra-spec.md) · [prod-worker-provisioning-runbook](development%20reports/_archive/prod-worker-provisioning-runbook.md) | The ARQ GPU worker on Azure Container Apps, its design and the runbook that stood it up in production on 2026-07-26; replaced by batches on the REANNZ cluster |
 
 ## Conventions
 

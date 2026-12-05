@@ -79,8 +79,8 @@ async def lifespan(app: FastAPI):
 
     # Stale-job reaper: age-based, so it only fails jobs with no progress for an hour, and it
     # deletes finished jobs FINISHED_JOB_RETENTION_DAYS after their last update. (The old
-    # recover_stuck_jobs failed EVERY 'processing' job at startup, wrong now that AI jobs
-    # legitimately run on the separate worker process across API restarts.)
+    # recover_stuck_jobs failed EVERY 'processing' job at startup, wrong now that jobs run in
+    # other processes, the cpu function or the REANNZ batch, across API restarts.)
     from app.jobs import grouping_fill_in
     from app.jobs.label_checks import maybe_queue_nightly
     from app.jobs.store import reap_stale_jobs

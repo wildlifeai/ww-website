@@ -6,7 +6,7 @@ On Lambda the SAM template sets ``WW_SSM_PREFIX`` (``/ww/<env>/``) and grants
 ``ssm:GetParametersByPath`` on it. Each SecureString under the prefix becomes an environment
 variable named after its last path segment (``/ww/dev/SUPABASE_URL`` becomes ``SUPABASE_URL``),
 once per cold start. A variable already set wins, so the template can pin a value. With the
-prefix unset (Azure, local, tests, the cluster) this does nothing and imports nothing.
+prefix unset (local, tests, the cluster) this does nothing and imports nothing.
 """
 
 from __future__ import annotations

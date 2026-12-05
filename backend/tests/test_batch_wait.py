@@ -5,7 +5,7 @@
 A job queued for the REANNZ batch (``WORKER_BACKEND=lambda``) carries ``batch_wait`` on
 ``GET /api/jobs/{id}`` and in ``GET /api/jobs``, so the upload dock and the Clusters page can
 say it waits for the next GPU run, and for how long it usually waits. A leased job, and any job
-on Azure, carries none. ``gpu_batch`` stays true for a batch job's whole life, so the dock does
+that runs at once, carries none. ``gpu_batch`` stays true for a batch job's whole life, so the dock does
 not call it stalled between the cluster's reports.
 """
 
