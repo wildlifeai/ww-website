@@ -7,7 +7,8 @@
  * (ww-backend #334), lib/observationSummary sums its rows into each chart's own small table, and
  * the bar charts stop at 15 rows and say how many are left out. One deployment with no animal
  * observations shows its monitoring period and photo count instead of a bare zero, as Reporting
- * did.
+ * did. One deployment also shows which AI says a person is in its photos (#622), where the camera
+ * has written results.
  */
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -18,6 +19,7 @@ import { supabase } from '../../config/supabase'
 import { useAuth } from '../../hooks/useAuth'
 import { startDateLabel } from '../../lib/deploymentFilterOptions'
 import { countDeploymentPhotos } from '../../lib/insightsReads'
+import { PERSON_CELL_LABELS, PERSON_CELLS, readPersonAgreement } from '../../lib/personAgreement'
 import {
   capRows, detectionsPerDay, perDayCsv, summariseObservations, type DailyCount, type ObservationCount,
 } from '../../lib/observationSummary'
@@ -142,6 +144,8 @@ export function ReportsDashboard({
           )}
         </>
       )}
+
+      {singleDeployment && <PersonAgreementPanel deploymentId={singleDeployment.id} />}
     </div>
   )
 }
@@ -220,5 +224,61 @@ function NoAnimalsPanel({ deployment }: { deployment: SingleDeployment }) {
         <Camera size={14} aria-hidden />{photos.data ? 'Review the photos in Media' : 'Open in Media'}
       </Link>
     </div>
+  )
+}
+
+const CELL: React.CSSProperties = { padding: '0.25rem 0', borderBottom: '1px solid var(--border)' }
+
+/**
+ * Camera AI and Cloud AI on one deployment (#622): how many photos each says has a person in it,
+ * each count opening those photos in Media, and how often each was right where a person has
+ * reviewed. Nothing shows where the camera has written no results. The rules are in
+ * lib/personAgreement, and the guide on the two AIs says what the table counts.
+ */
+function PersonAgreementPanel({ deploymentId }: { deploymentId: string }) {
+  const { user } = useAuth()
+  const table = useQuery({
+    queryKey: ['insights', 'observations', 'person-agreement', user?.id, deploymentId],
+    queryFn: () => readPersonAgreement(supabase, deploymentId),
+    enabled: !!user,
+  })
+  if (!table.isError && !table.data) return null
+  const guide = (
+    <Link to="/guides/camera-ai-and-cloud-ai" style={{ color: 'var(--primary)', fontSize: '0.75rem' }}>What it counts</Link>
+  )
+  if (!table.data) {
+    return (
+      <ChartPanel title="People: Camera AI and Cloud AI" action={guide}>
+        <p style={MUTED}>Not available.</p>
+      </ChartPanel>
+    )
+  }
+  const t = table.data
+  const pct = (n: number) => `${Math.round((100 * n) / t.reviewed)}%`
+  return (
+    <ChartPanel title="People: Camera AI and Cloud AI" action={guide}>
+      <table style={{ borderCollapse: 'collapse', fontSize: '0.8125rem', minWidth: '18rem' }}>
+        <tbody>
+          {PERSON_CELLS.map(c => (
+            <tr key={c}>
+              <th scope="row" style={{ ...CELL, textAlign: 'left', fontWeight: 400, paddingRight: '1.5rem' }}>{PERSON_CELL_LABELS[c]}</th>
+              <td style={{ ...CELL, textAlign: 'right', fontWeight: 600 }}>
+                {t.cells[c] === 0 ? '0' : (
+                  <Link to={`/annotations?deployment=${deploymentId}&person=${c}`} style={{ color: 'var(--primary)' }}>
+                    {t.cells[c].toLocaleString()}
+                  </Link>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p style={{ ...MUTED, margin: '0.5rem 0 0' }}>
+        {t.reviewed === 0
+          ? 'No photo has been reviewed by a person yet.'
+          : `Of the ${t.reviewed.toLocaleString()} photos a person has reviewed, Camera AI was right about a person on `
+            + `${t.cameraRight.toLocaleString()} (${pct(t.cameraRight)}) and Cloud AI on ${t.cloudRight.toLocaleString()} (${pct(t.cloudRight)}).`}
+      </p>
+    </ChartPanel>
   )
 }

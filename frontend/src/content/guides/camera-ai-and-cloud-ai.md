@@ -3,7 +3,7 @@ title: How Wildlife Watcher's AIs work together
 description: What the Camera AI on your device and the Cloud AI on the website each do, why one photo can have two opinions, why a person still checks them, and how the Wildlife Brain groups look-alikes
 category: Analysis
 order: 20
-updated: 2026-11-29
+updated: 2026-12-05
 ---
 
 Wildlife Watcher identifies animals in two places — once on the camera itself, and again on the website after you upload — and then a third tool, the **Wildlife Brain**, groups the look-alikes to speed up your review. They are different tools with different jobs, and your photos benefit from all of them.
@@ -55,6 +55,16 @@ The photo's label, under **Verdict**, is one of these, and the others are listed
 3. With neither, the first result the website saved.
 
 The first result saved is usually the **Camera AI**'s, because the website reads it from the photo before the Cloud AI runs. So until a person reviews a photo, its label can be the camera's answer even where the Cloud AI disagrees: open the photo to compare them. The results aren't a conflict to resolve. They are independent checks that make it easy to trust the ones that agree and focus your attention on the ones that don't.
+
+## Comparing them on a deployment
+
+To see how well your camera's model spots people, open **Insights**, then **Reports**, with one deployment in view. Where the Camera AI has written results on that deployment, the **People: Camera AI and Cloud AI** table splits its photos four ways: both AIs say person, only the Camera AI does, only the Cloud AI does, or neither. The four add up to all the deployment's photos. Select a count to open those photos on the **Media** page; the same choice is under **Advanced filters** there.
+
+What the table counts:
+
+- **The Camera AI says person** when your camera's model scored a person at or above the label's threshold, 50% unless your project's model sets another. Below it the camera saves nothing, so the table counts that photo as not a person.
+- **The Cloud AI says person** when one of the website's models, for example SpeciesNet, labelled a person in the photo. A **Consensus** result does not count.
+- **Right**, on the photos a person has reviewed: the AI said person and the reviewer labelled a person, or the AI did not and the reviewer labelled something else. Photos nobody has reviewed are left out of it.
 
 ## Why a person still checks the AI
 

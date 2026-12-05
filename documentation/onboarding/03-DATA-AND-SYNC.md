@@ -111,7 +111,9 @@ lists observations (the upload summary) goes through
 `frontend/src/lib/liveObservations.ts`, which drops observations on a deleted photo, keeps those
 with no photo unless asked not to, and pages past the 1,000-row cap (#198). Insights reads no
 observations: ww-backend's `insights_observation_counts` and `deployment_daily_counts` (#334)
-count them by the same rule, and `frontend/src/lib/insightsReads.ts` calls them.
+count them by the same rule, and `frontend/src/lib/insightsReads.ts` calls them. The exception
+is the Camera AI and Cloud AI table for one deployment (#622, `frontend/src/lib/personAgreement.ts`),
+which reads its person rows and reviewers' rows through `liveObservations.ts`.
 
 **A deployment changes project only through the `move_deployment` RPC** (ww-backend#272); a
 direct UPDATE of `deployments.project_id` is refused with 42501. Insights > Deployments, Move to
