@@ -159,7 +159,7 @@ After the window:
 - Deploys through `deploy-aws.yml`: dev's first run on 2026-11-29, production's, run [46501760332](https://github.com/wildlifeai/ww-website/actions/runs/46501760332) from `main`, on 2026-12-01 ([#468](https://github.com/wildlifeai/ww-website/issues/468)).
 - Staging's backups ([ww-backend#348](https://github.com/wildlifeai/ww-backend/issues/348)), started 2026-11-29; until they are set up the nightly `backup_staging.yml` run fails at its first step. The per-organisation LoRaWAN ingest tokens.
 - Project leads hear that AI results now come "usually within 19 hours": the cluster runs at 12:00 and 17:00.
-- Step 8: `WW-AE` deleted 2026-12-06; the code removal and the pooler password's rotation are in [#564](https://github.com/wildlifeai/ww-website/issues/564).
+- Step 8: `WW-AE` deleted and the pooler password rotated, both on 2026-12-06; the code removal is in [#564](https://github.com/wildlifeai/ww-website/issues/564).
 - REANNZ approved Wildlife Watcher's project, `wildlife04955`, on 2026-11-30: the scripts and docs name it, and the cluster's files and scrontab entries move to it ([#469](https://github.com/wildlifeai/ww-website/issues/469)).
 
 ## Step 7, the Drive archive copy
