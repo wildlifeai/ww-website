@@ -37,6 +37,8 @@ export function AnnotationsPage() {
   const [searchParams] = useSearchParams()
   const initialDeploymentId = searchParams.get('deployment') ?? undefined
   const initialSpecies = searchParams.get('species') ?? undefined
+  // ?person=both|camera|cloud|neither, a cell of the Camera AI and Cloud AI table in Insights (#622).
+  const initialPerson = searchParams.get('person') ?? undefined
   // ?media=<id> (the UMAP explorer's photo link) opens that photo in the viewer.
   const initialMediaId = searchParams.get('media') ?? undefined
 
@@ -78,6 +80,7 @@ export function AnnotationsPage() {
           deployments={shown}
           initialDeploymentId={initialDeploymentId}
           initialSpecies={initialSpecies}
+          initialPerson={initialPerson}
           initialMediaId={initialMediaId}
         />
       )}

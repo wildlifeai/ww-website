@@ -52,11 +52,13 @@ interface Props {
   initialDeploymentId?: string
   /** Pre-apply a species filter (e.g. deep-linked from an Insights chart). */
   initialSpecies?: string
+  /** Pre-apply a Camera AI and Cloud AI filter (a cell of the Insights table, #622). */
+  initialPerson?: string
   /** Open this photo in the viewer (e.g. linked from the UMAP explorer). */
   initialMediaId?: string
 }
 
-export function MediaBrowser({ deployments, initialDeploymentId, initialSpecies, initialMediaId }: Props) {
+export function MediaBrowser({ deployments, initialDeploymentId, initialSpecies, initialPerson, initialMediaId }: Props) {
   const { user } = useAuth()
   const roles = useProjectRoles()
   const qc = useQueryClient()
@@ -73,7 +75,7 @@ export function MediaBrowser({ deployments, initialDeploymentId, initialSpecies,
   const deploymentOptions = useDeploymentFilterOptions(deployments)
   const { isActive: uploadActive, pendingUploads, pendingSince } = useUploadStore()
   const { notice, flash, flashError, showCardNotice, dismiss } = useGridNotice()
-  const f = useGridFilterState(initialSpecies, initialDeploymentId)
+  const f = useGridFilterState(initialSpecies, initialDeploymentId, initialPerson)
   const view = useGridViewPrefs()
   const [groupChoice, setGroupChoice] = useState<GroupBy>('none')
   const [clusterThreshold, setClusterThreshold] = useState(0.0)

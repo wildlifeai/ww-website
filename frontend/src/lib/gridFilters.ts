@@ -9,6 +9,7 @@
 // as when they ran in the browser.
 
 import { HUMAN_REVIEWED_STATES } from './observations'
+import { PERSON_TYPE, type PersonCell } from './personAgreement'
 import { DAY_START_HOUR, NIGHT_START_HOUR } from './time'
 
 export type GridStatus = '' | 'ai' | 'reviewed' | 'pending'
@@ -28,11 +29,13 @@ export interface GridFilters {
   dateTo: string
   /** By the capture hour in the deployment's zone; photos with no capture time match neither. */
   timeOfDay: GridTimeOfDay
+  /** Which AIs say person (#622), by the rules in lib/personAgreement. */
+  person: PersonCell | ''
 }
 
 export const NO_FILTERS: GridFilters = {
   species: [], status: '', annotator: '', model: '', annotationType: '', sex: '', lifeStage: '', dateFrom: '', dateTo: '',
-  timeOfDay: '',
+  timeOfDay: '', person: '',
 }
 
 /** One filter call on the media query, as data so it can be tested without a client. */
@@ -96,6 +99,23 @@ export function gridFilterPlan(f: GridFilters): FilterPlan {
     const none = withoutRow('f_box')
     ops.push({ op: 'notNull', column: 'f_box.bbox_x' })
     none()
+  }
+  if (f.person) {
+    const aiPerson = (alias: string, camera: boolean, says: boolean) => {
+      const markAbsent = says ? null : withoutRow(alias)
+      if (says) withRow(alias)
+      ops.push(
+        { op: 'eq', column: `${alias}.source_type`, value: 'ai' },
+        { op: 'eq', column: `${alias}.observation_type`, value: PERSON_TYPE },
+        { op: 'isNull', column: `${alias}.deleted_at` },
+        camera
+          ? { op: 'eq', column: `${alias}.ai_origin`, value: 'edge' }
+          : { op: 'or', filters: 'ai_origin.is.null,ai_origin.eq.cloud', referencedTable: alias },
+      )
+      markAbsent?.()
+    }
+    aiPerson('f_camera_person', true, f.person === 'both' || f.person === 'camera')
+    aiPerson('f_cloud_person', false, f.person === 'both' || f.person === 'cloud')
   }
   if (f.status === 'reviewed') {
     withRow('f_reviewed')
@@ -228,7 +248,9 @@ export function applyOrder<Q extends { order(column: string, options: Omit<Order
 
 /** How many filters are set in the Advanced filters dialog (all but deployment and species); a date range counts once. */
 export function advancedFilterCount(f: GridFilters): number {
-  return [f.status, f.annotator, f.model, f.annotationType, f.sex, f.lifeStage, f.dateFrom || f.dateTo, f.timeOfDay].filter(Boolean).length
+  return [
+    f.status, f.annotator, f.model, f.annotationType, f.sex, f.lifeStage, f.dateFrom || f.dateTo, f.timeOfDay, f.person,
+  ].filter(Boolean).length
 }
 
 /** Any filter set in the Advanced filters dialog. */

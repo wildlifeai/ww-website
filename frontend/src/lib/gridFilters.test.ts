@@ -68,6 +68,38 @@ describe('gridFilterPlan', () => {
       .toEqual([{ op: 'or', filters: 'timestamp.is.null,and(timestamp.gte.2026-01-01,timestamp.lte.2026-02-01T23:59:59)' }])
   })
 
+  it('opens each cell of the Camera AI and Cloud AI table, by the counting rules (#622)', () => {
+    const rules = (alias: string, camera: boolean) => [
+      { op: 'eq', column: `${alias}.source_type`, value: 'ai' },
+      { op: 'eq', column: `${alias}.observation_type`, value: 'human' },
+      { op: 'isNull', column: `${alias}.deleted_at` },
+      camera
+        ? { op: 'eq', column: `${alias}.ai_origin`, value: 'edge' }
+        : { op: 'or', filters: 'ai_origin.is.null,ai_origin.eq.cloud', referencedTable: alias },
+    ]
+    const camera = rules('f_camera_person', true)
+    const cloud = rules('f_cloud_person', false)
+    const noCamera = { op: 'isNull', column: 'f_camera_person' }
+    const noCloud = { op: 'isNull', column: 'f_cloud_person' }
+
+    expect(gridFilterPlan(f({ person: 'both' }))).toEqual({
+      embeds: ['f_camera_person:observations!inner()', 'f_cloud_person:observations!inner()'],
+      ops: [...camera, ...cloud],
+    })
+    expect(gridFilterPlan(f({ person: 'camera' }))).toEqual({
+      embeds: ['f_camera_person:observations!inner()', 'f_cloud_person:observations()'],
+      ops: [...camera, ...cloud, noCloud],
+    })
+    expect(gridFilterPlan(f({ person: 'cloud' }))).toEqual({
+      embeds: ['f_camera_person:observations()', 'f_cloud_person:observations!inner()'],
+      ops: [...camera, noCamera, ...cloud],
+    })
+    expect(gridFilterPlan(f({ person: 'neither' }))).toEqual({
+      embeds: ['f_camera_person:observations()', 'f_cloud_person:observations()'],
+      ops: [...camera, noCamera, ...cloud, noCloud],
+    })
+  })
+
   it('ignores a date that is not a plain day, so nothing odd reaches the or= filter', () => {
     expect(gridFilterPlan(f({ dateFrom: '2026-01-01,x' })).ops).toEqual([])
   })
@@ -181,7 +213,8 @@ describe('filter summaries', () => {
     const set = f({ species: ['x'], status: 'ai', dateFrom: '2026-01-01', dateTo: '2026-02-01', timeOfDay: 'day' })
     expect(advancedFilterCount(NO_FILTERS)).toBe(0)
     expect(advancedFilterCount(set)).toBe(3)
-    expect(clearedAdvanced(set)).toEqual(f({ species: ['x'] }))
+    expect(advancedFilterCount(f({ ...set, person: 'neither' }))).toBe(4)
+    expect(clearedAdvanced(f({ ...set, person: 'neither' }))).toEqual(f({ species: ['x'] }))
   })
 
   it('keys a query by its deployments and filters, ignoring species order', () => {
