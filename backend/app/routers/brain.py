@@ -11,11 +11,11 @@ routes are behind ``FF_ACTIVE_LEARNING_ENABLED``; the rest have no flag (#563).
 from __future__ import annotations
 
 import asyncio
+import uuid
 from dataclasses import asdict
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from postgrest import CountMethod
 
 from app.authz import (
     WRITE_REFUSED,
@@ -34,6 +34,7 @@ from app.authz import (
 from app.config import settings
 from app.dependencies import get_current_user, get_verified_user, require_not_demo
 from app.domain import cluster_labels, embedding_lifecycle, human_verdicts
+from app.domain.pipeline import read_by_media
 from app.middleware.rate_limit import limiter
 from app.schemas.brain import (
     ConfirmClusterRequest,
@@ -51,13 +52,6 @@ from app.services.supabase_client import create_service_client
 logger = structlog.get_logger()
 
 router = APIRouter(prefix="/api/brain", tags=["brain"])
-
-# On Lambda an answer must stay under 6 MB and finish within 30 s. A photo costs about 45 bytes
-# of the clusters/multi answer (70 in #457's reckoning, which reaches 6 MB near 90,000), so
-# 50,000 stays under 3.5 MB either way and takes 50 reads of 1,000 rows. The cap goes once the
-# grid asks only for its page's clusters (#474).
-MULTI_CLUSTER_MAX_PHOTOS = 50_000
-
 
 ACTIVE_LEARNING_OFF = "Active learning is disabled (FF_ACTIVE_LEARNING_ENABLED)."
 
@@ -139,9 +133,10 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
     """Aggregate clusters across multiple deployments.
 
     Returns clusters from each deployment's latest completed embedding run,
-    grouped by model variant (ViT-H vs ViT-S are separate vector spaces).
-    Optionally filters member media by cluster_confidence >= min_confidence.
-    On Lambda, a selection over ``MULTI_CLUSTER_MAX_PHOTOS`` photos answers ``TOO_MANY_PHOTOS``.
+    grouped by model variant (ViT-H vs ViT-S are separate vector spaces), and where each of
+    ``media_ids``, the grid's page, sits: its cluster, or among the outliers. The answer grows
+    with the page, not with the deployments (#474). Optionally filters member media by
+    cluster_confidence >= min_confidence.
     """
     req_id = getattr(request.state, "request_id", None)
 
@@ -156,18 +151,19 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
 
     svc = create_service_client()
 
-    def _members_query(columns: str, count: CountMethod | None = None):
-        query = svc.table("media_embeddings").select(columns, count=count).in_("deployment_id", body.deployment_ids)
+    # Only well-formed ids reach the uuid column: an uploading placeholder's id would fail the read.
+    page = [m for m in dict.fromkeys(body.media_ids) if _is_uuid(m)]
+
+    def _members_query(ids: list[str]):
+        query = (
+            svc.table("media_embeddings")
+            .select("media_id, cluster_id, deployment_id, cluster_confidence, is_outlier")
+            .in_("deployment_id", body.deployment_ids)
+            .in_("media_id", ids)
+        )
         if body.min_confidence > 0:
             query = query.gte("cluster_confidence", body.min_confidence)
-        return query
-
-    if settings.WW_LAMBDA_ROLE:
-        photos = await asyncio.to_thread(lambda: _members_query("media_id", CountMethod.exact).limit(1).execute().count or 0)
-        if photos > MULTI_CLUSTER_MAX_PHOTOS:
-            message = f"Grouping by cluster covers up to {MULTI_CLUSTER_MAX_PHOTOS:,} photos; this selection has {photos:,}."
-            message += " Choose fewer deployments."
-            return ApiResponse(error=ApiError(code="TOO_MANY_PHOTOS", message=message), meta=ApiMeta(request_id=req_id))
+        return query.order("media_id")
 
     def _fetch():
         # 1. Get the latest completed embedding run per deployment, from every page: a
@@ -198,8 +194,8 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
             lambda: svc.table("cluster_assignments").select("*").in_("embedding_run_id", run_ids).order("image_count", desc=True).order("id")
         )
 
-        # 3. Fetch member media per cluster (with optional confidence filter), every page.
-        members = read_all(lambda: _members_query("media_id, cluster_id, deployment_id, cluster_confidence, is_outlier").order("media_id"))
+        # 3. The page's photos in those clusters (with the optional confidence filter).
+        members = read_by_media(page, _members_query)
 
         # 4. Group by model variant (cross-variant is not meaningful).
         run_model = {r["id"]: r.get("model_name", "unknown") for r in latest_runs}
@@ -224,6 +220,14 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
         data={"clusters": clusters, "media_clusters": media_clusters, "outlier_media_ids": outlier_ids, "model_groups": model_groups},
         meta=ApiMeta(request_id=req_id),
     )
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
 
 
 @router.get("/umap/{deployment_id}", dependencies=[Depends(require_deployment_access)])

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  availableGroupings, DEPLOYMENT_GROUP_LIMIT, groupingAvailable, groupInOrder, observationGroupKey, photoGroupKey, splitsIntoGroups,
-  type GroupableObservation, type GroupNames,
+  availableGroupings, clusterGroupKey, clusterPageIds, DEPLOYMENT_GROUP_LIMIT, groupingAvailable, groupInOrder, observationGroupKey,
+  photoGroupKey, splitsIntoGroups, type ClusterPlacement, type GroupableObservation, type GroupNames,
 } from './gridGrouping'
 
 const ai = (scientific_name: string, extra: Partial<GroupableObservation> = {}): GroupableObservation =>
@@ -91,5 +91,30 @@ describe('observationGroupKey', () => {
 describe('groupInOrder', () => {
   it('puts the largest group first', () => {
     expect(groupInOrder(['a', 'b', 'b'], s => s)).toEqual([['b', ['b', 'b']], ['a', ['a']]])
+  })
+})
+
+describe('cluster groups (#474)', () => {
+  const placement: ClusterPlacement = {
+    mediaClusters: { m1: 3, m2: 7 },
+    outliers: new Set(['m3']),
+    names: new Map([[3, 'Rattus rattus']]),
+  }
+
+  it("asks about the page's photos, not the uploading placeholders", () => {
+    const cards = [{ id: 'm1' }, { id: 'pending:img_01.jpg', _pending: true }, { id: 'm2' }]
+    expect(clusterPageIds(cards)).toEqual(['m1', 'm2'])
+  })
+
+  it("names a photo's cluster, its species once confirmed, or the outliers", () => {
+    expect(clusterGroupKey({ id: 'm1' }, placement)).toBe('Rattus rattus')
+    expect(clusterGroupKey({ id: 'm2' }, placement)).toBe('Cluster 7')
+    expect(clusterGroupKey({ id: 'm3' }, placement)).toBe('Outliers')
+    expect(clusterGroupKey({ id: 'm4' }, placement)).toBe('Not yet clustered')
+  })
+
+  it('waits for the placement, but not for an uploading photo, which is never asked about', () => {
+    expect(clusterGroupKey({ id: 'm1' }, null)).toBe('(Loading clusters…)')
+    expect(clusterGroupKey({ id: 'pending:img_01.jpg', _pending: true }, null)).toBe('Not yet clustered')
   })
 })

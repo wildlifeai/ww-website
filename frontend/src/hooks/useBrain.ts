@@ -154,23 +154,27 @@ export function useUnconfirmCluster(deploymentId?: string) {
 
 export interface MultiClusterResult {
   clusters: (ClusterAssignment & { model_name?: string })[]
-  /** media_id → cluster_id for non-outlier members (drives grid grouping). */
+  /** media_id → cluster_id for the page's photos that sit in a cluster (drives grid grouping). */
   media_clusters: Record<string, number>
+  /** The page's photos among the outliers. */
   outlier_media_ids: string[]
   model_groups: { model_name: string; deployment_ids: string[] }[]
 }
 
-export function useMultiClusters(deploymentIds: string[], minConfidence = 0) {
+/**
+ * The deployments' clusters, and where each of `mediaIds`, the grid's page, sits: the answer
+ * grows with the page, not with the deployments (#474). The API takes 1,000 ids at most.
+ */
+export async function fetchMultiClusters(deploymentIds: string[], mediaIds: string[], minConfidence = 0) {
+  const body = { deployment_ids: deploymentIds, media_ids: mediaIds, min_confidence: minConfidence }
+  return (await apiClient.post('/api/brain/clusters/multi', body)).data as MultiClusterResult
+}
+
+export function useMultiClusters(deploymentIds: string[], mediaIds: string[], minConfidence = 0) {
   return useQuery({
-    queryKey: ['brain', 'clusters-multi', ...deploymentIds.sort(), minConfidence],
-    queryFn: async () => {
-      const r = (await apiClient.post('/api/brain/clusters/multi', {
-        deployment_ids: deploymentIds,
-        min_confidence: minConfidence,
-      })) as any
-      return r.data as MultiClusterResult
-    },
-    enabled: deploymentIds.length > 0,
+    queryKey: ['brain', 'clusters-multi', deploymentIds.toSorted(), mediaIds.toSorted(), minConfidence],
+    queryFn: () => fetchMultiClusters(deploymentIds, mediaIds, minConfidence),
+    enabled: deploymentIds.length > 0 && mediaIds.length > 0,
   })
 }
 

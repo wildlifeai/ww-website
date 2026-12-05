@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Request caps that keep a route inside Lambda's 6 MB answer and 30 s (#457), and only there.
 
-``POST /api/brain/clusters/multi`` refuses a selection of more photos than its answer can carry,
-and ``POST /api/exif/parse`` takes 25 photos a call, counted before any upload key is read.
+``POST /api/exif/parse`` takes 25 photos a call, counted before any upload key is read.
+``POST /api/brain/clusters/multi`` needs no cap on Lambda: it places only the grid's page, 1,000
+photos at most, whatever the selection holds (#474).
 """
 
 from __future__ import annotations
@@ -18,8 +19,10 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.dependencies import get_current_user
+from app.domain.pipeline import read_by_media
 from app.main import app
 from app.routers import brain, exif
+from app.schemas import brain as brain_schemas
 from app.services.incoming import IncomingError
 from tests.fake_postgrest import FakeDB
 
@@ -31,10 +34,12 @@ LAMBDA_ANSWER_MAX = 6 * 1024 * 1024
 
 # ── clusters/multi ───────────────────────────────────────────────────
 
+PHOTOS = [str(uuid.UUID(int=n + 1)) for n in range(2500)]
+
 
 def _member(n: int) -> dict:
-    row = {"media_id": f"m{n}", "deployment_id": DEPS[n % 2], "embedding_run_id": f"r{n % 2}", "cluster_id": 0}
-    return {**row, "cluster_confidence": 0.9, "is_outlier": False}
+    row = {"media_id": PHOTOS[n], "deployment_id": DEPS[n % 2], "embedding_run_id": f"r{n % 2}", "cluster_id": n % 3}
+    return {**row, "cluster_confidence": 0.9, "is_outlier": n % 10 == 0}
 
 
 def _run(n: int, deployment_id: str) -> dict:
@@ -43,50 +48,68 @@ def _run(n: int, deployment_id: str) -> dict:
 
 @pytest.fixture
 def multi(monkeypatch):
-    """Two deployments, each with a complete run, one cluster and three member photos."""
+    """On Lambda, two deployments, each with a complete run and one cluster row, and 2,500 photos between them."""
     db = FakeDB(
         {
             "embedding_runs": [_run(n, d) for n, d in enumerate(DEPS)],
             "cluster_assignments": [
-                {"id": f"c{n}", "deployment_id": d, "embedding_run_id": f"r{n}", "cluster_id": 0, "image_count": 3, "created_at": WHEN}
+                {"id": f"c{n}", "deployment_id": d, "embedding_run_id": f"r{n}", "cluster_id": 0, "image_count": 1250, "created_at": WHEN}
                 for n, d in enumerate(DEPS)
             ],
-            "media_embeddings": [_member(n) for n in range(6)],
+            "media_embeddings": [_member(n) for n in range(len(PHOTOS))],
         }
     )
     monkeypatch.setattr(brain, "create_service_client", lambda: db)
     monkeypatch.setattr(brain, "accessible_deployment_ids", AsyncMock(side_effect=lambda user_id, ids: ids))
-    monkeypatch.setattr(brain, "MULTI_CLUSTER_MAX_PHOTOS", 5)
+    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "api")
     app.dependency_overrides[get_current_user] = lambda: USER
     yield TestClient(app)
     app.dependency_overrides.pop(get_current_user, None)
 
 
-def _multi(client: TestClient) -> dict:
-    resp = client.post("/api/brain/clusters/multi", json={"deployment_ids": DEPS})
-    assert resp.status_code == 200
-    return resp.json()
+def _multi(client: TestClient, media_ids: list[str]):
+    return client.post("/api/brain/clusters/multi", json={"deployment_ids": DEPS, "media_ids": media_ids})
 
 
-def test_clusters_multi_refuses_a_selection_over_the_cap_on_lambda(multi, monkeypatch):
-    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "api")
-    body = _multi(multi)
-    assert body["error"]["code"] == "TOO_MANY_PHOTOS" and "this selection has 6" in body["error"]["message"]
+def test_clusters_multi_places_only_the_pages_photos_whatever_the_selection_holds(multi):
+    page = range(1000, 1100)  # a grid page, past the first 1,000 rows
+
+    body = _multi(multi, [PHOTOS[n] for n in page]).json()
+
+    assert body["error"] is None  # no TOO_MANY_PHOTOS: the answer grows with the page
+    data = body["data"]
+    assert data["media_clusters"] == {PHOTOS[n]: n % 3 for n in page if n % 10}
+    assert sorted(data["outlier_media_ids"]) == sorted(PHOTOS[n] for n in page if n % 10 == 0)
+    assert len(data["clusters"]) == 2  # the cluster list stays whole
 
 
-def test_clusters_multi_answers_every_photo_within_the_cap_or_off_lambda(multi, monkeypatch):
-    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "")  # off Lambda: no cap, as before
-    assert len(_multi(multi)["data"]["media_clusters"]) == 6
-    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "api")
-    monkeypatch.setattr(brain, "MULTI_CLUSTER_MAX_PHOTOS", 6)
-    assert len(_multi(multi)["data"]["media_clusters"]) == 6
+def test_clusters_multi_takes_up_to_1000_photos(multi):
+    limit = brain_schemas.MULTI_CLUSTER_MAX_MEDIA
+    assert limit == 1000
+    assert _multi(multi, PHOTOS[: limit + 1]).status_code == 422
+    assert len(_multi(multi, PHOTOS[:limit]).json()["data"]["media_clusters"]) == 900
 
 
-def test_the_cap_keeps_the_answer_well_under_6_mb():
-    """At the cap every photo in a cluster, the largest form, wrapped and escaped as Lambda answers it."""
-    members = {str(uuid.uuid4()): 1234 for _ in range(brain.MULTI_CLUSTER_MAX_PHOTOS)}
+def test_clusters_multi_reads_each_photo_id_once_and_skips_placeholders(multi, monkeypatch):
+    asked: list[str] = []
+
+    def spy(media_ids, build):
+        asked.extend(media_ids)
+        return read_by_media(media_ids, build)
+
+    monkeypatch.setattr(brain, "read_by_media", spy)
+    # An uploading card's id is not a uuid, and media_embeddings.media_id is: PostgREST would refuse the read.
+    body = _multi(multi, [PHOTOS[1], "pending:img_01.jpg", PHOTOS[1], PHOTOS[2]]).json()
+
+    assert asked == [PHOTOS[1], PHOTOS[2]]
+    assert body["data"]["media_clusters"] == {PHOTOS[1]: 1, PHOTOS[2]: 2}
+
+
+def test_a_full_request_answers_well_under_6_mb():
+    """Every photo of the largest request in a cluster, the largest form, wrapped and escaped as Lambda answers it."""
+    members = {str(uuid.uuid4()): 1234 for _ in range(brain_schemas.MULTI_CLUSTER_MAX_MEDIA)}
     body = {"data": {"clusters": [], "media_clusters": members, "outlier_media_ids": [], "model_groups": []}, "error": None, "meta": {}}
-    assert len(json.dumps(json.dumps(body, separators=(",", ":")))) < LAMBDA_ANSWER_MAX * 0.6
+    assert len(json.dumps(json.dumps(body, separators=(",", ":")))) < LAMBDA_ANSWER_MAX * 0.01
 
 
 # ── exif/parse ───────────────────────────────────────────────────────
