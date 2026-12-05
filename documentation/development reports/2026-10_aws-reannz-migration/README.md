@@ -25,7 +25,7 @@ Every setting, its default and its value on AWS: [deployment-guide.md, AWS and t
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /pending` | | `jobs`, `photos` (upper bound), `oldest_minutes`, `submit`, `image`, `time_limit_minutes`, `contract` |
+| `GET /pending` | | `jobs`, `photos` (upper bound), `oldest_minutes`, `submit`, `image`, `time_limit_minutes`, `contract`; a job whose deployments are all in archived projects is left out and completed ([#682](https://github.com/wildlifeai/ww-website/issues/682)) |
 | `POST /lease` | `max_photos`, `slurm_job_id`, `paged`, `deadline` (below) | the manifest; `{"lease_id": null, "awaiting": [job ids], "retry_after_seconds": 30}` while a job of this `slurm_job_id` is still to queue its grouping (below); `{"lease_id": null, "retry_after_seconds": 30}` while the database does not answer (below); `{"lease_id": null}` once nothing more can come, with `grouping_at_next_run: [job ids]` when a grouping cannot end before the deadline (below) |
 | `GET /lease/{id}/items/{job}` | `offset`, `limit` (query, at most 1,000) | a paged job's photos from `offset`, URLs signed now; the page ends between two bursts, so it can be shorter than `limit` with more to come |
 | `POST /lease/{id}/heartbeat` | `done`, `total` | `cancel`, `expires_at` |

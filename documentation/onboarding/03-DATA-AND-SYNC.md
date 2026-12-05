@@ -108,8 +108,9 @@ policy as Details, so the ids missing from the answer are the ones refused. An a
 leaves the project picker (`useProjectSelection`, which then falls back to the default project if
 nothing selected is left) and Home; Settings lists it under Show archived. The API refuses new
 photos and AI work in it with `409 PROJECT_ARCHIVED` ([API reference](../resources/api-reference.md#archived-projects)).
-A batch job queued before the archive is completed with that message at the claim, and a job
-spanning projects runs without the archived ones' deployments (`backend/app/domain/batch_lease.py`);
+A batch job queued before the archive is completed with that message, by the cron's queue check
+or at the claim, so a queue of only such jobs starts no GPU run (#682), and a job spanning projects
+runs without the archived ones' deployments (`backend/app/domain/batch_lease.py`);
 the nightly grouping fill-in skips archived projects (`embedding_lifecycle.ungrouped_deployments`).
 A deployment cannot move into an archived project (below).
 
