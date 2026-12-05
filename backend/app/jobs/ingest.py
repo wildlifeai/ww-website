@@ -37,10 +37,15 @@ Each ingest runs under the invocation's deadline (``services/deadline.py``), and
 presence step stops sending calls ``GEMINI_PRESENCE_RESERVE_SECONDS`` before it, so a part
 whose Gemini calls are slow is still ingested, with the photos left unasked logged.
 
+Nor does anything wait for the job's finalise lock (:func:`finalize_if_complete`, #684): its
+lease lasts as long as the Timeout, so on 5 Dec 2026 one left behind held five ingests, each with
+its part written, until they were cut off. A call that finds it held records ``_finalize_wanted``,
+looks once more and returns; the holder reads the record once it lets go and checks again.
+
 Once every part is in, the tick finalises an annotate job the ingests and ``finalize_batch_job``
-left unfinalised (one stopped, or never ran): idempotent under the finalise lock and the
-``_finalized`` marker, and seconds long. An embed job's finalise runs its clustering, which
-the tick does not, so it keeps the reaper's 60-minute rule.
+left unfinalised (one stopped, never ran, or found the lock held by a call that is gone):
+idempotent under the finalise lock and the ``_finalized`` marker, and seconds long. An embed
+job's finalise runs its clustering, which the tick does not, so it keeps the reaper's 60-minute rule.
 
 A stopped try can leave rows behind (Gemini verdicts are written as they answer), which the
 pipeline's skip of annotated photos would read as done. So every try after the first runs the
@@ -59,7 +64,16 @@ from typing import Any, Optional
 
 import structlog
 
-from app.domain.batch_lease import attempt_key, done_key, finalized_key, ingested_key, part_key, queues_grouping, results_prefix
+from app.domain.batch_lease import (
+    attempt_key,
+    done_key,
+    finalize_wanted_key,
+    finalized_key,
+    ingested_key,
+    part_key,
+    queues_grouping,
+    results_prefix,
+)
 from app.jobs.store import create_job, job_heartbeat, refresh_job, update_job
 from app.schemas.job import JobStatus
 from app.services import inference_cache, object_store
@@ -490,34 +504,66 @@ async def _finalize_stopped(lease_id: str, job_id: str) -> tuple[Optional[str], 
     """Every part is in and the job is not finalised: finalise an annotate job here.
 
     Safe whether or not another finalise is still to come: :func:`finalize_if_complete` takes
-    the finalise lock and checks ``_finalized`` under it, so a later one does nothing, and one
-    running now holds the lock (``keep``). ``keep`` too once finalised, so the reaper leaves the
+    the finalise lock and checks ``_finalized`` under it, so a later one does nothing. While the
+    lock is held (``keep``) the holder checks again once it lets go, and a lease a gone holder left
+    behind is free here once its TTL runs out. ``keep`` too once finalised, so the reaper leaves the
     completed row alone. An embed job's finalise runs its clustering, too long for the tick,
     and an error here leaves the job to the 60-minute rule: None for both.
     """
-    from app.services.locks import LockBusy
-
     if (await _dispatch_of(job_id)).get("kind") == "embed":
         return None, ""
     try:
-        if await finalize_if_complete(lease_id, job_id, wait=False):
+        if await finalize_if_complete(lease_id, job_id):
             logger.warning("batch_job_finalized_by_tick", lease_id=lease_id, job_id=job_id)
-    except LockBusy:
-        pass
     except Exception as exc:  # noqa: BLE001 - one job's finalise must not stop the reaper
         logger.warning("batch_finalize_retry_failed", lease_id=lease_id, job_id=job_id, error=str(exc))
         return None, ""
     return "keep", ""
 
 
-async def finalize_if_complete(lease_id: str, job_id: str, wait: bool = True) -> bool:
+async def finalize_if_complete(lease_id: str, job_id: str) -> bool:
     """Close the job if the cluster reported its parts and all are ingested. True when this call closed it.
 
-    ``wait=False`` raises ``LockBusy`` while another call holds the job's finalise lock.
+    Never waits for the job's finalise lock (#684): its lease lasts as long as the ``cpu``
+    function's Timeout, so a wait for one a gone holder left behind ran until the Timeout. While
+    another call holds the lock, this one records ``_finalize_wanted`` and looks once more: a holder
+    that lets go after the record reads it and checks again, and one that let go before it left the
+    lock free for this look. A call that takes the record and then finds the lock held records it
+    again, so a check is never owed with no record. A holder that is gone never reads it: the tick
+    finalises the job once the lease is free (:func:`_finalize_stopped`).
     """
+    from app.services.locks import LockBusy
+
+    recorded = False
+    while True:
+        try:
+            closed = await _finalize_under_lock(lease_id, job_id)
+        except LockBusy:
+            if recorded:
+                logger.info("batch_finalize_left_to_holder", lease_id=lease_id, job_id=job_id)
+                return False
+            await object_store.put_object(finalize_wanted_key(lease_id, job_id), b"{}", "application/json")
+            recorded = True
+            continue
+        if closed or not await _take_finalize_wanted(lease_id, job_id):
+            return closed
+        recorded = False  # a call found the lock held while this one checked: check again for it
+
+
+async def _take_finalize_wanted(lease_id: str, job_id: str) -> bool:
+    """Remove the ``_finalize_wanted`` record; True when there was one."""
+    key = finalize_wanted_key(lease_id, job_id)
+    if not await object_store.object_exists(key):
+        return False
+    await object_store.delete_object(key)
+    return True
+
+
+async def _finalize_under_lock(lease_id: str, job_id: str) -> bool:
+    """One check under the finalise lock, closing the job if it is complete; ``LockBusy`` while it is held."""
     from app.services.locks import exclusive
 
-    async with exclusive(f"batch-finalize:{job_id}", wait=wait, ttl_seconds=900):
+    async with exclusive(f"batch-finalize:{job_id}", wait=False, ttl_seconds=900):
         if await object_store.object_exists(finalized_key(lease_id, job_id)):
             return False
         found = await object_store.get_object(done_key(lease_id, job_id))

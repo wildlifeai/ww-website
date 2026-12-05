@@ -11,7 +11,8 @@ The guarantee is only as wide as the lock that was taken:
 - Supabase reachable: one holder per name across all processes, including Lambda
   invocations, which share nothing but the database.
 - Supabase unreachable when the lock is taken: one holder per name in this process only
-  (logged as ``db_lock_unavailable``).
+  (logged as ``db_lock_unavailable``). An INSERT that wrote its row before it raised would
+  hold the name for the TTL, so the holder deletes its own row at the end in that case too.
 - A holder that cannot renew for longer than the TTL can lose its lock while still running
   (logged as ``db_lock_renew_failed``).
 
@@ -195,7 +196,13 @@ async def _db_lock(name: str, *, wait: bool, ttl_seconds: float) -> AsyncIterato
             break
         await asyncio.sleep(_POLL_SECONDS)
     if acquired is None:
-        yield
+        try:
+            yield
+        finally:
+            # The INSERT may have written the row before it raised: delete it, or it stands for the TTL (#684).
+            # The holder id is this call's own, so this can only remove this call's row.
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(_release_lease, client, name, holder)
         return
     if not acquired:
         raise LockBusy(name)

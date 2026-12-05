@@ -755,7 +755,7 @@ async def test_a_queued_try_ingests_the_part_and_the_tick_then_only_finalises(in
     assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"
     assert len(ingest_env) == 1 and (await _marker())["attempt"] == 2
     assert await ingest.released_lease_decision(LEASE, JOB, now=_at(60)) == ("keep", "")
-    assert finalize.await_args.args == (LEASE, JOB) and finalize.await_args.kwargs == {"wait": False}
+    assert finalize.await_args.args == (LEASE, JOB) and finalize.await_args.kwargs == {}
     assert requeue.await_count == 1
 
 
@@ -941,6 +941,88 @@ async def test_a_second_ingest_of_a_running_part_does_nothing(ingest_env):
     async with locks.exclusive(f"batch-ingest:{LEASE}:{JOB}:1"):
         assert await ingest.ingest_results_part(LEASE, JOB, 1) == "busy"
     assert ingest_env == []
+
+
+# ── nothing waits for the finalise lock (#684) ───────────────────────
+
+
+def _finalise_doubles(monkeypatch) -> None:
+    monkeypatch.setattr(ingest, "create_job", AsyncMock(return_value="e0000000-0000-4000-8000-000000000000"))
+    monkeypatch.setattr("app.jobs.dispatch.enqueue_job", AsyncMock())
+    monkeypatch.setattr("app.services.notifications_service.emit_detection_notifications", AsyncMock())
+
+
+def _completed() -> int:
+    calls = ingest.update_job.await_args_list  # pyright: ignore[reportAttributeAccessIssue]
+    return sum(1 for c in calls if getattr(c.kwargs.get("status"), "value", None) == "completed")
+
+
+async def test_an_ingest_never_waits_for_the_finalise_lock_and_the_holder_checks_again(ingest_env, monkeypatch):
+    from app.domain.batch_lease import finalize_wanted_key, finalized_key, ingested_key
+
+    _finalise_doubles(monkeypatch)
+    await _done(2)
+    await object_store.put_object(ingested_key(LEASE, JOB, 1), b"{}")
+    await _store_part([{"media_id": "m2", "deployment_id": DEP}], part=2)
+
+    # A finalise reads part 2 as missing, then stalls before it lets go of the lock.
+    real_exists = object_store.object_exists
+    read, stalled = asyncio.Event(), asyncio.Event()
+    first = True
+
+    async def exists(key: str) -> bool:
+        nonlocal first
+        found = await real_exists(key)
+        if first and key == ingested_key(LEASE, JOB, 2):
+            first = False
+            read.set()
+            await stalled.wait()
+        return found
+
+    monkeypatch.setattr(object_store, "object_exists", exists)
+    holder = asyncio.create_task(ingest.finalize_if_complete(LEASE, JOB))
+    await read.wait()
+
+    # Part 2's ingest writes its rows and returns at once, leaving the record for the holder.
+    assert await asyncio.wait_for(ingest.ingest_results_part(LEASE, JOB, 2), 5) == "ingested"
+    assert await real_exists(finalize_wanted_key(LEASE, JOB))
+    assert not await real_exists(finalized_key(LEASE, JOB))
+
+    stalled.set()
+    assert await holder  # its own check missed part 2; the record made it check again
+    assert await real_exists(finalized_key(LEASE, JOB))
+    assert not await real_exists(finalize_wanted_key(LEASE, JOB))
+    assert _completed() == 1
+
+
+async def test_a_finalise_lock_left_behind_holds_no_ingest_and_the_tick_finalises_once_it_is_free(ingest_env, monkeypatch):
+    from app.domain.batch_lease import finalized_key
+    from app.jobs.definitions import finalize_batch_job
+
+    _finalise_doubles(monkeypatch)
+    await _done(1)
+    await _store_part([{"media_id": "m1", "deployment_id": DEP}], part=1)
+
+    taken, runs_out = asyncio.Event(), asyncio.Event()
+
+    async def gone_holder() -> None:
+        # Holds the lock and never checks again, as a lease left behind by a call that is gone (5 Dec 2026).
+        async with locks.exclusive(f"batch-finalize:{JOB}"):
+            taken.set()
+            await runs_out.wait()
+
+    lease = asyncio.create_task(gone_holder())
+    await taken.wait()
+    assert await asyncio.wait_for(ingest.ingest_results_part(LEASE, JOB, 1), 5) == "ingested"
+    await asyncio.wait_for(finalize_batch_job(LEASE, JOB), 5)  # the cluster's own finalise does not wait either
+    assert await ingest.released_lease_decision(LEASE, JOB) == ("keep", "")
+    assert not await object_store.object_exists(finalized_key(LEASE, JOB))
+
+    runs_out.set()
+    await lease
+    assert await ingest.released_lease_decision(LEASE, JOB) == ("keep", "")  # the tick, once the lease is free
+    assert await object_store.object_exists(finalized_key(LEASE, JOB))
+    assert _completed() == 1
 
 
 # ── parts of one deployment park instead of waiting for its lock (#531) ──
