@@ -24,7 +24,7 @@ engineering hand-offs, whose status is on the [status board](development%20repor
 | [public-api-guide](resources/public-api-guide.md) | For partners: API keys, scopes, paging, errors, rate limits and the CamtrapDP export of the `/api/v1` public API, with curl examples |
 | [demo-account](resources/demo-account.md) | Read-only "Try the demo" account: access, 3-layer read-only enforcement, API usage, per-environment seeding |
 | [deployment-guide](resources/deployment-guide.md) | Dev/prod environments, AWS + Cloudflare, the settings each subsystem needs (the AWS and REANNZ ones included), CI/CD, vector store (pgvector in Supabase), security checklist |
-| [cloud-infrastructure](resources/cloud-infrastructure.md) | **Inventory + maintenance** of every AWS, REANNZ, Supabase, Cloudflare and Drive resource, and of Azure, production's rollback until step 8: what exists, what's essential vs sprawl, quarterly review checklist |
+| [cloud-infrastructure](resources/cloud-infrastructure.md) | **Inventory + maintenance** of every AWS, REANNZ, Supabase, Cloudflare and Drive resource: what exists, what's essential vs sprawl, quarterly review checklist |
 | [ai-model-pipeline](resources/ai-model-pipeline.md) | Edge Impulse → Vela on-camera model conversion |
 | [embedded-model-lifecycle](resources/embedded-model-lifecycle.md) | End-to-end on-device model flow across website / backend / mobile / firmware |
 | [dual-ai-production-rollout](resources/dual-ai-production-rollout.md) | Runbook to promote dual-AI (Camera AI + Cloud AI / edge reflection) from dev → staging → production, incl. the firmware gating dependency and rollout checklist |
