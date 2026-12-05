@@ -276,6 +276,19 @@ virtual-hosted addressing; create every S3 client through it.
 
 ---
 
+## CloudFront serves the first origin's CORS answer to everyone
+
+The media bucket has a `CorsConfiguration` for presigned uploads, so S3 answers a request that
+carries an `Origin` with that origin in `Access-Control-Allow-Origin`. The renditions'
+distribution caches with CachingOptimized, which leaves `Origin` out of the cache key, so that
+first answer went to every later request for an hour, and the detail panel's `crossOrigin` image
+failed on every other origin (dev, localhost, previews; #688, 6 Dec 2026). The managed SimpleCORS
+policy does not help: it adds `*` only when the origin sent no header. `RenditionsCors` in
+`infra/aws/template.yaml` sets `OriginOverride: true`. A new distribution in front of this bucket
+needs the same.
+
+---
+
 ## An `s3://` original is read only as part of its own photo
 
 `media_resolver.resolve_media` and `serve_media` take the photo's row as

@@ -149,7 +149,7 @@ Resources:
   # access control), and the bucket policy lets it read renditions/ and nothing else, so the
   # originals stay private and Block Public Access stays on. Its *.cloudfront.net address is
   # RENDITIONS_BASE_URL, so the URLs in media_assets and observations name it: a custom domain
-  # later means rewriting them. SimpleCORS answers Access-Control-Allow-Origin: *, as Supabase
+  # later means rewriting them. RenditionsCors answers Access-Control-Allow-Origin: *, as Supabase
   # Storage did, for the detail panel's crossOrigin image.
   RenditionsOriginAccessControl:
     Type: AWS::CloudFront::OriginAccessControl
@@ -160,6 +160,26 @@ Resources:
         OriginAccessControlOriginType: s3
         SigningBehavior: always
         SigningProtocol: sigv4
+
+  # Not the managed SimpleCORS, which keeps an origin's own CORS header: the bucket's
+  # CorsConfiguration (for presigned uploads) echoes the request's Origin, and CachingOptimized
+  # leaves Origin out of the cache key, so the first requester's Origin was served to everyone for
+  # an hour. OriginOverride puts * in its place on every answer, cached or not.
+  RenditionsCors:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub ww-${Env}-renditions-cors
+        Comment: Access-Control-Allow-Origin * on every rendition, over the bucket's own answer
+        CorsConfig:
+          AccessControlAllowCredentials: false
+          AccessControlAllowHeaders:
+            Items: ["*"]
+          AccessControlAllowMethods:
+            Items: [GET, HEAD, OPTIONS]
+          AccessControlAllowOrigins:
+            Items: ["*"]
+          OriginOverride: true
 
   RenditionsDistribution:
     Type: AWS::CloudFront::Distribution
@@ -185,10 +205,10 @@ Resources:
           AllowedMethods: [GET, HEAD, OPTIONS]
           CachedMethods: [GET, HEAD]
           Compress: true
-          # Managed policies: CachingOptimized, which keeps an object as its Cache-Control says
-          # (max-age=3600, services/storage.py), and SimpleCORS.
+          # The managed CachingOptimized, which keeps an object as its Cache-Control says
+          # (max-age=3600, services/storage.py), and RenditionsCors.
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
-          ResponseHeadersPolicyId: 60669652-455b-4ae9-85a4-c4c02393f86c
+          ResponseHeadersPolicyId: !Ref RenditionsCors
 
   MediaBucketPolicy:
     Type: AWS::S3::BucketPolicy
