@@ -218,7 +218,7 @@ async def test_resolver_returns_none_for_a_missing_s3_original(s3, s3_folders):
     ("file_path", "readable"),
     [
         ("s3://ww-test-media/originals/p/d/h.jpg", True),
-        ("gdrive://abc", True),
+        ("gdrive://abc", False),  # Drive is no longer read (#586)
         ("https://example.org/a.jpg", True),
         ("http://example.org/a.jpg", True),
         ("supabase://bucket/a.jpg", False),  # the placeholder reads nothing
@@ -272,17 +272,17 @@ async def test_image_route_proxies_s3_bytes_when_the_backend_is_local(local, mon
 
 # ── originals too large for Lambda's answer (#457) ───────────────────
 
-BIG = b"\xff\xd8" + b"x" * (5 * 1024 * 1024)  # a 5 MB Drive original
+BIG = b"\xff\xd8" + b"x" * (5 * 1024 * 1024)  # a 5 MB original
 
 
-async def test_a_large_drive_original_is_served_from_a_copy_in_the_bucket(s3, monkeypatch):
+async def test_a_large_original_off_s3_is_served_from_a_copy_in_the_bucket(s3, monkeypatch):
     from app.domain import media_resolver
 
     monkeypatch.setattr(media_resolver, "resolve_media", AsyncMock(return_value=(BIG, "image/jpeg")))
-    key = media_resolver.staged_key("gdrive://abc", "full")
+    key = media_resolver.staged_key("https://example.org/abc.jpg", "full")
     assert key.startswith("buffer/media/") and "abc" not in key
     s3.add_response("put_object", {}, {"Bucket": "ww-test-media", "Key": key, "Body": BIG, "ContentType": "image/jpeg", "Metadata": {}})
-    served = await media_resolver.serve_media("gdrive://abc")
+    served = await media_resolver.serve_media("https://example.org/abc.jpg")
     s3.assert_no_pending_responses()
     assert served and not served.data and key in served.url and "X-Amz-Expires=300" in served.url
 
@@ -291,21 +291,21 @@ async def test_a_small_original_and_any_original_off_s3_are_answered_inline(s3, 
     from app.domain import media_resolver
 
     monkeypatch.setattr(media_resolver, "resolve_media", AsyncMock(return_value=(b"jpeg", "image/jpeg")))
-    assert await media_resolver.serve_media("gdrive://abc") == media_resolver.ServedMedia(data=b"jpeg", content_type="image/jpeg")
+    assert await media_resolver.serve_media("https://example.org/abc.jpg") == media_resolver.ServedMedia(data=b"jpeg", content_type="image/jpeg")
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")  # off S3 there is no 6 MB answer: inline
     monkeypatch.setattr(media_resolver, "resolve_media", AsyncMock(return_value=(BIG, "image/jpeg")))
-    served = await media_resolver.serve_media("gdrive://abc")
+    served = await media_resolver.serve_media("https://example.org/abc.jpg")
     assert served and served.data == BIG and not served.url
     s3.assert_no_pending_responses()
 
 
-async def test_image_route_redirects_a_large_drive_original(monkeypatch):
+async def test_image_route_redirects_a_large_original_off_s3(monkeypatch):
     from app.domain.media_resolver import ServedMedia
     from app.routers import media as media_router
 
     anon = MagicMock()
     anon.table.return_value.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value = SimpleNamespace(
-        data={"file_path": "gdrive://abc"}
+        data={"file_path": "https://example.org/abc.jpg"}
     )
     monkeypatch.setattr(media_router.supabase_client, "create_anon_client", lambda: anon)
     monkeypatch.setattr(media_router, "serve_media", AsyncMock(return_value=ServedMedia(url="https://s3/buffer/media/k?sig")))

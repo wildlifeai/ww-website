@@ -132,19 +132,3 @@ What exists on the cluster and how Victor reaches it:
   down to) and `BATCH_CRON_INTERVAL_MINUTES` (the longest gap) in `/ww/dev/` and `/ww/prod/`, and
   the stack's `QueueAlarmMinutes`, with them. A test that cannot wait submits
   `ww_infer.sl` directly.
-
-## Docker trap: a bind-mount source that does not exist
-
-`docker-compose.dev.yml` bind-mounts `./service-account.json` and points
-`GOOGLE_SERVICE_ACCOUNT_JSON` at it, overriding the inline JSON in `.env`. If that file is
-missing when the container is first created, Docker silently creates an empty **directory**
-in its place and every read of a `gdrive://` original (the media resolver,
-`migrate_archive_job`) then fails with "points to a file that does not exist". Uploads do not
-need it: they archive to S3. Write the credential from `.env` to that path (it is gitignored),
-then recreate the container:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --force-recreate api
-```
-
-A restart is not enough: the mount is resolved at container creation.

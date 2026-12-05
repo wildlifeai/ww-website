@@ -22,7 +22,7 @@ cd frontend && npm install && npm run dev                        # :5173, API on
 ```
 
 Full-stack in Docker, **always pass both compose files**, or the API runs the lean base image
-without the ML packages and the `gdrive://` credential mount:
+without the ML packages:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d

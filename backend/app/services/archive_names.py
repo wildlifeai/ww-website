@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Names for archived originals: the dedup hash and the archive filename.
 
-The S3 archive (``services/object_store.py``), the CamtrapDP import and the copy of Drive
-originals to S3 (``domain/drive_archive.py``) use them. ``compute_file_hash`` is
+The S3 archive (``services/object_store.py``) and the CamtrapDP import use them. ``compute_file_hash`` is
 ``media.file_hash``, the dedup key, and the last part of an original's S3 key.
 """
 

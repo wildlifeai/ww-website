@@ -144,9 +144,9 @@ async def test_a_moved_deployments_original_is_still_read(s3_folders, reads):
 
 
 async def test_other_providers_are_unchanged(folders, monkeypatch):
-    drive = AsyncMock(return_value=(b"drive", "image/jpeg"))
-    monkeypatch.setitem(media_resolver.RESOLVERS, "gdrive://", (True, drive))
-    assert await resolve_media("gdrive://abc") == (b"drive", "image/jpeg")
+    public = AsyncMock(return_value=(b"public", "image/jpeg"))
+    monkeypatch.setitem(media_resolver.RESOLVERS, "https://", (False, public))
+    assert await resolve_media("https://example.org/a.jpg") == (b"public", "image/jpeg")
 
 
 @pytest.fixture

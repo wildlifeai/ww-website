@@ -13,8 +13,6 @@ sentry-sdk[fastapi]>=2.0
 slowapi>=0.1.10
 tenacity>=9.1.4
 cryptography>=43.0               # Fernet encryption for iNat tokens
-google-api-python-client>=2.0    # Google Drive API
-google-auth>=2.0                 # Service account authentication
 boto3>=1.40.0                    # Amazon S3 (services/object_store.py) and Lambda invokes; OBJECT_STORE_BACKEND=s3
 timezonefinder>=6.5.0            # GPS coordinates → timezone lookup
 Pillow>=10.0.0                   # Thumbnails, crops and the motion ROI (services/image_processing.py)

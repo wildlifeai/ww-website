@@ -44,7 +44,7 @@ describe('a large upload (#620)', () => {
 describe('a renamed photo (#620)', () => {
   // The server stores A9BC8A30.JPG as 20260905194608_01.jpg and keeps the sent name in its EXIF.
   const row = (thumbnail: string | null) => ({
-    file_name: '20260905194608_01.jpg', file_path: 'gdrive://x', exif_metadata: { original_file_name: 'A9BC8A30.JPG' },
+    file_name: '20260905194608_01.jpg', file_path: 's3://ww-media/originals/p/d/x.jpg', exif_metadata: { original_file_name: 'A9BC8A30.JPG' },
     media_assets: { thumbnail_url: thumbnail, preview_url: null },
   })
 
