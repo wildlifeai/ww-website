@@ -437,10 +437,10 @@ function ClusterPanel({
             <div style={{ marginTop: '0.75rem', display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', padding: '0.75rem', background: 'rgba(245,158,11,0.06)', borderRadius: 'var(--radius)', border: '1px solid rgba(245,158,11,0.25)' }}>
               <span style={{ fontSize: '0.8125rem' }}>Flag {photos(selected.size)} as needing expert review?</span>
               <button
-                className="btn"
+                className="btn btn-warning"
                 disabled={review.isPending}
                 onClick={() => runReview('expert')}
-                style={{ fontSize: '0.8125rem', background: '#f59e0b', border: 'none', color: '#fff' }}
+                style={{ fontSize: '0.8125rem' }}
               >
                 {review.isPending ? 'Saving…' : 'Flag for expert'}
               </button>

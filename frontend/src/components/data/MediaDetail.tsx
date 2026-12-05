@@ -51,7 +51,7 @@ const TOOL_BTN: React.CSSProperties = {
   backgroundColor: 'var(--surface)', color: 'var(--text-color)',
   cursor: 'pointer', whiteSpace: 'nowrap',
 }
-const TOOL_BTN_ACTIVE: React.CSSProperties = { ...TOOL_BTN, backgroundColor: '#f59e0b', borderColor: '#f59e0b', color: '#fff' }
+const TOOL_BTN_ACTIVE: React.CSSProperties = { ...TOOL_BTN, backgroundColor: 'var(--warning)', borderColor: 'var(--warning)', color: 'var(--on-warning)' }
 const CONFIRM_BTN: React.CSSProperties = { ...TOOL_BTN, color: '#10b981', borderColor: 'rgba(16,185,129,0.5)' }
 const REJECT_BTN: React.CSSProperties = { ...TOOL_BTN, color: '#ef4444', borderColor: 'rgba(239,68,68,0.5)' }
 const MUTED: React.CSSProperties = { color: 'var(--text-muted)' }

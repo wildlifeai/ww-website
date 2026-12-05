@@ -22,6 +22,10 @@ colors:
     border: "#e2e8f0"
     error: "#ef4444"
     success: "#10b981"
+    danger: "#b91c1c"      # a destructive fill (Delete); error stays the text colour
+    on-danger: "#ffffff"   # 6.5:1 (#600)
+    on-warning: "#121212"  # text on the #f59e0b warning fill, both themes, 8.7:1 (#600)
+    inat-text: "#4a7c00"   # iNaturalist green as text; #74ac00 on white is 2.8:1 (#600)
   dark:
     primary: "rgb(76, 175, 80)"
     on-primary: "#121212"   # white here is 2.8:1 (#597)
@@ -29,6 +33,9 @@ colors:
     text: "#f3f4f6"
     surface: "#1e1e1e"
     border: "#334155"
+    danger: "#f87171"
+    on-danger: "#121212"   # 6.8:1, as on-primary (#600)
+    inat-text: "#74ac00"
   semantic:
     success: "#4caf50"
     warning: "#ff9800"   # also #f59e0b in newer code
@@ -42,6 +49,7 @@ colors:
   primary-tints: "rgba(76, 175, 80, 0.04–0.30) for hover, selection and highlight fills"
   third-party:
     inaturalist: "#74ac00"  # iNaturalist brand green, only on iNat badges/panels
+    on-inaturalist: "#121212"  # text on that green, both themes; white is 2.8:1 (#600)
 typography:
   family: "'Inter', system-ui, Avenir, Helvetica, Arial, sans-serif"
   base-line-height: 1.5
@@ -102,6 +110,11 @@ surfaces keep imagery (camera-trap photos) the visual focus.
   white on the dark theme's light green is 2.8:1, below WCAG AA's 4.5:1
   (#597). The fill stays `var(--primary)` in both themes, and so do text,
   links and outlines in the primary colour on a page background.
+- **Text on a danger, warning or iNaturalist fill** uses that fill's own pair, never a literal
+  white (#600): `var(--danger)` with `var(--on-danger)`, `var(--warning)` with
+  `var(--on-warning)`, `var(--inat)` with `var(--on-inat)`. White on `#ef4444`, `#f59e0b` and
+  `#74ac00` is 3.8, 2.2 and 2.8 to 1. `var(--error)` and `var(--warning)` stay the colours of
+  error and warning text, icons and borders; `var(--inat-text)` is iNaturalist green as text.
 - **Semantic colors** follow Material-ish conventions: orange `#ff9800` /
   amber `#f59e0b` for warnings, red `#f44336`/`#ef4444` for errors, blue
   `#2196f3`/`#3b82f6` for info. (Two generations of values coexist; new work
@@ -141,7 +154,8 @@ site rendered in the system fallback.
   `0.5rem 1rem` padding, weight 500, hover = opacity 0.9. A secondary action
   beside it (Cancel, Close) is `.btn btn-outline` or `.btn btn-ghost`, one look:
   transparent, `var(--text-color)` text, 1px `var(--border)`, `var(--surface)`
-  on hover. Other secondary actions are text-only variants built inline.
+  on hover. Other secondary actions are text-only variants built inline. A destructive
+  action is `.btn btn-danger`, a caution action `.btn btn-warning`.
 - **Card** (`.card`): `var(--surface)` fill, 1px `var(--border)`,
   `var(--radius)`, `1.25–1.5rem` padding. The basic building block of every
   dashboard page.
