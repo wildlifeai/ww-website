@@ -33,6 +33,12 @@ def _no_shared_locks(monkeypatch):
     monkeypatch.setattr(locks, "_lease_client", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def _no_archived_projects(monkeypatch):
+    """No project is archived here; tests/test_project_archive.py covers archived ones (#657, #682)."""
+    monkeypatch.setattr(batch_lease, "_archived_deployments", lambda deployment_ids: set())
+
+
 def _iso(minutes_ago: float = 0) -> str:
     return (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat()
 

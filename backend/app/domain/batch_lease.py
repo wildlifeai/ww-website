@@ -8,7 +8,8 @@ GPU jobs dispatched under ``WORKER_BACKEND=lambda`` wait in ``api_jobs`` with a
 :func:`heartbeat`, uploads results parts (:func:`part_target`, :func:`store_part`),
 announces each (:func:`part_complete`, which starts ingest) and ends with :func:`finish`.
 A queued job of an archived project is completed at the claim instead of leased, and a job that
-spans several projects leaves out the deployments of the archived ones (#657).
+spans several projects leaves out the deployments of the archived ones (#657). :func:`pending_summary`
+leaves such a job out of its count and completes it too, so it starts no GPU run (#682).
 It asks for more until :func:`lease_answer` says nothing more can come, which waits for the
 groupings its own annotate jobs queue once ingested (#572). Each request carries the Slurm job's
 deadline, and :func:`claim` leases only the jobs that fit before it (:class:`TimeLeft`, #619),
@@ -227,11 +228,19 @@ def _grouping_seconds(dispatches: list[dict]) -> float:
 
 
 async def pending_summary() -> dict:
-    """What the cron needs: whether to submit a Slurm job, which image, and for how long."""
+    """What the cron needs: whether to submit a Slurm job, which image, and for how long.
 
-    def _run() -> dict:
+    A ready job whose every deployment is in an archived project is left out (#682): the claim
+    would only complete it (:func:`_prepare`), so it is completed here, and a queue of nothing else
+    starts no GPU run. A job with active deployments too is counted as before, every photo of its
+    deployments, as :func:`_job_cost` counts it.
+    """
+
+    def _run() -> tuple[dict, list[str]]:
         now = _now()
-        rows = [r for r in _batch_rows(JobStatus.QUEUED) if _ready(r, now)]
+        ready = [r for r in _batch_rows(JobStatus.QUEUED) if _ready(r, now)]
+        archived = _archived_jobs(ready)
+        rows = [r for r in ready if r["id"] not in archived]
         photos = sum(_estimate_photos((r.get("job_data") or {}).get("dispatch") or {}) for r in rows)
         oldest = min((str((r.get("job_data") or {}).get("dispatch", {}).get("queued_at") or "") for r in rows), default="")
         oldest_minutes = (now - datetime.fromisoformat(oldest)).total_seconds() / 60 if oldest else 0.0
@@ -246,9 +255,35 @@ async def pending_summary() -> dict:
             "image": settings.GPU_IMAGE,
             "time_limit_minutes": max(TIME_LIMIT_MIN_MINUTES, min(minutes, TIME_LIMIT_MAX_MINUTES)),
             "contract": INFERENCE_CONTRACT,
-        }
+        }, archived
 
-    return await asyncio.to_thread(_run)
+    summary, archived = await asyncio.to_thread(_run)
+    if archived:
+        await _complete_archived_jobs(archived)
+    return summary
+
+
+async def _complete_archived_jobs(job_ids: list[str]) -> None:
+    """Complete the queued jobs among ``job_ids`` that are still queued and in archived projects only.
+
+    Under the ``batch-claim`` lock, so no claim leases one meanwhile, and each read again inside it:
+    a project unarchived since leaves its job queued. When a claim holds the lock, that claim
+    completes them itself (:func:`_prepare`), so this one leaves them to it.
+    """
+    from app.services.locks import LockBusy, exclusive
+
+    try:
+        async with exclusive("batch-claim", wait=False, ttl_seconds=120):
+
+            def _still() -> list[str]:
+                rows = [r for r in _batch_rows(JobStatus.QUEUED) if r["id"] in job_ids]
+                return _archived_jobs(rows)
+
+            for job_id in await asyncio.to_thread(_still):
+                logger.info("batch_pending_job_archived", job_id=job_id)
+                await _complete_archived(job_id)
+    except LockBusy:
+        logger.info("batch_pending_archived_left_to_claim", jobs=len(job_ids))
 
 
 def _job_cost(dispatch: dict) -> tuple[float, int]:
@@ -422,6 +457,19 @@ def _archived_deployments(deployment_ids: list[str]) -> set[str]:
     return archived_deployment_ids(create_service_client(), deployment_ids) if deployment_ids else set()
 
 
+def _archived_jobs(rows: list[dict]) -> list[str]:
+    """The ids of the job rows whose every deployment is in an archived project: one read of the
+    deployments of all of them (#682). Blocking."""
+    covers = {r["id"]: _job_deployments((r.get("job_data") or {}).get("dispatch") or {}) for r in rows}
+    archived = _archived_deployments(list(dict.fromkeys(d for deps in covers.values() for d in deps)))
+    return [job_id for job_id, deps in covers.items() if deps and archived.issuperset(deps)]
+
+
+async def _complete_archived(job_id: str) -> None:
+    """Close a job queued before its project was archived, with the message the API answers such a request with."""
+    await patch_job_data(job_id, {"progress": 1.0, "message": ARCHIVED_MESSAGE}, status=JobStatus.COMPLETED)
+
+
 async def _annotate_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> Optional[dict]:
     """The photos (``sources``) and models of one annotate job, or None when the pipeline has nothing
     to run. The deployments in ``skip`` are left out."""
@@ -486,7 +534,7 @@ async def _prepare(job_id: str, dispatch: dict) -> Optional[dict]:
         skip = frozenset(await asyncio.to_thread(_archived_deployments, deployments))
         if deployments and skip.issuperset(deployments):
             logger.info("batch_claim_job_archived", job_id=job_id)
-            await patch_job_data(job_id, {"progress": 1.0, "message": ARCHIVED_MESSAGE}, status=JobStatus.COMPLETED)
+            await _complete_archived(job_id)
             return _ARCHIVED
         return await (_embed_work(dispatch, skip) if dispatch.get("kind") == "embed" else _annotate_work(dispatch, skip))
     except Exception as exc:  # noqa: BLE001 - one bad job must not block the queue

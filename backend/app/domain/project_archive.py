@@ -6,8 +6,9 @@ Archiving a project, in Settings on the website or in the mobile app, sets ``pro
 and clears ``is_active``. It hides the project and stops new work in it: a route that adds photos
 or starts AI work in a project calls :func:`refuse_if_archived`, whose :class:`ProjectArchived` the
 app answers as ``409 PROJECT_ARCHIVED`` (``main.py``). Reading, exports and reports are unchanged.
-A batch job queued before the archive ends at the claim (``domain/batch_lease.py``), and the
-nightly grouping fill-in skips archived projects (``embedding_lifecycle.ungrouped_deployments``).
+A batch job queued before the archive ends at the cron's queue check or at the claim
+(``domain/batch_lease.py``, #682), and the nightly grouping fill-in skips archived projects
+(``embedding_lifecycle.ungrouped_deployments``).
 """
 
 from __future__ import annotations
