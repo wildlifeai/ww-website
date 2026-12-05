@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LIVE_VIEW_STALLED, LIVE_VIEW_WARNINGS, LiveViewSession, liveViewStatus, logText } from './liveViewSession'
+import { LIVE_VIEW_STALLED, LIVE_VIEW_WARNINGS, LiveViewSession, liveViewFramesToGo, liveViewStatus, logText } from './liveViewSession'
 
 const JPEG_B64 = '/9j/4AAQSkZJRg=='
 
@@ -659,6 +659,80 @@ describe('LiveViewSession, run modes', () => {
     b.run(5000)
     expect(b.take()).toEqual(['preview 1', 'setop 8 60000', ...QUERIES, 'capture 10 500'])
     expect(b.view()).toMatchObject({ runMode: 'free', steps: [{ label: 'Camera wakes', state: 'done' }, { label: 'First picture', state: 'now' }] })
+  })
+})
+
+describe('LiveViewSession, the frames left after Stop (#426)', () => {
+  it('Stop mid-burst counts the frames left from the burst size, down to its end, then clears', () => {
+    const b = streaming() // one frame of the 10 in
+    expect(liveViewFramesToGo(b.view())).toBeNull() // Free run: no count
+    b.s.pause(b.now())
+    expect(b.view().framesToGo).toBe(9)
+    expect(liveViewFramesToGo(b.view())).toBe('Stopping, 9 frames to go')
+    for (let left = 8; left >= 1; left--) {
+      b.feed(frameLine())
+      expect(b.view().framesToGo).toBe(left)
+    }
+    expect(liveViewFramesToGo(b.view())).toBe('Stopping, 1 frame to go')
+    b.feed(frameLine())
+    expect(liveViewFramesToGo(b.view())).toBe('Stopping…') // all in, the end line still to come
+    b.feed('Current captures completed: 10')
+    expect(b.view()).toMatchObject({ phase: 'paused', framesToGo: null })
+    expect(liveViewFramesToGo(b.view())).toBeNull()
+  })
+
+  it('a damaged frame counts as one of the burst', () => {
+    const b = streaming()
+    b.s.pause(b.now())
+    b.feed('{"type": 1, "name": "INVOKE", "data": {"image": "/9j/[IF] sent"}}')
+    expect(b.view()).toMatchObject({ dropped: 1, framesToGo: 8 })
+  })
+
+  it('One image mid-burst counts the same, and not its own single frame', () => {
+    const b = streaming()
+    b.feed(frameLine(), frameLine())
+    b.s.oneImage(b.now())
+    expect(liveViewFramesToGo(b.view())).toBe('Stopping, 7 frames to go')
+    b.feed('Current captures completed: 10')
+    expect(b.view().framesToGo).toBeNull()
+    b.run(1000)
+    expect(b.take()).toEqual(['capture 1 500'])
+    b.feed("About to capture 1 images with an interval of '500' milliseconds", 'Images to capture: 1')
+    expect(b.view().framesToGo).toBeNull()
+  })
+
+  it('Stop before the camera acknowledges the capture: the count starts with the burst size', () => {
+    const noAck = Object.fromEntries(Object.entries(AWAKE).filter(([cmd]) => cmd !== 'capture 10 500'))
+    const b = bench(noAck)
+    b.s.start(b.now())
+    for (let i = 0; i < 400 && !b.take().includes('capture 10 500'); i++) b.run(50)
+    b.s.pause(b.now())
+    expect(b.view().framesToGo).toBeNull() // the size is not known yet
+    b.feed(AWAKE['capture 10 500'], 'Images to capture: 10')
+    expect(b.view().framesToGo).toBe(10)
+    b.feed(frameLine())
+    expect(b.view().framesToGo).toBe(9)
+  })
+
+  it('Free run after Stop clears the count', () => {
+    const b = streaming()
+    b.s.pause(b.now())
+    b.s.freeRun(b.now())
+    expect(b.view().framesToGo).toBeNull()
+  })
+
+  it("with Keep awake off, a wake's own burst shows no count: nothing was pressed", () => {
+    const b = streaming()
+    b.s.setKeepAwake(false, b.now()) // stops Free run mid-burst
+    expect(b.view().framesToGo).toBe(9)
+    b.feed('Current captures completed: 10')
+    b.run(25000)
+    b.feed('>>> Entering DPD at 2024:01:01 00:01:12')
+    b.feed('### Warm Boot ###', 'Motion detected INT_INDIC = 0x01', 'Starting CLI Task')
+    b.run(500)
+    b.feed(READY[0], 'Images to capture: 3', READY[1], frameLine())
+    expect(b.view()).toMatchObject({ phase: 'streaming', runMode: 'paused', framesToGo: null })
+    expect(liveViewFramesToGo(b.view())).toBeNull()
   })
 })
 

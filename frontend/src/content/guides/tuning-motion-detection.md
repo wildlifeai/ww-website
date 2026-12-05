@@ -48,11 +48,12 @@ The page starts in **Free run**: bursts of 10 pictures, one after another.
 | Control | What it does |
 |---|---|
 | Free run | Takes pictures continuously, a burst of 10 at a time |
-| Stop | Lets the current burst finish and takes no more; nothing is saved to the card |
-| One image | Takes a single picture, after the current burst |
+| Stop | Lets the current burst finish and takes no more; nothing is saved to the card. Beside the buttons, **Stopping, 3 frames to go** counts the pictures still to come |
+| One image | Takes a single picture, after the current burst, counted down the same way |
 | Save frame | Downloads the last picture as the camera sent it; tick **with the grid** for a second copy with the grid and the wake verdict drawn on it |
 | Frame interval | Time between pictures, from the next one, 20 ms to 10 seconds. With the motion grid shown, the black and white camera (HM0360) follows the motion interval, 1 second when that is 0; the colour camera (RP3) takes one every 100 ms |
 | Show motion grid | Shows the grid, the WAKE lamp and the motion lines. Off, the picture is plain live video, every 20 ms on the HM0360. It changes nothing on the camera |
+| Actual size | Under the picture. Draws it at the camera's own size, one picture pixel to one screen pixel at any Windows display scaling, to judge focus and detail. The grid stays on it; scroll when the picture is wider than the column |
 | Keep awake | On by default. Untick it to test a wake: it stops Free run, whose pictures keep the camera awake, and the camera sleeps after a minute without commands. Each wake shows its own pictures and what woke it (motion, or its timer when the timelapse is set), then the camera sleeps again. With it ticked, a wake starts Free run again |
 
 If the pictures stop while Free run is on, the page says **No picture for** so many seconds: the
