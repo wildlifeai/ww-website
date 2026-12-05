@@ -29,12 +29,13 @@ const SECTION_HEADING: React.CSSProperties = {
   marginTop: 0,
 }
 
-// Photos from the November 2026 product and build shoots, in public/photos as metadata-free WebP
-// (how they are made: .agents/DESIGN.md, Imagery). Nobody in them is named.
+// Photos from the November 2026 product and build shoots and one stock photo from the field, in
+// public/photos as metadata-free WebP (how they are made: .agents/DESIGN.md, Imagery). Nobody in
+// them is named.
 const BUILD_PHOTOS = [
-  { name: 'build-workshop', alt: 'A builder at a workbench inspecting a small circuit board, with 3D printers and parts bins behind' },
   { name: 'build-camera-module', alt: 'A person in a wildlife.ai t-shirt studying a small camera module' },
   { name: 'build-bench', alt: 'Overhead view of the bench: open camera enclosures with circuit boards, mounting plates and tools' },
+  { name: 'field-community', alt: 'An adult talking to a group of young people in native bush, beside a Wildlife Watcher set over a tracking plate on the forest floor' },
 ]
 
 const PHOTO_STYLE: React.CSSProperties = { display: 'block', width: '100%', height: 'auto', borderRadius: 'var(--radius)' }
@@ -157,7 +158,7 @@ function MarketingHero() {
               ))}
             </div>
             <figcaption style={{ marginTop: '0.5rem', fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
-              Wildlife Watchers being assembled by hand, November 2026.
+              Wildlife Watchers being assembled by hand in November 2026, and one in the field with a community group.
             </figcaption>
           </figure>
           <ul style={{ paddingLeft: '1.25rem', color: 'var(--text-muted)', lineHeight: 1.85, marginBottom: '1.5rem' }}>
