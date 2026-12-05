@@ -7,7 +7,7 @@ ZIPs and the batch results parts:
 
 - ``s3`` (what AWS runs): ``S3_BUCKET`` through boto3, each call in a thread. Keys follow the
   layout in the migration report: ``buffer/``, ``exports/``, ``incoming/``, ``originals/``,
-  ``results/``.
+  ``renditions/``, ``results/``.
 - ``local`` (the default): files under ``LOCAL_OBJECT_STORE_DIR``, for dev and tests.
 
 ``s3://bucket/key`` paths (the originals :class:`S3Archive` writes whenever ``S3_BUCKET`` is
@@ -35,6 +35,8 @@ BUFFER_PREFIX = "buffer/"
 EXPORTS_PREFIX = "exports/"
 INCOMING_PREFIX = "incoming/"
 ORIGINALS_PREFIX = "originals/"
+# Thumbnails, previews and crops, served through CloudFront (``services/storage.upload_rendition``, #688).
+RENDITIONS_PREFIX = "renditions/"
 RESULTS_PREFIX = "results/"
 
 # Parallel archive writes per upload batch.
@@ -449,12 +451,18 @@ async def head_s3(key: str) -> Optional[Dict[str, Any]]:
     return await asyncio.to_thread(_head)
 
 
-async def put_s3_checked(key: str, data: bytes, content_type: str, metadata: Optional[Dict[str, str]] = None) -> None:
-    """Write ``data`` at ``key`` in ``S3_BUCKET`` with its Content-MD5, so S3 refuses bytes that arrive changed."""
+async def put_s3_checked(
+    key: str, data: bytes, content_type: str, metadata: Optional[Dict[str, str]] = None, *, cache_control: Optional[str] = None
+) -> None:
+    """Write ``data`` at ``key`` in ``S3_BUCKET`` with its Content-MD5, so S3 refuses bytes that arrive changed.
+
+    ``cache_control`` is the object's Cache-Control, which CloudFront and browsers keep it for.
+    """
     md5 = base64.b64encode(hashlib.md5(data, usedforsecurity=False).digest()).decode("ascii")
     bucket = _bucket()
+    extra: Dict[str, Any] = {"CacheControl": cache_control} if cache_control else {}
     await asyncio.to_thread(
-        s3_client().put_object, Bucket=bucket, Key=key, Body=data, ContentType=content_type, ContentMD5=md5, Metadata=metadata or {}
+        s3_client().put_object, Bucket=bucket, Key=key, Body=data, ContentType=content_type, ContentMD5=md5, Metadata=metadata or {}, **extra
     )
 
 

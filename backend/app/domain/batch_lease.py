@@ -337,6 +337,12 @@ def _media_item(lease_id: str, media: dict, projects: dict[str, frozenset[str]])
 
 
 def _public_rendition(url: str) -> bool:
+    """True for a crop anyone can fetch: one served from ``RENDITIONS_BASE_URL`` (#688), or one
+    still in a public Supabase bucket until the rendition move rewrites it."""
+    from app.services.storage import rendition_url, renditions_in_s3
+
+    if renditions_in_s3() and url.startswith(rendition_url("")):
+        return True
     return url.startswith(f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/public/")
 
 

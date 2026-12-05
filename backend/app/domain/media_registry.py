@@ -3,13 +3,14 @@
 """Media Registry — storage-agnostic URL resolution + rendition generation.
 
 The UI never reads ``storage_key`` or guesses where a file lives. It calls
-``resolve_url`` (a thumbnail/preview URL served from the public Supabase Storage
-bucket, or a public original) and lets the registry hide the storage provider.
+``resolve_url`` (a public thumbnail/preview URL, or a public original) and lets the
+registry hide the storage provider.
 
-Generation (thumbnails, previews, animal crops) writes the small derivatives to
-the public ``media-renditions`` Supabase Storage bucket and records the URLs in
-the ``media_assets`` side table (1:1 with ``media``), keeping the mobile-synced
-``media`` table lean. Originals stay in the archive, S3.
+Generation (thumbnails, previews, animal crops) writes the small derivatives through
+``services/storage.upload_rendition`` (S3 behind CloudFront on AWS, the public Supabase
+bucket on local stacks, #688) and records the URLs in the ``media_assets`` side table
+(1:1 with ``media``), keeping the mobile-synced ``media`` table lean. Originals stay in
+the archive, S3.
 
 Layering: domain orchestration here; Pillow + Supabase Storage live in services.
 No FastAPI imports.
@@ -145,8 +146,8 @@ async def prepare_media_assets(media_row: dict) -> dict:
     preview_url = await upload_rendition(f"previews/{deployment_id}/{media_id}.jpg", preview)
 
     # NOTE: storage_provider/storage_key describe the *original* file's location and must
-    # be set as a pair (chk_storage_complete). Renditions live in Supabase Storage and are
-    # addressed by the *_url columns, so we leave both NULL here rather than half-populating.
+    # be set as a pair (chk_storage_complete). Renditions are addressed by the
+    # *_url columns, so we leave both NULL here rather than half-populating.
     patch = {
         "media_id": media_id,
         "thumbnail_url": thumb_url,

@@ -2,7 +2,9 @@
 #
 # Approach B of the AWS + REANNZ migration: the API and the CPU jobs on Lambda from one arm64
 # image (Dockerfile --target lambda), originals and batch results in one private bucket, the
-# GPU work on the REANNZ cluster, which pulls it through the API's /api/worker routes.
+# GPU work on the REANNZ cluster, which pulls it through the API's /api/worker routes. The
+# renditions (thumbnails, previews, crops) sit in the same bucket under renditions/, public
+# through a CloudFront distribution that can read only that folder (#688).
 # Design and status: documentation/development reports/2026-10_aws-reannz-migration/README.md
 #
 # Deployed by .github/workflows/deploy-aws.yml (a push to dev deploys dev, a push to main prod), or by hand:
@@ -20,7 +22,7 @@
 
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Wildlife Watcher API, CPU jobs and media bucket (approach B, serverless)
+Description: Wildlife Watcher API, CPU jobs, media bucket and renditions CDN (approach B, serverless)
 
 Parameters:
   Env:
@@ -86,6 +88,7 @@ Globals:
         CPU_FUNCTION_TIMEOUT_SECONDS: !Ref CpuTimeoutSeconds
         CPU_FUNCTION_CONCURRENCY: !Ref CpuReservedConcurrency
         CPU_EVENT_MAX_AGE_SECONDS: !Ref CpuEventMaxAgeSeconds
+        RENDITIONS_BASE_URL: !Sub https://${RenditionsDistribution.DomainName}
 
 Resources:
   # ── Storage ──────────────────────────────────────────────────────
@@ -141,6 +144,68 @@ Resources:
             Status: Enabled
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 7
+
+  # The renditions, public through CloudFront (#688): it signs its reads of the bucket (origin
+  # access control), and the bucket policy lets it read renditions/ and nothing else, so the
+  # originals stay private and Block Public Access stays on. Its *.cloudfront.net address is
+  # RENDITIONS_BASE_URL, so the URLs in media_assets and observations name it: a custom domain
+  # later means rewriting them. SimpleCORS answers Access-Control-Allow-Origin: *, as Supabase
+  # Storage did, for the detail panel's crossOrigin image.
+  RenditionsOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ww-${Env}-renditions
+        Description: CloudFront reads renditions/ in the media bucket
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  RenditionsDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Comment: !Sub ww-${Env} renditions
+        Enabled: true
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        # Every edge, so New Zealand and Australia are served from near by.
+        PriceClass: PriceClass_All
+        Origins:
+          - Id: renditions
+            DomainName: !GetAtt MediaBucket.RegionalDomainName
+            # A request for /thumbnails/... reads renditions/thumbnails/...
+            OriginPath: /renditions
+            OriginAccessControlId: !GetAtt RenditionsOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: renditions
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # Managed policies: CachingOptimized, which keeps an object as its Cache-Control says
+          # (max-age=3600, services/storage.py), and SimpleCORS.
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: 60669652-455b-4ae9-85a4-c4c02393f86c
+
+  MediaBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MediaBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: CloudFrontReadsRenditions
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub arn:${AWS::Partition}:s3:::${MediaBucket}/renditions/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${RenditionsDistribution}
 
   DeadLetterQueue:
     Type: AWS::SQS::Queue
@@ -328,5 +393,8 @@ Outputs:
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
   BucketName:
     Value: !Ref MediaBucket
+  RenditionsUrl:
+    Description: Where the renditions are served from, the functions' RENDITIONS_BASE_URL
+    Value: !Sub https://${RenditionsDistribution.DomainName}
   DeadLetterQueueUrl:
     Value: !Ref DeadLetterQueue

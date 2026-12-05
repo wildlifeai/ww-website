@@ -354,10 +354,21 @@ class Settings(BaseSettings):
         ),
     )
 
-    # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3) ──
+    # ── Media Registry renditions: thumbnails, previews and crops (#688) ──
+    RENDITIONS_BASE_URL: str = Field(
+        "",
+        description=(
+            "Where renditions are served from: set (the AWS template sets it to the environment's CloudFront "
+            "distribution), they are written to renditions/ in S3_BUCKET and served from this URL; empty (local "
+            "stacks, CI), they go to SUPABASE_MEDIA_BUCKET, until that bucket is removed (ww-backend#428)"
+        ),
+    )
     SUPABASE_MEDIA_BUCKET: str = Field(
         "media-renditions",
-        description="Public Supabase Storage bucket for thumbnails/previews/animal crops",
+        description=(
+            "Public Supabase Storage bucket for renditions while RENDITIONS_BASE_URL is empty, and where the "
+            "rendition move (jobs/rendition_move.py) reads the ones written before it was set"
+        ),
     )
 
     # ── iNaturalist (Phase 6) ────────────────────────────────────────

@@ -147,7 +147,8 @@ label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp`
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
 `intelligence`, `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
 `public_api`, `gbf_report` + `gbif_dataset` (the GBF report and a project's GBIF dataset),
-`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits).
+`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits), `rendition_move` (the move of the
+renditions from Supabase Storage to S3).
 
 **The AWS path** (behind settings whose defaults are local: a directory, in-process jobs;
 [settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)): `app/aws_params.py` (SSM
@@ -156,7 +157,8 @@ local directory, and the archive), `services/incoming.py` (presigned uploads),
 `services/lambda_invoke.py` (jobs to the `cpu` function); `jobs/batch_infer.py` (the cluster's
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
 `jobs/upload.py` (the upload job, one function per phase), `jobs/pipeline_run.py` (*Run AI again*),
-`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`.
+`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`, `jobs/rendition_move.py` (`move_renditions_job`, run by hand,
+[#688](https://github.com/wildlifeai/ww-website/issues/688)).
 
 ### Adding a feature (backend)
 

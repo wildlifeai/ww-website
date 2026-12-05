@@ -168,7 +168,7 @@ async def _resolve_s3(path: str, size: ImageSize) -> Optional[Tuple[bytes, str]]
     """Fetch an original archived to S3 (``s3://bucket/key``, prefix already stripped).
 
     There is no server-side thumbnail for an S3 original, so ``thumb`` returns the full
-    image; the grid reads the Supabase renditions instead.
+    image; the grid reads the renditions instead.
     """
     from app.services import object_store
 

@@ -57,7 +57,7 @@ own Dependabot group; why, and what a bump needs, is in the header of `requireme
 
 | Service | Used for | Gate |
 |---------|----------|------|
-| **Supabase** | PostgreSQL + RLS, Auth, Storage (incl. the public `media-renditions` bucket), RPCs | always |
+| **Supabase** | PostgreSQL + RLS, Auth, Storage (incl. the public `media-renditions` bucket, renditions written before [#688](https://github.com/wildlifeai/ww-website/issues/688) and on local stacks), RPCs | always |
 | **Cloudflare** | Frontend hosting (Pages, builds of `main` and `dev` only), DNS for `wildlifewatcher.ai`, CDN, anonymous web analytics | always (hosting) |
 | **AWS** | Dev and production hosting, which the dev site calls since 2026-11-26 and the production site since 2026-11-29: the API and CPU jobs on Lambda, S3 for uploads, originals and export ZIPs, SSM for settings ([settings](../resources/deployment-guide.md#aws-and-the-reannz-batch), [what exists](../resources/cloud-infrastructure.md#aws)) | `OBJECT_STORE_BACKEND`, `S3_BUCKET`, `WORKER_BACKEND` |
 | **REANNZ** | GPU batches (SpeciesNet, BioCLIP, DINOv3) for the AWS path, leased from `api_jobs` by a scron job on the cluster, twice a day (`cluster/reannz/`) | `WORKER_BACKEND=lambda`, `WORKER_TOKEN_SHA256` |

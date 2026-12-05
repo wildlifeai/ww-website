@@ -86,6 +86,11 @@ Where each runs, as of 2026-11-29:
   overstate production's.
 * Originals archive to S3 whenever `S3_BUCKET` is set (without it, uploads are parsed only).
   Nothing reads or writes Google Drive since #586.
+* Renditions (thumbnails, previews, crops) go through `services/storage.upload_rendition`, never
+  straight to a bucket: to `renditions/` in `S3_BUCKET`, served by the stack's CloudFront
+  distribution, when `RENDITIONS_BASE_URL` is set (AWS, #688), else to the public Supabase bucket
+  (local stacks, CI) until ww-backend#428. A reader of a rendition URL accepts both forms, as
+  `batch_lease._public_rendition` does, until the rendition move has rewritten the old ones.
 
 Rules:
 
