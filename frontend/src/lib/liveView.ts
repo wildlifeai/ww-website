@@ -242,6 +242,16 @@ export function gridCells(cells16: readonly number[]): { cells: { row: number; c
   return { cells, outside }
 }
 
+/**
+ * The CSS size that draws a frame at its own size in screen pixels, for Actual size (#426). The
+ * browser draws a CSS pixel as devicePixelRatio screen pixels (Windows display scaling and page
+ * zoom), so 640x480 at 150% is 426.67x320 CSS pixels.
+ */
+export function actualSizeCss(width: number, height: number, devicePixelRatio: number): { width: number; height: number } {
+  const ratio = devicePixelRatio > 0 ? devicePixelRatio : 1
+  return { width: width / ratio, height: height / ratio }
+}
+
 /** live_view.py's quick command buttons, in its order. */
 export const QUICK_COMMANDS = ['getop 27', 'setop 27 286', 'setop 28 326', 'vcm 512', 'status', 'setop 8 1000'] as const
 

@@ -177,6 +177,9 @@ export interface LiveViewSnapshot {
   /** The last write the camera refused or did not answer. */
   opNotice: string | null
   frame: LiveViewFrame | null
+  /** Stop or One image is waiting for the burst that is running: its frames still to come, from
+   *  the size its start line gave less the frames received. Null otherwise, or before that line. */
+  framesToGo: number | null
   /** Frames with a motion grid, and those that would wake the camera, since Free run. */
   md: { frames: number; wakes: number }
   device: DeviceInfo
@@ -199,6 +202,12 @@ const WAKE_WORDS: Record<WakeCause, string> = { motion: 'motion', timer: 'timer'
 const NO_DEVICE: DeviceInfo = {
   board: null, built: null, branch: null, version: null, camera: null, boot: null, wakeReason: null,
   flashOffset: null, sd: null, sdUsed: null, nextImage: null, imagesDir: null,
+}
+
+/** The size a burst's start line gives: "About to capture N images ..." or "Images to capture: N". */
+function burstSize(line: string): number | null {
+  const n = /(?:About to capture|Images to capture:) (\d+)/.exec(line)
+  return n ? Number(n[1]) : null
 }
 
 function kb(bytes: number): string {
@@ -257,6 +266,11 @@ export class LiveViewSession {
   private captureBusy = false
   /** The burst running is one the page asked for, not a wake's own. */
   private ownBurst = false
+  /** The size the running burst's start line gave, and the frames received since (damaged too). */
+  private burstSize: number | null = null
+  private burstSeen = 0
+  /** Stop or One image was pressed while a burst ran: it waits for that burst to end. */
+  private waitingBurst = false
   private previewOn = false
   private coldBoot = false
   private dpdPending = false
@@ -287,6 +301,7 @@ export class LiveViewSession {
     this.lastLineAt = now
     this.version++
     const frame = parseFrameLine(line)
+    if (frame) this.burstSeen++
     if (frame === 'damaged') {
       this.dropped++
       this.note(now, `dropped a damaged frame (${this.dropped} so far)`)
@@ -321,6 +336,9 @@ export class LiveViewSession {
       this.captureBusy = true
       this.busyAt = now
       this.coldBoot = false
+      // Both start lines come before the burst's first frame and give its size.
+      this.burstSize = burstSize(line)
+      this.burstSeen = 0
     }
     if (LINES.captureOk.test(line)) {
       // Acknowledged: the burst is the page's, and the typed capture no longer counts on its own.
@@ -465,6 +483,7 @@ export class LiveViewSession {
     if (this.stopping) return
     this.runMode = 'free'
     this.oneShotPending = false
+    this.waitingBurst = false
     this.mdFrames = 0
     this.wakeFrames = 0
     this.note(now, 'free run')
@@ -479,7 +498,8 @@ export class LiveViewSession {
     this.seq = this.seq.filter(s => !isCapture(s))
     // Awake, no picture is coming now; the first sleep still has to happen.
     if (!this.coldBoot && !this.dpdPending) this.startup = null
-    this.note(now, this.capturing(now) ? 'stop: after the current burst' : 'stop')
+    this.waitingBurst = this.capturing(now)
+    this.note(now, this.waitingBurst ? 'stop: after the current burst' : 'stop')
   }
 
   /** A single frame, after the burst that is running. */
@@ -488,8 +508,9 @@ export class LiveViewSession {
     this.runMode = 'one'
     this.oneShotPending = true
     this.seq = this.seq.filter(s => !isCapture(s))
-    this.note(now, this.capturing(now) ? 'one image: after the current burst' : 'one image')
-    if (!this.capturing(now)) this.arm(now, 'one image', !this.previewOn)
+    this.waitingBurst = this.capturing(now)
+    this.note(now, this.waitingBurst ? 'one image: after the current burst' : 'one image')
+    if (!this.waitingBurst) this.arm(now, 'one image', !this.previewOn)
   }
 
   /** The interval of the frames from the next one; it holds until Motion detection is switched. */
@@ -567,6 +588,8 @@ export class LiveViewSession {
       pendingOps: { ...this.pending },
       opNotice: this.opNotice,
       frame: this.frame,
+      framesToGo: this.waitingBurst && this.captureBusy && this.burstSize !== null
+        ? Math.max(0, this.burstSize - this.burstSeen) : null,
       md: { frames: this.mdFrames, wakes: this.wakeFrames },
       device: { ...this.device },
       dropped: this.dropped,
@@ -794,6 +817,7 @@ export class LiveViewSession {
     this.coldBoot = cold
     this.captureBusy = false
     this.ownBurst = false
+    this.waitingBurst = false
     this.previewOn = false
     // The "no frames" check waits for this boot's first frame.
     this.lastFrameAt = -Infinity
@@ -914,6 +938,7 @@ export class LiveViewSession {
   private burstEnded(now: number): void {
     this.captureBusy = false
     this.ownBurst = false
+    this.waitingBurst = false
     this.window = true
     if (this.stopping) {
       if (!this.closing) this.close(now)
@@ -994,6 +1019,13 @@ export function liveViewStatus(view: LiveViewSnapshot | null): string | null {
         ? `Disconnected, but the camera did not confirm: ${view.unconfirmed.join(', ')}. Reconnect and disconnect to finish.`
         : 'Disconnected. The camera is asleep with its sleep settings put back.'
   }
+}
+
+/** Beside the Run buttons while Stop or One image waits for the burst to end, or null. */
+export function liveViewFramesToGo(view: LiveViewSnapshot | null): string | null {
+  const n = view?.framesToGo
+  if (n === null || n === undefined || view?.phase === 'stopping' || view?.phase === 'stopped') return null
+  return n === 0 ? 'Stopping…' : `Stopping, ${n} frame${n === 1 ? '' : 's'} to go`
 }
 
 /** The console log as text, each line with its time. */

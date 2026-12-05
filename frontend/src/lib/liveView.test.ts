@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  CHAR_DELAY_MS, DEVICE_LINES, HM0360_MAX_INTERVAL_MS, LINES, LineSplitter, captureIntervalMs, cleanLine, gridCells, motionCells,
+  CHAR_DELAY_MS, DEVICE_LINES, HM0360_MAX_INTERVAL_MS, LINES, LineSplitter, actualSizeCss, captureIntervalMs, cleanLine, gridCells,
+  motionCells,
   parseFrameLine, replyExpected, typeSlowly, validFrameInterval, validOpValue, wouldWake,
 } from './liveView'
 
@@ -178,5 +179,21 @@ describe('op values and replies', () => {
     expect(LINES.cardDone.test('Inactivity period set at 3000ms')).toBe(true)
     expect(DEVICE_LINES.wake.exec('Motion detected INT_INDIC = 0x01')?.[1]).toBe('Motion detected INT_INDIC')
     expect(DEVICE_LINES.wake.test('[LS] Timer wake to re-evaluate the flash')).toBe(false)
+  })
+})
+
+describe('actualSizeCss', () => {
+  it('draws a 640x480 frame on 640x480 screen pixels at 100%, 125% and 150% display scaling', () => {
+    for (const ratio of [1, 1.25, 1.5]) {
+      const css = actualSizeCss(640, 480, ratio)
+      expect(css.width * ratio).toBeCloseTo(640)
+      expect(css.height * ratio).toBeCloseTo(480)
+    }
+    expect(actualSizeCss(640, 480, 1)).toEqual({ width: 640, height: 480 })
+    expect(actualSizeCss(640, 480, 1.25)).toEqual({ width: 512, height: 384 })
+  })
+
+  it('takes a missing ratio as 1', () => {
+    expect(actualSizeCss(640, 480, 0)).toEqual({ width: 640, height: 480 })
   })
 })
