@@ -139,7 +139,10 @@ Rules:
   (`jobs/ingest.py`, `_try_of`), never after a guessed wait: an event can wait hours for a
   free instance, and a second one only joins the same queue. An ingest does not wait for its
   deployment's lock inside the invocation either, where the wait counts against the Timeout: it
-  parks the part, and the ingest that lets go sends it (`_run_or_park`).
+  parks the part, and the ingest that lets go sends it (`_run_or_park`). Nor for the job's
+  finalise lock, whose 900 s lease is as long as the Timeout: it records `_finalize_wanted` and
+  the holder checks again (`finalize_if_complete`, #684). Any new lock taken in a `cpu` job
+  follows the same rule: `wait=False`, and a message to whoever holds it.
 * On Lambda a task left running in the process (`enqueue_local_job`, `asyncio.create_task`)
   stops when the invocation returns, so the job never finishes and the reaper fails it an hour
   later. Code that can run there dispatches through `enqueue_job`, which invokes the `cpu`

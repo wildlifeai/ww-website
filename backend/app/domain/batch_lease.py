@@ -136,6 +136,11 @@ def finalized_key(lease_id: str, job_id: str) -> str:
     return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/_finalized"
 
 
+def finalize_wanted_key(lease_id: str, job_id: str) -> str:
+    """A call found the job's finalise lock held: the holder checks again once it lets go (``jobs/ingest.py``, #684)."""
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/_finalize_wanted"
+
+
 def items_key(lease_id: str, job_id: str) -> str:
     return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/_items.json"
 

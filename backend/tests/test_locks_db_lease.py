@@ -74,6 +74,8 @@ class _Statement:
                 if self.payload["id"] in rows:
                     raise APIError({"code": "23505", "message": "duplicate key value violates unique constraint"})
                 rows[self.payload["id"]] = dict(self.payload)
+                if self.db.reply_lost:
+                    raise ConnectionError("the INSERT landed, its reply was lost")
                 return _R([dict(self.payload)])
             hit = [r for r in rows.values() if all(p(r) for p in self.preds)]
             if self.op == "select":
@@ -94,6 +96,7 @@ class _LeaseDb:
         self.mutex = threading.Lock()
         self.statements: list[str] = []
         self.fail = False
+        self.reply_lost = False
 
     def table(self, name):
         assert name == "api_jobs"
@@ -253,6 +256,16 @@ async def test_the_database_down_falls_back_to_the_in_process_lock(db):
         async with locks.exclusive("x"):
             ran = True
     assert ran
+    assert any(e["event"] == "db_lock_unavailable" for e in logs)
+
+
+async def test_a_row_its_insert_wrote_before_raising_is_deleted_at_the_end(db):
+    db.reply_lost = True
+    with capture_logs() as logs:
+        async with locks.exclusive("x"):
+            assert db.lease("x") is not None  # the row stands while the body runs, as a holder's would
+            db.reply_lost = False
+    assert db.rows == {}  # not left to hold the name for the TTL (#684)
     assert any(e["event"] == "db_lock_unavailable" for e in logs)
 
 
