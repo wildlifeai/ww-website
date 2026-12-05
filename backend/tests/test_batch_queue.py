@@ -29,8 +29,7 @@ DEP = "d0000000-0000-4000-8000-000000000001"
 
 @pytest.fixture(autouse=True)
 def _no_shared_locks(monkeypatch):
-    """No Redis and no database behind services.locks: the cross-process lock is a no-op here."""
-    monkeypatch.setattr(settings, "REDIS_URL", "")
+    """No database behind services.locks: the cross-process lock is a no-op here."""
     monkeypatch.setattr(locks, "_lease_client", lambda: None)
 
 
@@ -86,17 +85,39 @@ async def test_lambda_thumbnail_backfill_goes_to_the_cpu_function(monkeypatch):
     assert local == []
 
 
-async def test_in_process_jobs_stay_in_process_even_with_redis(monkeypatch):
-    """The five call sites that used enqueue_local_job keep running in the API process on Azure."""
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://localhost:6379")
+async def test_local_backend_runs_every_job_in_this_process(monkeypatch):
+    """A GPU job included; underscore control kwargs such as ``_defer_by`` are dropped."""
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
     ran = []
 
-    async def fake_job(*args):
-        ran.append(args)
+    async def fake_job(*args, **kwargs):
+        ran.append((args, kwargs))
 
-    monkeypatch.setattr("app.jobs.definitions.generate_manifest_job", fake_job)
+    monkeypatch.setattr("app.jobs.definitions.annotate_deployments_job", fake_job)
+    queued = []
+    monkeypatch.setattr("app.jobs.runner.enqueue_local_job", queued.append)
+    mode = await dispatch.enqueue_job("annotate_deployments_job", JOB, [DEP], "u1", force=True, _defer_by=60)
+    assert mode == "local" and len(queued) == 1
+    await queued[0]
+    assert ran == [((JOB, [DEP], "u1"), {"force": True})]
+
+
+async def test_lambda_without_a_cpu_function_runs_cpu_jobs_in_this_process(monkeypatch):
+    """docker-compose's batch-infer path: the api ingests each part in-process."""
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
+    monkeypatch.setattr(settings, "CPU_FUNCTION_NAME", "")
+    invoke = AsyncMock()
+    monkeypatch.setattr(lambda_invoke, "invoke_job", invoke)
+    monkeypatch.setattr("app.jobs.definitions.generate_manifest_job", AsyncMock())
     monkeypatch.setattr("app.jobs.runner.enqueue_local_job", lambda coro: coro.close())
     assert await dispatch.enqueue_job("generate_manifest_job", JOB, {"x": 1}) == "local"
+    invoke.assert_not_awaited()
+
+
+async def test_an_unknown_job_is_refused(monkeypatch):
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
+    with pytest.raises(ValueError, match="Unknown job"):
+        await dispatch.enqueue_job("no_such_job", JOB)
 
 
 async def test_invoke_job_inlines_small_payloads_and_spills_large_ones(monkeypatch):
@@ -115,7 +136,7 @@ async def test_invoke_job_inlines_small_payloads_and_spills_large_ones(monkeypat
         assert event == {"ww-job": "convert_model_job", "args": ["j", "u", "m"], "kwargs": {}}
         assert client.invoke.call_args.kwargs["InvocationType"] == "Event"
 
-        await lambda_invoke.invoke_job("upload_drive_images_job", ["j", {"files": ["x" * 300_000]}], {})
+        await lambda_invoke.invoke_job("upload_images_job", ["j", {"files": ["x" * 300_000]}], {})
         event = json.loads(client.invoke.call_args.kwargs["Payload"])
         assert event["payload_key"].startswith("payloads/") and "args" not in event
         assert event["payload_key"] in stored
@@ -377,6 +398,8 @@ def leasing(monkeypatch, s3_folders):
         return patch
 
     monkeypatch.setattr(batch_lease, "patch_job_data", patch_job_data)
+    # A Slurm job has leased once a job written here carries it (#659).
+    monkeypatch.setattr(batch_lease, "_run_has_leased", lambda sid: any((p.get("lease") or {}).get("slurm_job_id") == sid for _, p, _ in patches))
     monkeypatch.setattr(object_store, "presign_get", lambda key, ttl=None, bucket=None, filename=None: f"https://s3/{bucket}/{key}?ttl={ttl}")
     return patches
 
@@ -428,36 +451,43 @@ async def test_a_database_that_does_not_answer_fails_no_job(leasing, monkeypatch
 
 @pytest.fixture
 def queue(leasing, monkeypatch):
-    """claim() over a queue built by ``add(photos, kind)``, oldest first, each job over a deployment of its own.
+    """claim() over a queue built by ``add(photos, kind, to_analyse, crops)``, oldest first, each job
+    over a deployment of its own of ``photos`` photos, of which ``to_analyse`` are still to analyse
+    and ``crops`` have a crop (both all of them by default).
 
-    ``counted`` records the photo counts, ``read`` the deployments whose photos were read, ``patches``
-    the jobs written (``leasing``).
+    ``counted`` records the photo counts, ``read`` the deployments whose photos or crops were read,
+    ``patches`` the jobs written (``leasing``).
     """
     photos: dict[str, int] = {}
+    to_analyse: dict[str, int] = {}
+    with_crops: dict[str, int] = {}
     rows: list[dict] = []
     counted: list[list[str]] = []
     read: list[str] = []
 
-    def add(n: int, kind: str = "annotate") -> str:
+    def add(n: int, kind: str = "annotate", analyse: int | None = None, crops: int | None = None) -> str:
         dep, job = f"d{len(rows):07d}-0000-4000-8000-000000000000", f"a{len(rows):07d}-0000-4000-8000-000000000000"
         name = "embed_deployments_job" if kind == "embed" else "annotate_deployments_job"
         rows.append(_queued_row(job_id=job, kind=kind, name=name, minutes_ago=90 - len(rows), args=[[dep], "u1"]))
         photos[dep] = n
+        to_analyse[dep] = n if analyse is None else analyse
+        with_crops[dep] = n if crops is None else crops
         return job
 
     def media(svc, dep, steps, **kw):
         read.append(dep)
-        return [{"id": f"{dep}-{i}", "deployment_id": dep, "file_path": "gdrive://x"} for i in range(photos[dep])]
+        return [{"id": f"{dep}-{i}", "deployment_id": dep, "file_path": "gdrive://x"} for i in range(to_analyse[dep])]
 
     async def crops(dep):
         read.append(dep)
-        return [{"id": f"{dep}-{i}", "deployment_id": dep, "crop_url": "https://x"} for i in range(photos[dep])]
+        return [{"id": f"{dep}-{i}", "deployment_id": dep, "crop_url": "https://x"} for i in range(with_crops[dep])]
 
     def count_media(deps):
         counted.append(deps)
         return sum(photos[d] for d in deps)
 
-    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: rows)
+    # A job leased, completed or failed leaves the queue.
+    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: [r for r in rows if r["id"] not in {j for j, _, s in leasing if s is not None}])
     monkeypatch.setattr("app.domain.pipeline.fetch_pipeline_media", media)
     monkeypatch.setattr("app.domain.wildlife_brain._fetch_crops", crops)
     monkeypatch.setattr(batch_lease, "_count_media", count_media)
@@ -479,7 +509,31 @@ async def test_a_job_that_does_not_fit_before_the_deadline_stays_queued(queue):
     manifest = await batch_lease.claim(slurm_job_id="77", deadline=_deadline(19 * 60))
     assert _leased_jobs(manifest) == [small, later]  # a later job that fits still goes
     assert upload not in {job_id for job_id, _, _ in queue.patches}  # left queued, untouched
-    assert len(queue.read) == 2  # and its photos never read
+    assert len(queue.read) == 4  # its photos and crops counted (#650), the other two jobs' photos read once
+
+
+async def test_a_job_counts_the_photos_it_still_has_to_analyse(queue):
+    """4 Dec 2026 on production (#650): at 17:05:15 an upload to a deployment of about 11,000 photos,
+    most of them analysed, counted as the 6-hour cap, 21,000 s, with 20,994 s left, and waited for
+    the next day's run. Its 1,000 photos still to analyse and its grouping need under 2 hours."""
+    upload = queue.add(11000, analyse=1000, crops=2000)
+    manifest = await batch_lease.claim(slurm_job_id="77", deadline=_deadline(20994 + batch_lease.LEASE_MARGIN_SECONDS))
+    assert _leased_jobs(manifest) == [upload]
+    assert len(queue.read) == 2  # its photos read once, its crops once, to count its grouping
+
+
+async def test_a_counted_job_with_nothing_to_analyse_is_completed(queue):
+    done = queue.add(11000, analyse=0)
+    assert await batch_lease.claim(deadline=_deadline(60 * 60)) is None
+    assert [(job_id, status) for job_id, _, status in queue.patches] == [(done, store.JobStatus.COMPLETED)]
+
+
+async def test_the_grouping_never_counts_more_than_the_deployment_photos(queue):
+    """Crops plus the photos sent can pass the bound when photos with a crop are sent again."""
+    queue.add(100, analyse=80, crops=90)
+    dispatch = _queued_row(args=[["d0000000-0000-4000-8000-000000000000"], "u1"])["job_data"]["dispatch"]
+    sources = [{"id": str(i)} for i in range(80)]
+    assert await batch_lease._sent_cost(dispatch, sources, (300.0, 100)) == (80 * batch_lease.SECONDS_PER_PHOTO_BUDGET, 100)
 
 
 async def test_without_a_deadline_the_lease_is_sized_by_photos_as_before(queue):
@@ -519,6 +573,62 @@ async def test_a_job_longer_than_any_run_waits_for_one_at_the_cap_and_goes_alone
     assert _leased_jobs(await batch_lease.claim(deadline=_deadline(60 * 60))) == [small]
     capped = _deadline(batch_lease.TIME_LIMIT_MAX_MINUTES * 60 - 60)
     assert _leased_jobs(await batch_lease.claim(deadline=capped)) == [huge]
+
+
+def _at_the_cap() -> datetime:
+    """The deadline a run sized at the cap gives its first claim, 20 s in."""
+    return _deadline(batch_lease.TIME_LIMIT_MAX_MINUTES * 60 - 20)
+
+
+async def test_the_runs_first_lease_takes_a_job_over_the_cap_alone(queue):
+    """4 Dec 2026 on production (#659): the 04:00 UTC run, sized at the cap for 417aab55, leased the
+    older jobs first, and 417aab55 then counted 21,000 s with 20,994 s left and waited for the next run."""
+    small, huge = queue.add(10), queue.add(8000)
+    assert (await batch_lease.pending_summary())["time_limit_minutes"] == batch_lease.TIME_LIMIT_MAX_MINUTES
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_at_the_cap())) == [huge]
+    assert small not in {job_id for job_id, _, _ in queue.patches}  # left queued, untouched
+    # The rest of the run takes what fits.
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_deadline(60 * 60))) == [small]
+
+
+@pytest.mark.parametrize("left", [20994, 17000])
+async def test_a_late_first_claim_still_takes_the_job_over_the_cap(queue, left):
+    """The first claim can come minutes into the run (#624): the job goes first however late it comes."""
+    small, huge = queue.add(10), queue.add(8000)
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_deadline(left + batch_lease.LEASE_MARGIN_SECONDS))) == [huge]
+    assert small not in {job_id for job_id, _, _ in queue.patches}
+
+
+async def test_of_two_jobs_over_the_cap_the_oldest_goes_first_and_the_other_waits_a_run(queue):
+    small, older, newer = queue.add(10), queue.add(8000), queue.add(9000)
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_at_the_cap())) == [older]
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_deadline(3 * 60 * 60))) == [small]
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="78", deadline=_at_the_cap())) == [newer]
+
+
+async def test_a_job_over_the_cap_by_its_bound_alone_is_counted_by_its_photos_and_not_leased_alone(queue):
+    """#650: 1,000 of 11,000 photos still to analyse need under 2 hours, so the run takes the rest of the queue too."""
+    upload, small = queue.add(11000, analyse=1000, crops=2000), queue.add(10)
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_at_the_cap())) == [upload, small]
+    assert len(queue.read) == 3  # the upload's photos and crops once each, the small job's photos
+
+
+async def test_a_job_over_the_cap_with_nothing_to_analyse_is_completed_once(queue):
+    done, small = queue.add(11000, analyse=0), queue.add(10)
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_at_the_cap())) == [small]
+    assert [(job_id, status) for job_id, _, status in queue.patches] == [(done, store.JobStatus.COMPLETED), (small, store.JobStatus.PROCESSING)]
+
+
+def test_a_run_has_leased_once_a_job_carries_its_slurm_job(monkeypatch):
+    client = MagicMock()
+    query = client.table.return_value.select.return_value.eq.return_value.limit.return_value
+    monkeypatch.setattr(batch_lease, "create_service_client", lambda: client)
+    query.execute.return_value = SimpleNamespace(data=[])
+    assert batch_lease._run_has_leased("77") is False
+    query.execute.return_value = SimpleNamespace(data=[{"id": JOB}])
+    assert batch_lease._run_has_leased("77") is True
+    client.table.assert_called_with("api_jobs")
+    client.table.return_value.select.return_value.eq.assert_called_with("job_data->lease->>slurm_job_id", "77")
 
 
 async def test_the_grouping_fits_the_time_the_cron_kept_for_it(queue):

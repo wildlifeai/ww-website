@@ -7,11 +7,14 @@ GPU jobs dispatched under ``WORKER_BACKEND=lambda`` wait in ``api_jobs`` with a
 :func:`pending_summary`, its Slurm job takes work with :func:`claim`, reports with
 :func:`heartbeat`, uploads results parts (:func:`part_target`, :func:`store_part`),
 announces each (:func:`part_complete`, which starts ingest) and ends with :func:`finish`.
+A queued job of an archived project is completed at the claim instead of leased, and a job that
+spans several projects leaves out the deployments of the archived ones (#657).
 It asks for more until :func:`lease_answer` says nothing more can come, which waits for the
 groupings its own annotate jobs queue once ingested (#572). Each request carries the Slurm job's
-deadline, and :func:`claim` leases only the jobs that fit before it (:class:`TimeLeft`, #619);
-the wait for a grouping lasts only while the job's ingest and its grouping can both end before
-it (:func:`awaiting_grouping`, #629).
+deadline, and :func:`claim` leases only the jobs that fit before it (:class:`TimeLeft`, #619),
+except a job longer than any run, which the run's first lease takes alone (#659); the wait for a
+grouping lasts only while the job's ingest and its grouping can both end before it
+(:func:`awaiting_grouping`, #629).
 
 State lives where no stale copy can overwrite it:
 
@@ -58,6 +61,8 @@ import structlog
 
 from app.config import settings
 from app.domain.media_resolver import MediaRef, ServedMedia, in_own_folder, original_projects, serve_media
+from app.domain.project_archive import MESSAGE as ARCHIVED_MESSAGE
+from app.domain.project_archive import archived_deployment_ids
 from app.jobs.store import batch_lease_name, patch_job_data
 from app.schemas.job import JobStatus
 from app.services import object_store
@@ -82,6 +87,8 @@ EMBED_SECONDS_PER_PHOTO_BUDGET = 1.2
 TIME_LIMIT_OVERHEAD_MINUTES = 10
 TIME_LIMIT_MIN_MINUTES = 20
 TIME_LIMIT_MAX_MINUTES = 6 * 60
+# The work the longest run takes: the cap less the overhead. A job that needs more is over the cap (#659).
+LONGEST_RUN_SECONDS = (TIME_LIMIT_MAX_MINUTES - TIME_LIMIT_OVERHEAD_MINUTES) * 60
 # What a lease keeps back before the Slurm job's deadline (#619): half the overhead above, the
 # other half being the job's start-up before its first lease.
 LEASE_MARGIN_SECONDS = TIME_LIMIT_OVERHEAD_MINUTES * 60 / 2
@@ -103,6 +110,11 @@ class LeaseError(Exception):
 # ── keys in the object store ─────────────────────────────────────────
 
 
+def results_prefix(lease_id: str, job_id: str) -> str:
+    """The folder of the job's parts and markers."""
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/"
+
+
 def part_key(lease_id: str, job_id: str, part: int) -> str:
     return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/part-{int(part):04d}.jsonl.gz"
 
@@ -122,6 +134,11 @@ def done_key(lease_id: str, job_id: str) -> str:
 
 def finalized_key(lease_id: str, job_id: str) -> str:
     return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/_finalized"
+
+
+def finalize_wanted_key(lease_id: str, job_id: str) -> str:
+    """A call found the job's finalise lock held: the holder checks again once it lets go (``jobs/ingest.py``, #684)."""
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/_finalize_wanted"
 
 
 def items_key(lease_id: str, job_id: str) -> str:
@@ -238,18 +255,41 @@ def _job_cost(dispatch: dict) -> tuple[float, int]:
     """A batch job's GPU seconds and the photos its grouping embeds, counted as :func:`pending_summary`
     counts them: its photos (an upper bound) at :data:`SECONDS_PER_PHOTO_BUDGET`, or an embed job's
     at :data:`EMBED_SECONDS_PER_PHOTO_BUDGET`, DINOv3 alone. Blocking, count queries only."""
-    rate = EMBED_SECONDS_PER_PHOTO_BUDGET if dispatch.get("kind") == "embed" else SECONDS_PER_PHOTO_BUDGET
-    return _estimate_photos(dispatch) * rate, _grouping_photos(dispatch)
+    return _estimate_photos(dispatch) * _photo_seconds(dispatch), _grouping_photos(dispatch)
+
+
+def _photo_seconds(dispatch: dict) -> float:
+    return EMBED_SECONDS_PER_PHOTO_BUDGET if dispatch.get("kind") == "embed" else SECONDS_PER_PHOTO_BUDGET
+
+
+async def _sent_cost(dispatch: dict, sources: list[dict], bound: tuple[float, int]) -> tuple[float, int]:
+    """A job's cost from the photos its lease sends, ``sources``, where :func:`_job_cost` gave ``bound`` (#650).
+
+    The bound counts every photo of the job's deployments, but the lease sends only those still to
+    analyse (an embed job's crops), so a job to a large deployment that is mostly analysed fits a
+    run its bound does not. The grouping an annotate job queues embeds the deployments' crops: at
+    most those there now plus one for each photo sent, and never more than the bound.
+    """
+    from app.domain.wildlife_brain import _fetch_crops
+
+    grouping = bound[1]
+    if grouping:
+        crops = sum([len(await _fetch_crops(dep)) for dep in _job_deployments(dispatch)])
+        grouping = min(grouping, crops + len(sources))
+    return len(sources) * _photo_seconds(dispatch), grouping
 
 
 @dataclass
 class TimeLeft:
     """What a lease may still take before the Slurm job's deadline, less :data:`LEASE_MARGIN_SECONDS` (#619).
 
-    Jobs count as :func:`_job_cost` counts them, plus the groupings the lease's annotate jobs queue
+    Jobs count as :func:`_job_cost` counts them, or, when that does not fit, by the photos the
+    lease would send (:func:`_sent_cost`, #650), plus the groupings the lease's annotate jobs queue
     (the last part's ingest once), so the run the cron sized for a queue takes all of it. A job
-    larger than the longest run (:data:`TIME_LIMIT_MAX_MINUTES`) could never fit one: first in a
-    lease it counts as that run's work, so a run sized at the cap takes it alone, as before #619.
+    over the cap (:func:`over_cap`) could never fit a run: the run's first lease takes it alone,
+    whatever time is left (:func:`claim`, #659). First in a later lease, or in a claim that names
+    no Slurm job, it counts as :data:`LONGEST_RUN_SECONDS`, so it fits only a run with all of that
+    left (#619).
     """
 
     seconds: float
@@ -266,11 +306,16 @@ class TimeLeft:
         need = self.gpu_seconds + gpu_seconds + _grouping_budget(self.grouping_photos + grouping_photos)
         if self.gpu_seconds:  # the lease holds a job already
             return need
-        return min(need, (TIME_LIMIT_MAX_MINUTES - TIME_LIMIT_OVERHEAD_MINUTES) * 60)
+        return min(need, LONGEST_RUN_SECONDS)
 
     def take(self, gpu_seconds: float, grouping_photos: int) -> None:
         self.gpu_seconds += gpu_seconds
         self.grouping_photos += grouping_photos
+
+
+def over_cap(cost: tuple[float, int]) -> bool:
+    """A job of this :func:`_job_cost` needs more than the longest run, alone (#659)."""
+    return cost[0] + _grouping_budget(cost[1]) > LONGEST_RUN_SECONDS
 
 
 # ── building a lease ─────────────────────────────────────────────────
@@ -366,8 +411,14 @@ def part_end(sources: list[dict], start: int, end: int) -> int:
     return edge if edge > start else end
 
 
-async def _annotate_work(dispatch: dict) -> Optional[dict]:
-    """The photos (``sources``) and models of one annotate job, or None when the pipeline has nothing to run."""
+def _archived_deployments(deployment_ids: list[str]) -> set[str]:
+    """The job's deployments whose project is archived (#657). Blocking."""
+    return archived_deployment_ids(create_service_client(), deployment_ids) if deployment_ids else set()
+
+
+async def _annotate_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> Optional[dict]:
+    """The photos (``sources``) and models of one annotate job, or None when the pipeline has nothing
+    to run. The deployments in ``skip`` are left out."""
     from app.domain.pipeline import fetch_pipeline_media
     from app.jobs.pipeline_run import AnnotateRun
     from app.schemas.pipeline import PipelineStepType
@@ -387,7 +438,7 @@ async def _annotate_work(dispatch: dict) -> Optional[dict]:
     gap = float(run.config.get("burst_gap_seconds", settings.BURST_GAP_SECONDS))
     svc = create_service_client()
     sources: list[dict] = []
-    for dep in _job_deployments(dispatch):
+    for dep in (d for d in _job_deployments(dispatch) if d not in skip):
         media = await asyncio.to_thread(
             fetch_pipeline_media, svc, dep, steps, only_unannotated=run.only_unannotated, force=force, media_ids=media_ids, sequence_tag=True
         )
@@ -395,16 +446,101 @@ async def _annotate_work(dispatch: dict) -> Optional[dict]:
     return {"models": {"speciesnet": speciesnet, "bioclip": bioclip}, "config": _annotate_config(run), "sources": sources}
 
 
-async def _embed_work(dispatch: dict) -> dict:
-    """The hero crops (``sources``) of one embed job: DINOv3 embeds the same bytes the website stored."""
+async def _embed_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> dict:
+    """The hero crops (``sources``) of one embed job: DINOv3 embeds the same bytes the website stored.
+    The deployments in ``skip`` are left out."""
     from app.domain.wildlife_brain import _fetch_crops
 
     args = dispatch.get("args") or []
     model = (dispatch.get("kwargs") or {}).get("model_name") or (args[1] if len(args) > 1 else None) or settings.EMBEDDING_DEFAULT_MODEL
     sources: list[dict] = []
-    for dep in _job_deployments(dispatch):
+    for dep in (d for d in _job_deployments(dispatch) if d not in skip):
         sources.extend({"id": c["id"], "deployment_id": c.get("deployment_id"), "crop_url": c.get("crop_url")} for c in await _fetch_crops(dep))
     return {"models": {"dinov3": model}, "config": {}, "sources": sources}
+
+
+# What :func:`_prepare` answers for a job whose work could not be read; it has failed the job.
+_UNPREPARED: dict = {"unprepared": True}
+# What :func:`_prepare` answers for a job whose every deployment is in an archived project; it has
+# completed the job with the message the API answers such a request with (#657).
+_ARCHIVED: dict = {"archived": True}
+
+
+async def _prepare(job_id: str, dispatch: dict) -> Optional[dict]:
+    """A queued job's work (:func:`_annotate_work`, :func:`_embed_work`), None when there is nothing to run.
+
+    A job whose work cannot be read is failed, so one bad job does not block the queue, and
+    :data:`_UNPREPARED` answered. A database that does not answer fails no job: it raises, and
+    the lease says ask again (#628). A job queued before its project was archived is completed
+    with the reason and :data:`_ARCHIVED` answered; one that spans projects runs without the
+    archived ones' deployments (#657).
+    """
+    try:
+        deployments = _job_deployments(dispatch)
+        skip = frozenset(await asyncio.to_thread(_archived_deployments, deployments))
+        if deployments and skip.issuperset(deployments):
+            logger.info("batch_claim_job_archived", job_id=job_id)
+            await patch_job_data(job_id, {"progress": 1.0, "message": ARCHIVED_MESSAGE}, status=JobStatus.COMPLETED)
+            return _ARCHIVED
+        return await (_embed_work(dispatch, skip) if dispatch.get("kind") == "embed" else _annotate_work(dispatch, skip))
+    except Exception as exc:  # noqa: BLE001 - one bad job must not block the queue
+        if did_not_answer(exc):
+            raise
+        logger.error("batch_claim_job_failed", job_id=job_id, error=str(exc))
+        await patch_job_data(job_id, {"error": f"Could not prepare the GPU batch: {exc}"}, status=JobStatus.FAILED)
+        return _UNPREPARED
+
+
+@dataclass
+class _Queued:
+    """A ready queued job as :func:`claim` reads it: its cost and its work, each read once at most."""
+
+    row: dict
+    cost: Optional[tuple[float, int]] = None
+    work: Optional[dict] = None
+    read: bool = False
+    # Failed (:func:`_prepare`) or completed with nothing to run: not to lease.
+    settled: bool = False
+
+    @property
+    def dispatch(self) -> dict:
+        return (self.row.get("job_data") or {}).get("dispatch") or {}
+
+    async def counted(self) -> tuple[float, int]:
+        """Its upper bound, :func:`_job_cost`."""
+        if self.cost is None:
+            self.cost = await asyncio.to_thread(_job_cost, self.dispatch)
+        return self.cost
+
+    async def prepare(self, count_sent: bool = False) -> None:
+        """Read its work, and with ``count_sent`` count it by the photos the lease would send (#650)."""
+        if self.read:
+            return
+        self.read, self.work = True, await _prepare(self.row["id"], self.dispatch)
+        if self.work is _UNPREPARED or self.work is _ARCHIVED:
+            self.settled = True
+        elif not self.work or not self.work["sources"]:
+            await _complete_empty(self.row["id"], self.dispatch)
+            self.settled = True
+        elif count_sent:
+            self.cost = await _sent_cost(self.dispatch, self.work["sources"], await self.counted())
+
+
+def _run_has_leased(slurm_job_id: str) -> bool:
+    """A job was leased in the Slurm job ``slurm_job_id``, whatever its status since. Blocking."""
+    resp = create_service_client().table("api_jobs").select("id").eq("job_data->lease->>slurm_job_id", slurm_job_id).limit(1).execute()
+    return bool(rows_of(resp))
+
+
+async def _oldest_over_cap(queued: list[_Queued]) -> Optional[_Queued]:
+    """The oldest job over the cap (:func:`over_cap`), by its bound and then by the photos it would send (#650)."""
+    for job in queued:
+        if not over_cap(await job.counted()):
+            continue
+        await job.prepare(count_sent=True)
+        if not job.settled and job.cost is not None and over_cap(job.cost):
+            return job
+    return None
 
 
 async def claim(max_photos: Optional[int] = None, slurm_job_id: str = "", paged: bool = False, deadline: Optional[datetime] = None) -> Optional[dict]:
@@ -412,12 +548,21 @@ async def claim(max_photos: Optional[int] = None, slurm_job_id: str = "", paged:
 
     Returns the manifest, or None when nothing is ready. A job always goes whole into one
     lease (parts split it), so a lease may run over ``max_photos`` by one job. A job with
-    nothing left to run is completed on the spot. ``paged``: each job carries ``items_total``
+    nothing left to run, or only in archived projects (#657), is completed on the spot. ``paged``: each job carries ``items_total``
     and its photos come from :func:`items_page`; otherwise they are inline as ``items``.
 
     ``deadline``, when Slurm stops the job (#619): a job that does not fit before it
-    (:class:`TimeLeft`) stays queued, its photos unread, for a run sized for it, and a later
-    one that fits is still taken. None (an older GPU image) sizes the lease by photos alone.
+    (:class:`TimeLeft`) stays queued, untouched, for a run sized for it, and a later one that
+    fits is still taken. A job is counted by its upper bound first and, only when that does not
+    fit, by the photos it would send, which are read once either way (#650). None (an older GPU
+    image) sizes the lease by photos alone.
+
+    The run's first lease is the first claim with a deadline from ``slurm_job_id`` while no job
+    carries that Slurm job in its ``job_data.lease``. When a job is over the cap
+    (:func:`over_cap`), that lease takes the oldest such job, alone, whatever time is left: the
+    cron sized the run at the cap for it (:func:`pending_summary`). The other jobs wait for the
+    rest of the run or the next one (#659). Claims hold the ``batch-claim`` lock and mark a job
+    leased before they let go of it, so a second claim of the run sees the first lease.
     """
     from app.services.locks import acquire_lease, exclusive, release_lease
 
@@ -436,40 +581,50 @@ async def claim(max_photos: Optional[int] = None, slurm_job_id: str = "", paged:
             return None
         if not await asyncio.to_thread(acquire_lease, name, lease_id, ttl):
             raise LeaseError("could not take a new lease row")
+        queued = [_Queued(row) for row in rows]
+        alone: Optional[_Queued] = None
+        if left is not None and slurm_job_id and not await asyncio.to_thread(_run_has_leased, slurm_job_id):
+            alone = await _oldest_over_cap(queued)
+        if alone is not None and alone.cost is not None:
+            logger.info(
+                "batch_lease_over_cap_first",
+                job_id=alone.row["id"],
+                need_seconds=round(alone.cost[0] + _grouping_budget(alone.cost[1])),
+                left_seconds=round(left.seconds) if left is not None else None,
+                slurm_job_id=slurm_job_id,
+            )
         jobs: list[dict] = []
         total = 0
-        for row in rows:
+        for job in [alone] if alone is not None else queued:
             if total >= limit:
                 break
-            dispatch = (row.get("job_data") or {}).get("dispatch") or {}
-            kind = dispatch.get("kind")
-            cost = (0.0, 0)
-            if left is not None:
-                cost = await asyncio.to_thread(_job_cost, dispatch)
-                need = left.need(*cost)
+            if job.settled:
+                continue
+            row = job.row
+            if left is not None and job is not alone and left.need(*await job.counted()) > left.seconds:
+                # The bound counts every photo of the deployments: count those the lease sends (#650).
+                await job.prepare(count_sent=True)
+                if job.settled or job.cost is None:
+                    continue
+                need = left.need(*job.cost)
                 if need > left.seconds:
                     logger.info(
                         "batch_lease_job_left_queued",
                         job_id=row["id"],
                         need_seconds=round(need),
                         left_seconds=round(left.seconds),
+                        photos=len((job.work or {}).get("sources") or []),
                         slurm_job_id=slurm_job_id,
                     )
                     continue
-            try:
-                work = await (_embed_work(dispatch) if kind == "embed" else _annotate_work(dispatch))
-            except Exception as exc:  # noqa: BLE001 - one bad job must not block the queue
-                if did_not_answer(exc):
-                    raise  # a database that does not answer fails no job: the lease says ask again
-                logger.error("batch_claim_job_failed", job_id=row["id"], error=str(exc))
-                await patch_job_data(row["id"], {"error": f"Could not prepare the GPU batch: {exc}"}, status=JobStatus.FAILED)
+            await job.prepare()
+            if job.settled or job.work is None:
                 continue
-            if not work or not work["sources"]:
-                await _complete_empty(row["id"], dispatch)
-                continue
+            work = job.work
+            kind = job.dispatch.get("kind")
             sources = work.pop("sources")
-            if left is not None:
-                left.take(*cost)
+            if left is not None and job.cost is not None:
+                left.take(*job.cost)
             if paged:
                 await object_store.put_object(items_key(lease_id, row["id"]), json.dumps(sources).encode("utf-8"), "application/json")
                 work["items_total"] = len(sources)
@@ -748,7 +903,7 @@ async def part_target(lease_id: str, job_id: str, part: int) -> dict:
 
 
 async def store_part(lease_id: str, job_id: str, part: int, data: bytes) -> None:
-    """The API-side upload of a part, for the azure and local backends."""
+    """The API-side upload of a part, for the local backend."""
     await _require_job(lease_id, job_id)
     await object_store.put_object(part_key(lease_id, job_id, part), data, PART_CONTENT_TYPE)
 

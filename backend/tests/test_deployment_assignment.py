@@ -179,13 +179,12 @@ def test_create_deployment_registers_a_camera_of_no_organisation(verified_client
 def test_sd_card_deployments_register_cameras_of_no_organisation(monkeypatch):
     import asyncio
 
-    from app.routers.exif import _auto_create_deployments
+    from app.domain.upload_intake import create_missing_deployments
 
-    monkeypatch.setattr("app.routers.exif.assert_write", AsyncMock(return_value=None))
     client, inserted = _tables_with_existing_deployments(existing=[{"id": "dep-old"}])
-    monkeypatch.setattr("app.routers.exif.create_service_client", lambda: client)
+    monkeypatch.setattr("app.domain.upload_intake.create_service_client", lambda: client)
 
-    assert asyncio.run(_auto_create_deployments(["dep-old", "dep-new1"], "proj-1", "user-1")) == ["dep-new1"]
+    assert asyncio.run(create_missing_deployments(["dep-old", "dep-new1"], "proj-1", "user-1")) == ["dep-new1"]
     (device,) = [row for name, row in inserted if name == "devices"]
     assert "organisation_id" not in device and device["name"] == "[SD card] dep-new1"
     assert "projects" not in [c.args[0] for c in client.table.call_args_list]

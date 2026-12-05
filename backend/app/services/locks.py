@@ -1,21 +1,20 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Named mutual exclusion across processes: through Redis, or a lease row in ``api_jobs``.
+"""Named mutual exclusion across processes, through a lease row in ``api_jobs``.
 
 ``exclusive(name)`` always takes an in-process ``asyncio.Lock`` and, on top of it, a
-cross-process lock: a Redis lock when ``REDIS_URL`` is set, otherwise a lease row in
-``api_jobs`` (#323). Either has a TTL, renewed every third of it while the holder runs, so
-a crashed holder frees the name within ``ttl_seconds``.
+cross-process lock: a lease row in ``api_jobs`` (#323). It has a TTL, renewed every third of
+it while the holder runs, so a crashed holder frees the name within ``ttl_seconds``.
 
 The guarantee is only as wide as the lock that was taken:
 
-- ``REDIS_URL`` set and Redis reachable: one holder per name across all processes.
-- ``REDIS_URL`` empty and Supabase reachable: one holder per name across all processes,
-  including Cloud Run job executions, which share nothing but the database.
-- Redis or Supabase unreachable when the lock is taken: one holder per name in this
-  process only (logged as ``redis_lock_unavailable`` or ``db_lock_unavailable``).
+- Supabase reachable: one holder per name across all processes, including Lambda
+  invocations, which share nothing but the database.
+- Supabase unreachable when the lock is taken: one holder per name in this process only
+  (logged as ``db_lock_unavailable``). An INSERT that wrote its row before it raised would
+  hold the name for the TTL, so the holder deletes its own row at the end in that case too.
 - A holder that cannot renew for longer than the TTL can lose its lock while still running
-  (logged as ``redis_lock_renew_failed`` or ``db_lock_renew_failed``).
+  (logged as ``db_lock_renew_failed``).
 
 The lease is one ``api_jobs`` row per name, with ``status = 'lock'`` and an id derived
 from the name, so the table's primary key admits one row per name. Every step is a single
@@ -29,7 +28,7 @@ SQL statement through PostgREST, atomic on its own:
   expired never frees its successor's.
 
 Expiry is compared on the clients' clocks, so it assumes they agree to well within the TTL.
-The status keeps lease rows out of every job reader (the reaper, KEDA, the coalescing).
+The status keeps lease rows out of every job reader (the reaper, the batch, the coalescing).
 """
 
 from __future__ import annotations
@@ -42,13 +41,10 @@ from typing import AsyncIterator, Awaitable, Callable
 
 import structlog
 
-from app.config import settings
-
 logger = structlog.get_logger()
 
-_KEY_PREFIX = "ww:lock:"
 DEFAULT_TTL_SECONDS = 600
-# How often a waiter polls Redis or the database for a held lock.
+# How often a waiter polls the database for a held lock.
 _POLL_SECONDS = 2.0
 
 _LEASE_TABLE = "api_jobs"
@@ -71,26 +67,11 @@ class LeaseLost(Exception):
     """The database lease expired and another holder took it."""
 
 
-def _redis_client():
-    """A Redis client for the lock, or None when no Redis is configured."""
-    if not settings.REDIS_URL:
-        return None
-    import redis.asyncio as aioredis
-
-    return aioredis.from_url(settings.REDIS_URL, socket_connect_timeout=2)
-
-
 def _lease_client():
     """The Supabase client for the database lease (replaced in tests)."""
     from app.services.supabase_client import create_service_client
 
     return create_service_client()
-
-
-async def _close(client) -> None:
-    with contextlib.suppress(Exception):
-        close = getattr(client, "aclose", None) or client.close
-        await close()
 
 
 async def _renew(refresh: Callable[[], Awaitable[object]], ttl_seconds: float, name: str, event: str) -> None:
@@ -103,36 +84,7 @@ async def _renew(refresh: Callable[[], Awaitable[object]], ttl_seconds: float, n
             logger.warning(event, lock=name, error=str(exc))
 
 
-@contextlib.asynccontextmanager
-async def _redis_lock(client, name: str, *, wait: bool, ttl_seconds: float) -> AsyncIterator[None]:
-    lock = client.lock(_KEY_PREFIX + name, timeout=ttl_seconds, sleep=_POLL_SECONDS, blocking=wait, blocking_timeout=None)
-    try:
-        acquired = await lock.acquire()
-    except Exception as exc:  # noqa: BLE001 - Redis down must not stop the work, the local lock still holds
-        logger.warning("redis_lock_unavailable", lock=name, error=str(exc))
-        acquired = None
-    if acquired is None:
-        await _close(client)
-        yield
-        return
-    if not acquired:
-        await _close(client)
-        raise LockBusy(name)
-    renewer = asyncio.create_task(_renew(lock.reacquire, ttl_seconds, name, "redis_lock_renew_failed"))
-    try:
-        yield
-    finally:
-        renewer.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await renewer
-        try:
-            await lock.release()
-        except Exception as exc:  # noqa: BLE001 - an expired lock is already free
-            logger.warning("redis_lock_release_failed", lock=name, error=str(exc))
-        await _close(client)
-
-
-# ── The database lease (no Redis) ─────────────────────────────────────
+# ── The database lease ─────────────────────────────────────
 
 
 def lease_id(name: str) -> str:
@@ -184,7 +136,7 @@ def _release_lease(client, name: str, holder: str) -> None:
 # ── A lease held across requests (the REANNZ batch) ───────────────────
 # ``exclusive`` holds a name for one block of code. The cluster holds a batch lease for a
 # whole Slurm job, across many HTTP calls, so it renews and releases by hand. Same rows,
-# same atomic statements; always the database, never Redis, so every process sees it.
+# same atomic statements, so every process sees it.
 
 
 def acquire_lease(name: str, holder: str, ttl_seconds: float) -> bool:
@@ -217,6 +169,16 @@ def lease_state(name: str) -> str:
     return "held" if expires > _utc_text() else "expired"
 
 
+async def is_held(name: str) -> bool:
+    """True while :func:`exclusive` holds ``name``: in this process, or anywhere through a live lease row."""
+    entry = _local.get(name)
+    if entry is not None and entry[0].locked():
+        return True
+    if _lease_client() is None:
+        return False
+    return await asyncio.to_thread(lease_state, name) == "held"
+
+
 @contextlib.asynccontextmanager
 async def _db_lock(name: str, *, wait: bool, ttl_seconds: float) -> AsyncIterator[None]:
     client = _lease_client()
@@ -234,7 +196,13 @@ async def _db_lock(name: str, *, wait: bool, ttl_seconds: float) -> AsyncIterato
             break
         await asyncio.sleep(_POLL_SECONDS)
     if acquired is None:
-        yield
+        try:
+            yield
+        finally:
+            # The INSERT may have written the row before it raised: delete it, or it stands for the TTL (#684).
+            # The holder id is this call's own, so this can only remove this call's row.
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(_release_lease, client, name, holder)
         return
     if not acquired:
         raise LockBusy(name)
@@ -256,15 +224,6 @@ async def _db_lock(name: str, *, wait: bool, ttl_seconds: float) -> AsyncIterato
 
 
 @contextlib.asynccontextmanager
-async def _shared_lock(name: str, *, wait: bool, ttl_seconds: float) -> AsyncIterator[None]:
-    """The cross-process lock: Redis when configured, the database lease otherwise."""
-    client = _redis_client()
-    lock = _redis_lock(client, name, wait=wait, ttl_seconds=ttl_seconds) if client is not None else _db_lock(name, wait=wait, ttl_seconds=ttl_seconds)
-    async with lock:
-        yield
-
-
-@contextlib.asynccontextmanager
 async def exclusive(name: str, *, wait: bool = True, ttl_seconds: float = DEFAULT_TTL_SECONDS) -> AsyncIterator[None]:
     """Hold ``name`` for the body. Waits for the current holder, or raises ``LockBusy`` when ``wait`` is False."""
     entry = _local.setdefault(name, [asyncio.Lock(), 0])
@@ -275,7 +234,7 @@ async def exclusive(name: str, *, wait: bool = True, ttl_seconds: float = DEFAUL
             raise LockBusy(name)
         await local.acquire()
         try:
-            async with _shared_lock(name, wait=wait, ttl_seconds=ttl_seconds):
+            async with _db_lock(name, wait=wait, ttl_seconds=ttl_seconds):
                 yield
         finally:
             local.release()

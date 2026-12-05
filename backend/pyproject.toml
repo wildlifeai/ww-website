@@ -1,7 +1,7 @@
 [project]
 name = "wildlife-watcher-backend"
 version = "2.0.0"
-description = "Wildlife Watcher V2 Backend — FastAPI + ARQ async job system"
+description = "Wildlife Watcher V2 Backend: FastAPI, with jobs in-process, on Lambda or on the REANNZ batch"
 requires-python = ">=3.11"
 
 [tool.ruff]

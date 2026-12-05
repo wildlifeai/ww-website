@@ -29,6 +29,17 @@ const SECTION_HEADING: React.CSSProperties = {
   marginTop: 0,
 }
 
+// Photos from the November 2026 product and build shoots and one stock photo from the field, in
+// public/photos as metadata-free WebP (how they are made: .agents/DESIGN.md, Imagery). Nobody in
+// them is named.
+const BUILD_PHOTOS = [
+  { name: 'build-camera-module', alt: 'A person in a wildlife.ai t-shirt studying a small camera module' },
+  { name: 'build-bench', alt: 'Overhead view of the bench: open camera enclosures with circuit boards, mounting plates and tools' },
+  { name: 'field-community', alt: 'An adult talking to a group of young people in native bush, beside a Wildlife Watcher set over a tracking plate on the forest floor' },
+]
+
+const PHOTO_STYLE: React.CSSProperties = { display: 'block', width: '100%', height: 'auto', borderRadius: 'var(--radius)' }
+
 function MarketingHero() {
   usePageMeta({ description: 'The Wildlife Watcher is a compact open-source AI camera for invertebrates and small animals, with a mobile app for the field and a website for review, analysis and reporting.' })
   return (
@@ -66,6 +77,16 @@ function MarketingHero() {
           </Link>
           <DemoLoginButton style={{ padding: '0.875rem 2.5rem', fontSize: '1.125rem' }} />
         </div>
+        <img
+          src="/photos/device-on-tree-800.webp"
+          srcSet="/photos/device-on-tree-800.webp 800w, /photos/device-on-tree-1600.webp 1600w"
+          sizes="(max-width: 832px) calc(100vw - 2rem), 800px"
+          width={800}
+          height={533}
+          alt="A black Wildlife Watcher camera strapped to a tree trunk in the bush"
+          decoding="async"
+          style={{ ...PHOTO_STYLE, marginTop: '2.5rem' }}
+        />
       </div>
 
       {/* ── Section 1: Why ──────────────────────────────────────────────── */}
@@ -117,6 +138,29 @@ function MarketingHero() {
             GPS coordinates directly in every image, so the web platform knows exactly where
             and when each photo was taken without any manual matching.
           </p>
+          <figure style={{ margin: '0 0 1.5rem' }}>
+            {/* Three across, or one column once the row is narrower than 36rem (a phone): the flex
+                basis is negative above that width and huge below it, so there is no two-and-one. */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '0.75rem' }}>
+              {BUILD_PHOTOS.map(photo => (
+                <img
+                  key={photo.name}
+                  src={`/photos/${photo.name}-400.webp`}
+                  srcSet={`/photos/${photo.name}-400.webp 400w, /photos/${photo.name}-800.webp 800w`}
+                  sizes="(max-width: 640px) calc(100vw - 4rem), 245px"
+                  width={400}
+                  height={300}
+                  alt={photo.alt}
+                  loading="lazy"
+                  decoding="async"
+                  style={{ ...PHOTO_STYLE, flex: '1 1 calc((36rem - 100%) * 999)', minWidth: 0 }}
+                />
+              ))}
+            </div>
+            <figcaption style={{ marginTop: '0.5rem', fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
+              Wildlife Watchers being assembled by hand in November 2026, and one in the field with a community group.
+            </figcaption>
+          </figure>
           <ul style={{ paddingLeft: '1.25rem', color: 'var(--text-muted)', lineHeight: 1.85, marginBottom: '1.5rem' }}>
             <li>A lightweight on-device AI model (Camera AI) flags your target species in real time; the more powerful SpeciesNet model (Cloud AI) assists with full identification after you upload, and the Wildlife Brain groups look-alike animals so large datasets are quick to review.</li>
             <li>LoRaWAN check-ins (early access): the Realtime page shows each camera's last check-in, battery, health and detection counts while it is in the field.</li>

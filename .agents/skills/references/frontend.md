@@ -33,7 +33,8 @@ Rules:
   from `useProjectSelection` and renders `NoProjectSelected` when nothing is ticked. An empty
   selection means none, never all; the rule lives in `lib/projectSelection.ts` (#214). Sign-in
   selects one project, the one whose newest deployment started last (`defaultProjectId`), read
-  in the same request as the project list.
+  in the same request as the project list. The list leaves archived projects out (#657), and so
+  does Home; a new list of the user's projects does too, and only Settings shows them.
 * The project list refetches when the user returns to the tab, at most every 30 s
   (`lib/tabReturnRefresh.ts`), without a loading state. A website write that creates, deletes,
   restores or renames a project calls `reloadProjects()`, or the top-bar and upload pickers miss
@@ -76,13 +77,16 @@ Rules:
   must count there, or a job whose status stays `queued` never shows it. Read several jobs with
   one `POST /api/jobs/status` (`lib/jobStatusPoll.ts`), never a request per job, and start the next
   poll after the last one answered: the API runs at most 10 at once on Lambda, and a throttled
-  answer reaches the browser as "Could not reach the server".
+  answer reaches the browser as "Could not reach the server". Apply the answer to the job list as
+  it is then (`applyPoll`), never write back the list the poll started from: a batch sent
+  meanwhile lost its job, and a lost AI job was never followed (#602).
 * A job's final `message` shows on the site only for a job with no events, or beside a
   `result_url`'s download link: the dock and Processing history show an upload's events. So a
   line the uploader must read is an event, and a fact the dock acts on is a field of the job's
   `result`, as `result.ai` is (`aiNotRun` and `aiQueued` in `pipelineProgress.ts`, #432). The
   dock can finish without following the AI job the upload queued, so its title and AI step read
-  `result.ai`, not the absence of an AI job (#573).
+  `result.ai`, not the absence of an AI job (#573), and state the wait from
+  `result.usual_wait_minutes` (#602).
 * A page that listens to Supabase Realtime reads again after every re-subscribe and on return to
   the tab: Realtime does not resend changes missed while disconnected, and `refetchOnWindowFocus`
   is off site-wide (`lib/queryClient.ts`). LoRaWAN values arrive in `lorawan_parsed_messages`, a

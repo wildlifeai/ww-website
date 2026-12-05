@@ -19,7 +19,8 @@ each table the API reads, from ww-backend dev's supabase/schema.sql (10 Oct 2026
 and observation provenance columns 25 Oct 2026; ``embedding_runs``, observation_events and
 annotation_runs 22 Nov 2026; deployment_moves 26 Nov 2026; media file_name, file_mediatype
 and uploaded_by 27 Nov 2026; the observation columns the pipeline steps write and media file_hash
-1 Dec 2026). ``like`` takes ``%`` and ``_``.
+1 Dec 2026; projects is_archived and is_active, deployments latitude and longitude 5 Dec 2026).
+``like`` takes ``%`` and ``_``.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 COLUMNS = {
-    "projects": {"id", "name", "organisation_id", "gbif_dataset_key", "deleted_at", "created_at"},
+    "projects": {"id", "name", "organisation_id", "gbif_dataset_key", "is_archived", "is_active", "deleted_at", "created_at"},
     "deployments": {
         "id",
         "name",
@@ -40,6 +41,8 @@ COLUMNS = {
         "device_eui",
         "deployment_status_id",
         "location_name",
+        "latitude",
+        "longitude",
         "deployment_start",
         "deployment_end",
         "deleted_at",

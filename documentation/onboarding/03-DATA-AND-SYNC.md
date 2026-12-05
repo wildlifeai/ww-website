@@ -8,7 +8,7 @@ work is run as background jobs.
 1. **Direct Supabase (most reads + observation writes).** The browser holds a Supabase session
    (anon key + the user's JWT → the **`authenticated`** Postgres role) and queries tables directly
    with `supabase.from('…')`. Row-Level Security (RLS) scopes every row to the user's projects.
-2. **Backend API (privileged / heavy work).** EXIF parsing, Drive uploads, model conversion, the AI
+2. **Backend API (privileged / heavy work).** EXIF parsing, the archive of originals, model conversion, the AI
    pipeline, and admin-only RPCs go through FastAPI, which uses the
    **service-role** key (bypasses RLS) where appropriate.
 
@@ -42,7 +42,7 @@ permissions, verify against the **live** DB, not just the migrations.
 
 | Table | Used by | Access |
 |-------|---------|--------|
-| `projects`, `deployments` | Insights, EXIF matching, Drive folders, project defaults | RLS (+ service-role) |
+| `projects`, `deployments` | Insights, EXIF matching, project defaults | RLS (+ service-role) |
 | `media` | Annotations grid + modal | RLS (read; uploads via backend) |
 | `media_assets` | embedded in `media` queries (renditions: provider, dimensions, bytes) | RLS read — a missing GRANT aborts the **whole** embedding query (prod, Jul 2026) |
 | `observations` | Annotations modal (confirm/correct/blank/box/add) | RLS — `authenticated` needs INSERT/UPDATE GRANT |
@@ -98,10 +98,20 @@ back, because RLS turns a non-admin's update into 0 rows with no error
 Settings → ✎ Details edits a project's `name`, `description` and `website` as the signed-in user,
 through `frontend/src/lib/projectDetails.ts` (#288). The `projects` UPDATE policy allows a
 project_admin of the project or a ww_admin, so only they see the action, and the save asks for the
-row back in the same way. The columns have no length, format or uniqueness checks. On the Drive
-archive a rename leaves the project's folder under the old name: later uploads go to a new folder under the
-new name, once the cached folder id expires (24 h, or at once without Redis). S3 originals are keyed by
-project and deployment id, so a rename changes nothing there.
+row back in the same way. The columns have no length, format or uniqueness checks. S3 originals
+are keyed by project and deployment id, so a rename changes nothing there.
+
+**Archiving a project** (#657) writes `is_archived` and its inverse `is_active`, as the mobile app
+does, which lists only `is_active` projects. Settings archives and unarchives ticked projects in
+one update as the signed-in user (`frontend/src/lib/projectArchive.ts`), under the same UPDATE
+policy as Details, so the ids missing from the answer are the ones refused. An archived project
+leaves the project picker (`useProjectSelection`, which then falls back to the default project if
+nothing selected is left) and Home; Settings lists it under Show archived. The API refuses new
+photos and AI work in it with `409 PROJECT_ARCHIVED` ([API reference](../resources/api-reference.md#archived-projects)).
+A batch job queued before the archive is completed with that message at the claim, and a job
+spanning projects runs without the archived ones' deployments (`backend/app/domain/batch_lease.py`);
+the nightly grouping fill-in skips archived projects (`embedding_lifecycle.ungrouped_deployments`).
+A deployment cannot move into an archived project (below).
 
 Observation provenance fields (`source_type`, `review_status`, `reviewer_id`, `annotator_id`,
 `classification_method`) are written through one helper, `frontend/src/lib/observations.ts`, so
@@ -113,7 +123,9 @@ lists observations (the upload summary) goes through
 `frontend/src/lib/liveObservations.ts`, which drops observations on a deleted photo, keeps those
 with no photo unless asked not to, and pages past the 1,000-row cap (#198). Insights reads no
 observations: ww-backend's `insights_observation_counts` and `deployment_daily_counts` (#334)
-count them by the same rule, and `frontend/src/lib/insightsReads.ts` calls them.
+count them by the same rule, and `frontend/src/lib/insightsReads.ts` calls them. The exception
+is the Camera AI and Cloud AI table for one deployment (#622, `frontend/src/lib/personAgreement.ts`),
+which reads its person rows and reviewers' rows through `liveObservations.ts`.
 
 **A deployment changes project only through the `move_deployment` RPC** (ww-backend#272); a
 direct UPDATE of `deployments.project_id` is refused with 42501. Insights > Deployments, Move to
@@ -124,9 +136,9 @@ neither deleted nor archived. An organisation_manager can see every project but 
 picker lists only targets that pass, from the user's own `user_roles` rows, and `toMoveError` maps
 the SQLSTATEs: 42501 not allowed, P0002 deployment or target not found, 22023 another organisation
 or an archived target, 22004 a missing argument. Photos, observations, annotations and alerts
-follow the deployment, since they reach their project through it. Originals already in Google
-Drive stay in the old project's folder and later uploads go to the new one: the photos are found
-by their stored references, so nothing is moved in Drive.
+follow the deployment, since they reach their project through it. Originals already archived
+stay where they are and later uploads go under the new project: the photos are found by their
+stored references, so nothing is moved.
 
 ## Frontend ⇄ backend env mapping
 
@@ -137,25 +149,19 @@ by their stored references, so nothing is moved in Drive.
 | `SUPABASE_URL` | `VITE_SUPABASE_URL` |
 | `SUPABASE_ANON_KEY` | `VITE_SUPABASE_ANON_KEY` |
 | `VITE_API_BASE_URL` | `VITE_API_BASE_URL` |
-| `VITE_GOOGLE_CLIENT_ID` | `VITE_GOOGLE_CLIENT_ID` (public web OAuth client ID; set in Cloudflare Pages too) |
+| `VITE_GOOGLE_CLIENT_ID` | `VITE_GOOGLE_CLIENT_ID` (public web OAuth client ID; Cloudflare Pages sets it for Production only) |
 
 The **service-role key is never exposed to the browser** — it stays in the backend.
 
 ## Async job system
 
-`enqueue_job` (`backend/app/jobs/dispatch.py`) decides where each job runs. The job names are the
-constants in that file, `IN_PROCESS_JOBS` and `BATCH_JOBS`; this guide does not copy them.
+`enqueue_job` (`backend/app/jobs/dispatch.py`) decides where each job runs. The GPU job names are
+the `BATCH_JOBS` constant in that file; this guide does not copy them.
 
-- **Azure** (`WORKER_BACKEND=local`, production's rollback until step 8,
-  [cloud-infrastructure](../resources/cloud-infrastructure.md#azure)): with `REDIS_URL` set, as
-  on the rollback, a job goes to the ARQ GPU worker (`jobs/worker.py`), except the `IN_PROCESS_JOBS`,
-  which run in the API process, so their settings belong on the API. Such a job can be cut off
-  when the API replica scales in. Without `REDIS_URL`, as in local dev, every
-  job is an in-process `asyncio` task. When no Redis is reachable, enqueue logs
-  `redis connection error … arq_enqueue_failed_fallback_local` and the job falls back to the
-  in-process runner: expected noise in local dev, not a failure.
+- **Local** (`WORKER_BACKEND=local`, local dev and Docker Compose): every job is an in-process
+  `asyncio` task.
 - **AWS** (`WORKER_BACKEND=lambda`, dev since 2026-11-26, production since 2026-11-29): the `BATCH_JOBS` wait in `api_jobs` for the REANNZ batch, and
-  every other job goes to the `cpu` function
+  every other job goes to the `cpu` function, or runs in-process when `CPU_FUNCTION_NAME` is empty
   ([settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)).
 
 ```
@@ -173,7 +179,7 @@ create_job() → queued → processing → completed
 
 - **Persistence**: in-memory dict (fast path) + async sync to the Supabase `api_jobs` table (durable).
 - **Stale jobs**: a `queued` or `processing` job with no update for an hour is marked `failed` by
-  `reap_stale_jobs` (`jobs/store.py`), every 15 minutes from the API on Azure and from the scheduled
+  `reap_stale_jobs` (`jobs/store.py`), every 15 minutes from the API off Lambda and from the scheduled
   tick on Lambda. A job waiting for the REANNZ batch keeps its own limits. Nothing is failed at boot.
 - **Finished jobs**: the same run deletes a `completed`, `completed_with_errors` or `failed` job once
   its `updated_at` is `FINISHED_JOB_RETENTION_DAYS` old (`delete_finished_jobs`, `jobs/store.py`), so
@@ -194,8 +200,8 @@ Dragging camera images into the website runs this end-to-end. There is one uploa
 button, Home and the three-step guide all link there. (Until Sep 2026 two uploaders coexisted, a
 modal opened from the header and the older `AnalyseImages` page behind `/upload-data`; they had
 drifted, and the modal was too small for the triage step, so both were folded into the page.)
-**Images are always archived**, the old "Sync to Google Drive" toggle was removed: to Google Drive by
-default, or to S3 under `ARCHIVE_BACKEND=s3`, as dev and production on AWS do. AI analysis runs after upload by default and can be switched off per
+**Images are always archived**, the old "Sync to Google Drive" toggle was removed: to S3 in
+`S3_BUCKET`, as dev and production on AWS do. A backend without `S3_BUCKET` parses uploads only. AI analysis runs after upload by default and can be switched off per
 upload (`run_ai`); for CamtrapDP imports it is opt-in. Thumbnails are the AI pipeline's first step,
 so an upload whose AI does not run soon (switched off, no AI configured, or waiting for the next GPU
 run on AWS) makes them in each upload job, for that batch's own photos, newest first
@@ -205,7 +211,7 @@ is the grid's Retry and automatic retry.
 > [!IMPORTANT]
 > Media rows are created **inside the upload job, only for files bound to a deployment**. Two
 > consequences drive the client design below: photos without a deployment are never stored anywhere,
-> and a disabled or broken archive (Drive or S3) means *nothing* is stored. The planned fix is
+> and a disabled or broken archive (no `S3_BUCKET`, or a failed write) means *nothing* is stored. The planned fix is
 > [decoupled-upload-pipeline-spec](../development%20reports/decoupled-upload-pipeline-spec.md)
 > (media rows at ingest + resumable backup sync).
 
@@ -290,26 +296,18 @@ where creating its deployment collided with the row the list was about to show.
 `derivePhase` returns **`failed`** — the dock can no longer end green when nothing was stored:
 
 - a batch request throws → `failedFiles` + `uploadError` (per-batch catch in `startUpload`);
-- the server refuses storage → the response's `drive_upload.enabled === false`
-  (nowhere to archive, `settings.archive_enabled` false, e.g. `GOOGLE_DRIVE_ENABLED` unset →
+- the server refuses storage → the response's `upload_job.enabled === false`
+  (nowhere to archive, `settings.archive_enabled` false because `S3_BUCKET` is unset →
   `reason: "server_disabled"`) is logged as an error and
   fails the run. Production ran exactly this way for weeks while the dock showed a green tick
   (Jul 2026), the incident this branch guards against;
-- the server took the batch but could not start its Drive job → `drive_upload.status === "error"`
+- the server took the batch but could not start its upload job → `upload_job.status === "error"`
   counts the whole batch as failed and surfaces the reason in the dock. On the 2026-09-05 bench
   run a batch lost its job to a dropped Supabase connection and only a log line said so.
 
-Two server-side retries cover the transient failures seen on that run: a single Drive frame
-upload is retried up to three times on a timeout, dropped connection or HTTP 429/5xx
-(`services/google_drive.py`, `DriveTransientError`), and the Drive job enqueue is retried once
-with a fresh Supabase client after an HTTP/2 `ConnectionTerminated` (`routers/exif.py`).
-
-> [!NOTE]
-> Docker trap: the dev compose bind-mounts `./service-account.json` and points
-> `GOOGLE_SERVICE_ACCOUNT_JSON` at it. If that file does not exist when the container is first
-> created, Docker creates an empty **directory** in its place and every Drive job fails with
-> "points to a file that does not exist". Write the credential from `.env` to that path, then
-> `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --force-recreate api`.
+Two server-side retries cover transient failures: an S3 write uses boto3's standard retries
+(`object_store.new_s3_client`), and the upload job enqueue is retried once with a fresh Supabase
+client after an HTTP/2 `ConnectionTerminated` (`domain/upload_intake.py`).
 
 ### On the server
 
@@ -318,54 +316,45 @@ POST /api/exif/parse  → parse EXIF, drop WW500 test photos (domain/exif.py is_
                         counted as `test_photos_skipped` in the response and the job summary),
                         bind deployment (EXIF Deployment_ID, else card-folder prefix;
                         `deployment_id_source` says which), buffer bytes in the object store
-                        (OBJECT_STORE_BACKEND), enqueue upload_drive_images_job
-upload_drive_images_job:
-  DOWNLOAD → PREPROCESS (rename/sort into project/deployment folders)
-  → DRIVE_UPLOAD     the archive (object_store.archive_service, ARCHIVE_BACKEND): Drive by default,
-                      hash-dedup skips files already there; or S3 under originals/
-  → REGISTER MEDIA   insert `media` rows (file_path = gdrive://<id> or s3://..., file_hash) so images
+                        (OBJECT_STORE_BACKEND), enqueue upload_images_job
+upload_images_job:
+  DOWNLOAD → PREPROCESS (name each photo by its capture time)
+  → ARCHIVE          the archive (object_store.archive_service): S3 under originals/, a key that
+                      already exists is skipped
+  → REGISTER MEDIA   insert `media` rows (file_path = s3://..., file_hash) so images
                       appear in the Media grid and the pipeline has something to run on
                       (EXIF timestamps are normalised "YYYY:MM:DD HH:MM:SS" → ISO before insert —
                        raw EXIF is rejected by Postgres and would silently create 0 media rows)
   → CLEANUP          delete the buffered objects
   → AI PIPELINE      run it in this job when no GPU offload is configured, else reserve or join the
-                      deployment's `ai_pipeline` job and hand it on (ARQ worker, or the REANNZ batch
-                      under WORKER_BACKEND=lambda); see 04-AI-PIPELINE
+                      deployment's `ai_pipeline` job and hand it on (the REANNZ batch under
+                      WORKER_BACKEND=lambda); see 04-AI-PIPELINE
   → DONE             the final message ends with what the AI did, also the job's `result`
                       (upload_ai_outcome, #432): "AI analysis complete" (ran in this job),
                       "AI analysis queued (job <id>)", on the batch "AI analysis queued for the next
                       GPU run, in about <hours> (job <id>)" with the dock's wait (batchWait.ts),
                       or "AI not run (<reason>)": turned off for this upload, no photo matched a
-                      deployment, or no AI step enabled. A Drive or AI error ends "Done with issues"
+                      deployment, or no AI step enabled. An archive or AI error ends "Done with issues"
 ```
 
 ### Backend environment requirements (per environment)
 
 | Var | Notes |
 |-----|-------|
-| `GOOGLE_DRIVE_ENABLED` | Defaults to **`False`** — unset means the API parses EXIF, stores **nothing**, and reports `enabled: false`. |
-| `GOOGLE_DRIVE_FOLDER_ID` | Root Drive folder for that environment's archive. |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | ACA secret `google-sa-json` on Azure; `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` in SSM on AWS, to read `gdrive://` originals. The Drive folder must be shared (**Editor**) with the service-account email or uploads 404 at write time. |
-
-These are the Drive archive's. Under `ARCHIVE_BACKEND=s3` the archive needs only `S3_BUCKET`
-([AWS settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)).
-
-`ww-backend` has all three since **2026-07-26** (prod was missing all of them, the root cause of
-"empty `media` table in production"). Dev and prod currently share one service account
-(`ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`); a prod-only account is planned
-so key rotation can't take down both.
+| `S3_BUCKET` | The archive. Unset means the API parses EXIF, stores **nothing**, and reports `enabled: false`. The AWS template sets it ([AWS settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)); the `.env` from `scripts/fetch-env.sh` writes the dev bucket. |
 
 **Idempotency guards** (so re-uploads / partial uploads are safe):
-- **Guard 1 — media dedup + self-heal:** Drive upload hashes content (`appProperties.sha256`) and
-  skips duplicates, returning the *existing* file id. Media registration then dedups by
-  `media.file_hash` **or** `gdrive://` path (no duplicate rows), and **back-fills a `media` row for
-  any image that's in Drive but has no DB row yet** — so re-uploading recovers stranded images.
-- **Guard 2 — annotate only un-annotated media:** the auto-trigger runs `only_unannotated=true`, so
+- **Guard 1, media dedup + self-heal:** an original's S3 key is its content hash
+  (`archive_names.compute_file_hash`, with the deployment id), so a key that already exists is
+  skipped. Media registration then dedups by `media.file_hash` **or** archived path (no duplicate
+  rows), and **back-fills a `media` row for any image that's in the archive but has no DB row
+  yet**, so re-uploading recovers stranded images.
+- **Guard 2, annotate only un-annotated media:** the auto-trigger runs `only_unannotated=true`, so
   it processes only images without a Cloud AI observation (see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
 
-> **Local dev gotcha:** the Drive credential file is mounted by the **dev** compose, so always start
-> the API with both files: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`.
-> Starting with only the base compose drops the mount and the upload job fails to authenticate.
+> **Local dev gotcha:** the **dev** compose builds the ML image, so always start the API with both files:
+> `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`. Starting with only the
+> base compose runs the lean image, without the AI packages.
 
 ## Timezones & capture time
 

@@ -8,6 +8,7 @@ import { Modal } from '../ui/Modal'
 import { modelOptionLabel } from '../../hooks/useGridFilterOptions'
 import type { GridFacets } from '../../lib/gridFacets'
 import { clearedAdvanced, type GridFilters } from '../../lib/gridFilters'
+import { PERSON_CELL_LABELS, PERSON_CELLS } from '../../lib/personAgreement'
 import { DAY_START_HOUR, NIGHT_START_HOUR } from '../../lib/time'
 
 // The fixed values the observations table allows (ww-backend CHECK constraints).
@@ -15,6 +16,7 @@ const SEX_VALUES = ['female', 'male', 'unknown']
 const LIFE_STAGE_VALUES = ['adult', 'subadult', 'juvenile', 'hatchling', 'unknown']
 const capitalised = (s: string) => ({ value: s, label: s.charAt(0).toUpperCase() + s.slice(1) })
 const clock = (h: number) => `${String(h).padStart(2, '0')}:00`
+const PERSON_OPTIONS = PERSON_CELLS.map(c => ({ value: c, label: PERSON_CELL_LABELS[c] }))
 const TIME_OF_DAY_OPTIONS = [
   { value: 'day', label: `Day (${clock(DAY_START_HOUR)} to ${clock(NIGHT_START_HOUR)})` },
   { value: 'night', label: `Night (${clock(NIGHT_START_HOUR)} to ${clock(DAY_START_HOUR)})` },
@@ -97,6 +99,8 @@ export function AdvancedFiltersModal({ draft, onDraft, onApply, facets, facetsLo
               <FilterSelect value={draft.model} onChange={v => edit({ model: v })}
                 placeholder={facetsLoading ? 'Loading AI models…' : 'Any AI model'}
                 options={facetOptions(draft.model, facets?.models, modelOptionLabel)} />
+              <FilterSelect value={draft.person} onChange={v => edit({ person: v as GridFilters['person'] })}
+                placeholder="Any person result" options={PERSON_OPTIONS} />
             </div>
           </section>
 

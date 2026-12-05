@@ -5,11 +5,13 @@
 // grid over it, 16 columns by 15 rows, and under it the WAKE lamp and the motion status lines, as
 // live_view.py shows them. With the grid off it is the plain picture. Until the first picture,
 // the steps to it stand over the picture, or a warning when the camera does not answer (#528).
-import type { ReactNode } from 'react'
+// Actual size draws the frame at its own size in screen pixels, scrolling when the column is
+// narrower (#426).
+import { useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Circle, CircleCheck, CircleDot, TriangleAlert } from 'lucide-react'
-import { GRID_ROWS, MD_COLS, OP_MD_INTERVAL, gridCells } from '../../lib/liveView'
+import { GRID_ROWS, MD_COLS, OP_MD_INTERVAL, actualSizeCss, gridCells } from '../../lib/liveView'
 import { LIVE_VIEW_STALLED, LIVE_VIEW_WARNINGS, type LiveViewFrame, type LiveViewSnapshot } from '../../lib/liveViewSession'
-import { MONO } from './liveViewStyles'
+import { CHECK, MONO } from './liveViewStyles'
 
 const STEP_ICON = { done: CircleCheck, now: CircleDot, todo: Circle }
 
@@ -18,12 +20,39 @@ const GRID_LINES = [
   ...Array.from({ length: GRID_ROWS - 1 }, (_, i) => `M0 ${i + 1}H${MD_COLS}`),
 ].join('')
 
+/** devicePixelRatio, again whenever it changes (display scaling, zoom, another screen). */
+function subscribePixelRatio(changed: () => void): () => void {
+  let query: MediaQueryList | null = null
+  function onChange() {
+    watch()
+    changed()
+  }
+  function watch() {
+    query?.removeEventListener('change', onChange)
+    query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+    query.addEventListener('change', onChange)
+  }
+  watch()
+  return () => query?.removeEventListener('change', onChange)
+}
+
+const pixelRatio = () => window.devicePixelRatio || 1
+
 export function LiveViewPicture({ view }: { view: LiveViewSnapshot }) {
+  const [actualSize, setActualSize] = useState(false)
+  const ratio = useSyncExternalStore(subscribePixelRatio, pixelRatio)
+  const size = actualSize ? actualSizeCss(view.frame?.width || 640, view.frame?.height || 480, ratio) : null
   return (
-    <div style={{ flex: '1 1 360px', maxWidth: 640, display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-      <Picture frame={view.frame} showGrid={view.motionDetection}>
-        <Overlay view={view} />
-      </Picture>
+    <div style={{ flex: '1 1 360px', minWidth: 0, maxWidth: 640, display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+      <div style={size ? { overflow: 'auto' } : undefined}>
+        <Picture frame={view.frame} showGrid={view.motionDetection} size={size}>
+          <Overlay view={view} />
+        </Picture>
+      </div>
+      <label style={{ ...CHECK, fontSize: '0.8125rem' }}>
+        <input type="checkbox" checked={actualSize} onChange={e => setActualSize(e.target.checked)} />
+        Actual size
+      </label>
       {view.motionDetection ? <MotionStatus view={view} /> : (
         <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
           No motion grid: plain live picture, a frame every {view.intervalMs} ms.
@@ -78,11 +107,18 @@ function Overlay({ view }: { view: LiveViewSnapshot }) {
   )
 }
 
-function Picture({ frame, showGrid, children }: { frame: LiveViewFrame | null; showGrid: boolean; children: ReactNode }) {
+/** The frame fills the column, or with a size (Actual size) is drawn at that CSS size. */
+function Picture({ frame, showGrid, size, children }: {
+  frame: LiveViewFrame | null
+  showGrid: boolean
+  size: { width: number; height: number } | null
+  children: ReactNode
+}) {
   const ratio = frame && frame.width > 0 && frame.height > 0 ? `${frame.width} / ${frame.height}` : '4 / 3'
   const grid = showGrid && frame?.cells ? gridCells(frame.cells) : null
+  const box = size ? { width: size.width, height: size.height } : { width: '100%', aspectRatio: ratio }
   return (
-    <div style={{ position: 'relative', width: '100%', aspectRatio: ratio, backgroundColor: '#000', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+    <div style={{ position: 'relative', ...box, backgroundColor: '#000', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
       {frame && (
         <img
           src={`data:image/jpeg;base64,${frame.image}`}
@@ -140,7 +176,7 @@ function MotionStatus({ view }: { view: LiveViewSnapshot }) {
         aria-label={wake === null ? 'Wake: not known yet' : wake ? 'This picture would wake the camera' : 'This picture would not wake the camera'}
         style={{
           padding: '0.5rem 1rem', fontWeight: 700, letterSpacing: '0.08em', borderRadius: 'var(--radius)',
-          border: '1px solid var(--border)', backgroundColor: wake ? '#ef4444' : 'var(--surface)', color: wake ? '#fff' : 'var(--text-muted)',
+          border: '1px solid var(--border)', backgroundColor: wake ? 'var(--danger)' : 'var(--surface)', color: wake ? 'var(--on-danger)' : 'var(--text-muted)',
         }}
       >
         WAKE

@@ -26,9 +26,6 @@ env/
 # Docker
 docker-compose.override.yml
 
-# Redis
-dump.rdb
-
 # Node / Frontend
 node_modules/
 dist/
@@ -47,6 +44,3 @@ service-account.json
 
 # FiftyOne
 backend/MEDIA/fiftyone_cache/
-
-# Azure Container Apps Config
-worker.yaml

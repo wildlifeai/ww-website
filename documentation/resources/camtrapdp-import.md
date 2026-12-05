@@ -24,7 +24,7 @@ CamtrapDP ZIP (uploaded or downloaded)
         ├─ devices      (placeholder per unique cameraID)
         ├─ deployments  (CamtrapDP alignment fields + timezone from GPS)
         ├─ media        (public http(s) URLs stored as-is; zip-embedded images
-        │                archived (Drive, or S3 on AWS) → file_path patched to gdrive://<id> or s3://)
+        │                archived to S3 → file_path patched to s3://)
         └─ observations (species IDs + classification provenance, mode-aware)
 ```
 
@@ -182,7 +182,7 @@ The CamtrapDP import domain depends on the backend database schema. Key tables a
 |---------------|-----------------|-------|
 | `deployments` | `setup_by`, `project_id`, `device_id`, `name`, `deployment_start`, `location_name` | `setup_by` is set to the importing user |
 | `devices` | `bluetooth_id` (UNIQUE, NOT NULL) | Placeholder devices use `uuid5(DNS, "imported-<organisation id>-<name>")` and no `organisation_id` (ww-backend#346) |
-| `media` | `deployment_id`, `file_name`, `file_path` | Public `http(s)` URLs are stored as-is; zip-embedded images are archived (Drive, or S3 under `ARCHIVE_BACKEND=s3`) and `file_path` is patched to `gdrive://<id>` or `s3://...` so the resolver can serve thumbnails. |
+| `media` | `deployment_id`, `file_name`, `file_path` | Public `http(s)` URLs are stored as-is; zip-embedded images are archived to S3 (`S3_BUCKET`; without it they keep their relative paths and a warning says so) and `file_path` is patched to `s3://...` so the resolver can serve thumbnails. |
 | `observations` | `deployment_id`, `event_id`, `source_type`, `review_status` | `event_id` via `uuid5`; provenance mapped from `classificationMethod` — see **Annotation mode** below. |
 
 ### Annotation mode & provenance

@@ -18,7 +18,6 @@ from app.services import blob_store, locks, object_store
 
 @pytest.fixture(autouse=True)
 def _local_store(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings, "REDIS_URL", "")
     monkeypatch.setattr(locks, "_lease_client", lambda: None)
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
     monkeypatch.setattr(settings, "LOCAL_OBJECT_STORE_DIR", str(tmp_path))
@@ -78,6 +77,15 @@ def test_a_retired_setting_left_in_ssm_or_a_dotenv_is_ignored(monkeypatch, tmp_p
     assert not hasattr(loaded, "FF_CLUSTERING_ENABLED")
 
 
+def test_the_upload_size_cap_still_reads_its_old_name(monkeypatch):
+    """GOOGLE_DRIVE_MAX_FILE_SIZE_MB, until /ww/<env>/ holds UPLOAD_MAX_FILE_SIZE_MB (#564's Docs step)."""
+    monkeypatch.delenv("UPLOAD_MAX_FILE_SIZE_MB", raising=False)
+    monkeypatch.setenv("GOOGLE_DRIVE_MAX_FILE_SIZE_MB", "7")
+    assert Settings(_env_file=None).UPLOAD_MAX_FILE_SIZE_MB == 7
+    monkeypatch.setenv("UPLOAD_MAX_FILE_SIZE_MB", "9")
+    assert Settings(_env_file=None).UPLOAD_MAX_FILE_SIZE_MB == 9
+
+
 # ── /events ──────────────────────────────────────────────────────────
 
 
@@ -128,6 +136,15 @@ def test_a_spilled_payload_is_read_then_dropped(monkeypatch, tmp_path):
     assert asyncio.run(object_store.retrieve_blob("payloads/p1.json")) == (None, None)
 
 
+def test_the_upload_jobs_old_name_still_runs(monkeypatch):
+    """An invoke from an api function still on the previous release (remove in #564's Docs step)."""
+    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "cpu")
+    update = AsyncMock()
+    monkeypatch.setattr("app.jobs.upload.update_job", update)
+    resp = _client().post("/events", json={"ww-job": "upload_drive_images_job", "args": ["job-3", {"files": []}], "kwargs": {}})
+    assert resp.status_code == 200 and update.await_args.args[0] == "job-3"
+
+
 def test_jobs_are_refused_on_the_api_function_and_unknown_names_everywhere(monkeypatch):
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "api")
     assert _client().post("/events", json={"ww-job": "embed_deployments_job", "args": ["j", []]}).status_code == 403
@@ -140,6 +157,7 @@ def test_the_tick_reaps_and_reports_the_queue(monkeypatch, capsys):
     monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "api")
     monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
     monkeypatch.setattr("app.jobs.store.reap_stale_jobs", AsyncMock(return_value=2))
+    monkeypatch.setattr("app.jobs.grouping_fill_in.maybe_queue_nightly", AsyncMock())
     monkeypatch.setattr("app.domain.batch_lease.pending_summary", AsyncMock(return_value={"jobs": 3, "oldest_minutes": 42.5}))
     resp = _client().post("/events", json={"ww-tick": True})
     assert resp.json() == {"reaped": 2, "queued_jobs": 3, "oldest_minutes": 42.5}

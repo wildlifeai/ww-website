@@ -1,6 +1,6 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""services/object_store.py: the Azure delegation, the local directory and S3 through a stubbed client."""
+"""services/object_store.py: the local directory and S3 through a stubbed client."""
 
 from __future__ import annotations
 
@@ -49,33 +49,12 @@ def _body(data: bytes) -> StreamingBody:
     return StreamingBody(io.BytesIO(data), len(data))
 
 
-# ── defaults keep today's behaviour ──────────────────────────────────
+# ── defaults ─────────────────────────────────────────────────────────
 
 
-def test_defaults_are_todays_azure_and_drive():
-    assert settings.OBJECT_STORE_BACKEND == "azure"
-    assert settings.ARCHIVE_BACKEND == "gdrive"
+def test_defaults_are_local():
+    assert settings.OBJECT_STORE_BACKEND == "local"
     assert settings.WORKER_BACKEND == "local"
-
-
-async def test_azure_backend_delegates_to_azure_storage(monkeypatch):
-    store, retrieve, delete = AsyncMock(), AsyncMock(return_value=(b"x", {})), AsyncMock()
-    monkeypatch.setattr("app.services.azure_storage.store_blob", store)
-    monkeypatch.setattr("app.services.azure_storage.retrieve_blob", retrieve)
-    monkeypatch.setattr("app.services.azure_storage.delete_blob", delete)
-
-    await object_store.store_blob("k1", b"data", metadata={"a": 1})
-    assert await object_store.retrieve_blob("k1") == (b"x", {})
-    await object_store.delete_blob("k1")
-
-    store.assert_awaited_once_with("k1", b"data", metadata={"a": 1})
-    retrieve.assert_awaited_once_with("k1")
-    delete.assert_awaited_once_with("k1")
-
-
-def test_azure_export_link_uses_the_configured_container(monkeypatch):
-    monkeypatch.setattr("app.services.azure_storage.read_link", lambda c, n, ttl, f: f"https://blob/{c}/{n}?{ttl}&{f}")
-    assert object_store.export_link("j.zip", 60, "x.zip") == f"https://blob/{settings.CAMTRAPDP_EXPORT_CONTAINER}/j.zip?60&x.zip"
 
 
 def test_configured_flags_follow_the_backend(monkeypatch):
@@ -84,8 +63,6 @@ def test_configured_flags_follow_the_backend(monkeypatch):
     assert settings.object_store_configured is False
     monkeypatch.setattr(settings, "S3_BUCKET", "b")
     assert settings.object_store_configured is True
-    monkeypatch.setattr(settings, "ARCHIVE_BACKEND", "s3")
-    monkeypatch.setattr(settings, "GOOGLE_DRIVE_ENABLED", False)
     assert settings.archive_enabled is True
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
     assert settings.object_store_configured is True
@@ -101,8 +78,7 @@ def test_parse_s3_path_with_and_without_scheme():
         object_store.parse_s3_path("s3://bucket-only")
 
 
-def test_archived_path_prefers_the_s3_path():
-    assert object_store.archived_path({"file_id": "abc"}) == "gdrive://abc"
+def test_archived_path_is_the_s3_path():
     assert object_store.archived_path({"file_id": "k", "file_path": "s3://b/k"}) == "s3://b/k"
 
 
@@ -130,7 +106,28 @@ async def test_local_export_lands_under_exports(local, tmp_path):
     assert object_store.export_link("job.zip", 60, "x.zip").startswith("file:")
 
 
+async def test_local_lists_a_folder_and_below_without_metadata_sidecars(local):
+    for key in ("results/L/J/part-0001.attempt", "results/L/J/sub/x", "results/L/K/part-0001.attempt"):
+        await object_store.put_object(key, b"{}")
+    await object_store.put_object("results/L/J/part-0002.jsonl.gz", b"x", metadata={"a": "b"})
+
+    listed = await object_store.list_keys("results/L/J/")
+    assert listed == ["results/L/J/part-0001.attempt", "results/L/J/part-0002.jsonl.gz", "results/L/J/sub/x"]
+    assert await object_store.list_keys("results/L/none/") == []
+    with pytest.raises(object_store.ObjectStoreError):
+        await object_store.list_keys("results/L/J")  # not a folder
+
+
 # ── s3 backend ───────────────────────────────────────────────────────
+
+
+async def test_s3_lists_every_page_of_a_folder(s3):
+    folder = {"Bucket": "ww-test-media", "Prefix": "results/L/J/"}
+    s3.add_response("list_objects_v2", {"Contents": [{"Key": "results/L/J/b"}], "IsTruncated": True, "NextContinuationToken": "t"}, folder)
+    s3.add_response("list_objects_v2", {"Contents": [{"Key": "results/L/J/a"}], "IsTruncated": False}, {**folder, "ContinuationToken": "t"})
+
+    assert await object_store.list_keys("results/L/J/") == ["results/L/J/a", "results/L/J/b"]
+    s3.assert_no_pending_responses()
 
 
 async def test_s3_buffer_round_trip(s3):
@@ -164,7 +161,7 @@ def test_presign_post_caps_the_size(s3):
 
 
 async def test_s3_archive_puts_new_files_and_skips_existing(s3):
-    from app.services.google_drive import compute_file_hash
+    from app.services.archive_names import compute_file_hash
 
     project, deployment = {"id": "p1", "name": "P"}, {"id": "d1"}
     h_new, h_old = compute_file_hash(b"new", "d1"), compute_file_hash(b"old", "d1")
@@ -211,8 +208,11 @@ async def test_s3_archive_counts_a_photo_without_a_deployment_as_failed(s3):
     assert stats["failed"] == 1 and stats["files"] == []
 
 
-def test_archive_service_follows_the_setting(monkeypatch):
-    monkeypatch.setattr(settings, "ARCHIVE_BACKEND", "s3")
+def test_archive_is_s3_and_needs_a_bucket(monkeypatch):
+    monkeypatch.setattr(settings, "S3_BUCKET", "")
+    assert settings.archive_enabled is False
+    monkeypatch.setattr(settings, "S3_BUCKET", "b")
+    assert settings.archive_enabled is True
     assert isinstance(object_store.archive_service(), object_store.S3Archive)
 
 
@@ -239,7 +239,7 @@ async def test_resolver_returns_none_for_a_missing_s3_original(s3, s3_folders):
     ("file_path", "readable"),
     [
         ("s3://ww-test-media/originals/p/d/h.jpg", True),
-        ("gdrive://abc", True),
+        ("gdrive://abc", False),  # Drive is no longer read (#586)
         ("https://example.org/a.jpg", True),
         ("http://example.org/a.jpg", True),
         ("supabase://bucket/a.jpg", False),  # the placeholder reads nothing
@@ -278,7 +278,7 @@ async def test_image_route_redirects_an_s3_original(s3, monkeypatch):
     assert "originals/p/d/h.jpg" in resp.headers["location"]
 
 
-async def test_image_route_proxies_s3_bytes_when_the_backend_is_azure(monkeypatch):
+async def test_image_route_proxies_s3_bytes_when_the_backend_is_local(local, monkeypatch):
     from app.routers import media as media_router
 
     anon = MagicMock()
@@ -293,17 +293,17 @@ async def test_image_route_proxies_s3_bytes_when_the_backend_is_azure(monkeypatc
 
 # ── originals too large for Lambda's answer (#457) ───────────────────
 
-BIG = b"\xff\xd8" + b"x" * (5 * 1024 * 1024)  # a 5 MB Drive original
+BIG = b"\xff\xd8" + b"x" * (5 * 1024 * 1024)  # a 5 MB original
 
 
-async def test_a_large_drive_original_is_served_from_a_copy_in_the_bucket(s3, monkeypatch):
+async def test_a_large_original_off_s3_is_served_from_a_copy_in_the_bucket(s3, monkeypatch):
     from app.domain import media_resolver
 
     monkeypatch.setattr(media_resolver, "resolve_media", AsyncMock(return_value=(BIG, "image/jpeg")))
-    key = media_resolver.staged_key("gdrive://abc", "full")
+    key = media_resolver.staged_key("https://example.org/abc.jpg", "full")
     assert key.startswith("buffer/media/") and "abc" not in key
     s3.add_response("put_object", {}, {"Bucket": "ww-test-media", "Key": key, "Body": BIG, "ContentType": "image/jpeg", "Metadata": {}})
-    served = await media_resolver.serve_media("gdrive://abc")
+    served = await media_resolver.serve_media("https://example.org/abc.jpg")
     s3.assert_no_pending_responses()
     assert served and not served.data and key in served.url and "X-Amz-Expires=300" in served.url
 
@@ -312,21 +312,21 @@ async def test_a_small_original_and_any_original_off_s3_are_answered_inline(s3, 
     from app.domain import media_resolver
 
     monkeypatch.setattr(media_resolver, "resolve_media", AsyncMock(return_value=(b"jpeg", "image/jpeg")))
-    assert await media_resolver.serve_media("gdrive://abc") == media_resolver.ServedMedia(data=b"jpeg", content_type="image/jpeg")
-    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "azure")  # Azure has no 6 MB answer: unchanged
+    assert await media_resolver.serve_media("https://example.org/abc.jpg") == media_resolver.ServedMedia(data=b"jpeg", content_type="image/jpeg")
+    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")  # off S3 there is no 6 MB answer: inline
     monkeypatch.setattr(media_resolver, "resolve_media", AsyncMock(return_value=(BIG, "image/jpeg")))
-    served = await media_resolver.serve_media("gdrive://abc")
+    served = await media_resolver.serve_media("https://example.org/abc.jpg")
     assert served and served.data == BIG and not served.url
     s3.assert_no_pending_responses()
 
 
-async def test_image_route_redirects_a_large_drive_original(monkeypatch):
+async def test_image_route_redirects_a_large_original_off_s3(monkeypatch):
     from app.domain.media_resolver import ServedMedia
     from app.routers import media as media_router
 
     anon = MagicMock()
     anon.table.return_value.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value = SimpleNamespace(
-        data={"file_path": "gdrive://abc"}
+        data={"file_path": "https://example.org/abc.jpg"}
     )
     monkeypatch.setattr(media_router.supabase_client, "create_anon_client", lambda: anon)
     monkeypatch.setattr(media_router, "serve_media", AsyncMock(return_value=ServedMedia(url="https://s3/buffer/media/k?sig")))

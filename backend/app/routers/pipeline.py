@@ -19,6 +19,7 @@ from app.authz import assert_write, require_deployment_access, require_deploymen
 from app.dependencies import get_current_user, get_privileged_client, get_verified_user, require_not_demo
 from app.domain.events import cluster_deployment_events, compute_deployment_effort
 from app.domain.pipeline import PipelineBusyError
+from app.domain.project_archive import refuse_if_archived
 from app.jobs.pipeline_run import start_pipeline_run
 from app.middleware.rate_limit import limiter
 from app.schemas.common import ApiError, ApiMeta, ApiResponse
@@ -42,7 +43,7 @@ async def run_inference_pipeline(
 
     The job runs the given steps (e.g. media prep, SpeciesNet) on the deployment's media
     and writes observations with source_type='ai'; follow it with ``GET /api/jobs/{id}``.
-    On AWS it waits for the next REANNZ GPU batch.
+    On AWS it waits for the next REANNZ GPU batch. ``409 PROJECT_ARCHIVED`` in an archived project.
 
     Requires authentication.
     """
@@ -50,6 +51,8 @@ async def run_inference_pipeline(
     # Object-level authz: the pipeline writes with the service role (RLS-bypassing), so the
     # caller must be able to change this deployment's project (project_member or above).
     await assert_write(user.id, deployment_id=body.deployment_id)
+    # An archived project takes no new AI work: 409 PROJECT_ARCHIVED (#657).
+    await refuse_if_archived(deployment_ids=[body.deployment_id])
 
     try:
         job_id = await start_pipeline_run(body, user.id)

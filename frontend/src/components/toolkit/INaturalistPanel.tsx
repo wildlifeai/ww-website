@@ -181,8 +181,8 @@ export function INaturalistPanel() {
               style={{
                 fontSize: '0.75rem',
                 padding: '0.375rem 0.75rem',
-                background: 'linear-gradient(135deg, #74ac00, #4a7c00)',
-                color: '#fff',
+                background: 'var(--inat)',
+                color: 'var(--on-inat)',
                 border: 'none',
               }}
             >
@@ -197,7 +197,7 @@ export function INaturalistPanel() {
         <div style={{ marginTop: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
             1. Open{' '}
-            <a href={INAT_TOKEN_URL} target="_blank" rel="noopener noreferrer" style={{ color: '#74ac00', fontWeight: 600 }}>
+            <a href={INAT_TOKEN_URL} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--inat-text)', fontWeight: 600 }}>
               your iNaturalist API token
             </a>{' '}
             (log in to iNaturalist if asked) and copy the long <code>api_token</code> value.
@@ -222,8 +222,8 @@ export function INaturalistPanel() {
               disabled={submitting || !tokenInput.trim()}
               style={{
                 fontSize: '0.75rem', padding: '0.375rem 0.9rem',
-                background: submitting || !tokenInput.trim() ? 'var(--bg-color)' : 'linear-gradient(135deg, #74ac00, #4a7c00)',
-                color: submitting || !tokenInput.trim() ? 'var(--text-muted)' : '#fff',
+                background: submitting || !tokenInput.trim() ? 'var(--bg-color)' : 'var(--inat)',
+                color: submitting || !tokenInput.trim() ? 'var(--text-muted)' : 'var(--on-inat)',
                 border: 'none', cursor: submitting || !tokenInput.trim() ? 'not-allowed' : 'pointer',
               }}
             >

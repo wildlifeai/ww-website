@@ -58,9 +58,7 @@ Responsibilities:
 * Infrastructure integration
 * External APIs
 * Supabase
-* Azure
 * AWS: S3 (`object_store.new_s3_client`) and Lambda invoke (`lambda_invoke`)
-* Google Drive
 * Model conversion tools
 
 
@@ -72,53 +70,40 @@ took:
 * `WORKER_BACKEND=lambda` (AWS) first: a job in `BATCH_JOBS` (the GPU kinds) stays queued in
   `api_jobs` with a `job_data.dispatch` record for a REANNZ batch to lease (`"batch"`), and every
   other job is invoked on the `CPU_FUNCTION_NAME` function (`"lambda"`).
-* Otherwise, with `REDIS_URL` set, a job not in `IN_PROCESS_JOBS` goes to Redis and the ARQ GPU
-  worker (`"arq"`), or runs here if Redis cannot be reached.
-* Everything else runs in this process as an asyncio task (`"local"`).
+* Otherwise, and under `lambda` with no `CPU_FUNCTION_NAME` (compose's `batch-infer` path), the
+  job runs in this process as an asyncio task (`"local"`).
 
 Where each runs, as of 2026-11-29:
 
 * **Production** (the staging tier), AWS `ww-prod` since 2026-11-29, and **cloud dev**, AWS
   `ww-dev` since 2026-11-26, both `WORKER_BACKEND=lambda`: functions `ww-<env>-api` and
-  `ww-<env>-cpu`, with GPU batches on the REANNZ cluster under Wildlife Watcher's project `wildlife04955`, and no
-  Redis or ARQ worker
-  ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws)).
-* **Azure**, production's rollback until step 8: Redis + the ARQ GPU worker (`ww-redis` +
-  `ww-embedding-worker`, serverless T4), with the API and worker revisions deactivated
-  ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#azure)).
-  Never activate them while AWS production runs jobs: they share the database, and Azure's
-  15-minute reaper would hand an AWS batch to an ingest on Azure, which cannot read the results in
-  S3 and fails the job.
+  `ww-<env>-cpu`, with GPU batches on the REANNZ cluster under Wildlife Watcher's project
+  `wildlife04955` ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws)).
 * **Local**, in-process by default; the ML deps only exist in the `dev` Docker image.
 * Gemini presence (`FF_GEMINI_PRESENCE_ENABLED`) is on in dev only: production has no
-  `GEMINI_API_KEY`. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
+  `GEMINI_API_KEY`, held on 2026-12-04 until the privacy policy names Google's Gemini API and
+  production has its own key. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
   overstate production's.
-* `ARCHIVE_BACKEND=s3` writes new originals to S3, but `gdrive://` rows still resolve through Drive
-  with `GOOGLE_SERVICE_ACCOUNT_JSON` everywhere until the copy, `migrate_archive_job`, run by hand
-  per project ([running step 7](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md#running-step-7)).
-  Removing Azure removes the Drive upload code, never the read path.
+* Originals archive to S3 whenever `S3_BUCKET` is set (without it, uploads are parsed only).
+  Nothing reads or writes Google Drive since #586.
 
 Rules:
 
 * **Every path must keep working.** Never remove the in-process fallback.
-* Heavy ML (SpeciesNet, BioCLIP, DINOv3) runs only on the ARQ worker (`--target worker`,
-  `requirements-ml.txt`) and the REANNZ batch (`--target gpu`). The Azure API image
-  (`--target api`) and the two Lambda functions (`--target lambda`) have no torch, so importing it
-  at module scope in code they load breaks them. A dependency for code the `cpu` function runs
+* Heavy ML (SpeciesNet, BioCLIP, DINOv3) runs only on the REANNZ batch (`--target gpu`, built on
+  the `ml` stage with `requirements-ml.txt`). The API images (`base`, which compose runs, and
+  `lambda`, the two Lambda functions) have no torch, so importing it at module scope in code they
+  load breaks them. A dependency for code the `cpu` function runs
   goes in `requirements-lambda.txt`, which adds the CPU clustering stack (hdbscan, umap-learn,
   scikit-learn) to `requirements.txt`.
-* The jobs in `IN_PROCESS_JOBS` (`jobs/dispatch.py`: uploads, the CamtrapDP import and export,
-  manifests, model conversion and downloads, batch ingest) run in the API process on Azure whatever
-  `REDIS_URL` says, so their settings belong on the API. Such a job can be cut off when the API
-  replica scales in, as uploads and the import already can.
 * Status is mirrored to Supabase `api_jobs`, so `/api/jobs/{id}` polling works cross-process. Rely on
   that rather than in-memory state.
-* `api_jobs` also holds the run-lock leases (`status = 'lock'`, `services/locks.py`) when there is
-  no Redis. A new reader of `api_jobs` filters by status or `job_data->>kind`, never takes every row.
+* `api_jobs` also holds the run-lock leases (`status = 'lock'`, `services/locks.py`). A new reader
+  of `api_jobs` filters by status or `job_data->>kind`, never takes every row.
   The reaper deletes a finished job's row `FINISHED_JOB_RETENTION_DAYS` after its last update
   (`delete_finished_jobs`, #486), so nothing may count on an old job's row being there.
-* The AWS path was merged in #442; the code defaults keep Azure (`WORKER_BACKEND` is `local`) and
-  `template.yaml` sets `lambda` on the AWS stacks. The cluster
+* The AWS path was merged in #442; the code defaults run jobs in-process (`WORKER_BACKEND` is
+  `local`) and `template.yaml` sets `lambda` on the AWS stacks. The cluster
   runs only the models; ingest writes the rows with the same pipeline code. Contracts and status:
   [2026-10_aws-reannz-migration](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md).
   A model call that bypasses `get_speciesnet_service()`, `get_bioclip_service()` or
@@ -136,24 +121,29 @@ Rules:
   `remaining_media_ids`, `domain/inaturalist_publish.py`, #455).
   An image goes out through `domain/media_resolver.serve_media`, which turns an
   original Lambda cannot answer into a redirect; a list that grows with the photos is paged or
-  capped (the cluster's `items` pages, `clusters/multi`). The routes that break this today are in
-  the migration report's "Left" table; don't add another.
+  bounded by the request (the cluster's `items` pages; `clusters/multi` places only the photo ids
+  it is sent, the grid's page). The routes that break this today are in the migration report's
+  "Left" table; don't add another.
 * A job on the `cpu` function runs under the invocation's deadline (`services/deadline.py`,
   set by `lambda_events` from the adapter's `x-amzn-lambda-context` header; None elsewhere).
   Work that can end early reads it and stops short of it, as the Gemini presence step does
   (`GEMINI_PRESENCE_RESERVE_SECONDS`, #531), rather than be cut off at the Timeout with its
   later steps unrun. A retry of a stopped `cpu` job is sent on a signal that its try is over
   (`jobs/ingest.py`, `_try_of`), never after a guessed wait: an event can wait hours for a
-  free instance, and a second one only joins the same queue.
+  free instance, and a second one only joins the same queue. An ingest does not wait for its
+  deployment's lock inside the invocation either, where the wait counts against the Timeout: it
+  parks the part, and the ingest that lets go sends it (`_run_or_park`). Nor for the job's
+  finalise lock, whose 900 s lease is as long as the Timeout: it records `_finalize_wanted` and
+  the holder checks again (`finalize_if_complete`, #684). Any new lock taken in a `cpu` job
+  follows the same rule: `wait=False`, and a message to whoever holds it.
 * On Lambda a task left running in the process (`enqueue_local_job`, `asyncio.create_task`)
   stops when the invocation returns, so the job never finishes and the reaper fails it an hour
   later. Code that can run there dispatches through `enqueue_job`, which invokes the `cpu`
   function; `start_thumbnail_backfill` shows the branch. `enqueue_job` lets `create_job`'s
   background write of the `api_jobs` row land before the invoke, so a route never waits for the
   row itself.
-* A new light job (no ML) also goes in `dispatch.IN_PROCESS_JOBS`, or on Azure, with `REDIS_URL`
-  set, `enqueue_job` sends it to the ARQ worker and cold-starts the GPU for it (`sync_inat_job`,
-  #455). Under `WORKER_BACKEND=lambda` the list does not matter: every non-batch job goes to `cpu`.
+* Only a GPU job goes in `dispatch.BATCH_JOBS`: one there waits hours for the next REANNZ batch.
+  Under `WORKER_BACKEND=lambda` every other job goes to `cpu`.
 
 Live infrastructure detail: `documentation/resources/cloud-infrastructure.md`. Everything under
 `documentation/development reports/_archive/` (including `v2-architecture-plan.md`) is **frozen
@@ -162,7 +152,7 @@ history**. Read it for *why*, never as a description of current behaviour.
 
 ## Logging
 
-Each entry point (`main.py`, `jobs/worker.py`, `jobs/batch_infer.main`) calls
+Each entry point (`main.py`, `jobs/batch_infer.main`) calls
 `logging_setup.configure_logging()` once at startup; its docstring says what goes where. A new
 entry point calls it too, or it prints every debug event in structlog's development format.
 
@@ -200,6 +190,10 @@ itself with `app/authz.py` (levels and status codes:
   takes `assert_project_viewer` (`_can_view`, ww-backend's `'project_viewer'` rule), so a caller
   the function would count nothing for gets `404`, not a report of zeros (the GBF report, #456).
 * Creating a project needs an active organisation role (`project_creator_org_id`).
+* A route that adds photos or starts AI work in a project also calls `refuse_if_archived`
+  (`domain/project_archive.py`) after the access check, answered as `409 PROJECT_ARCHIVED` (#657).
+  A new GPU job kind needs its deployments in `batch_lease._job_deployments`, or the claim cannot
+  end it when its project is archived.
 
 
 ## Feature flags
@@ -211,3 +205,6 @@ with `FEATURE_DISABLED`) instead of running (the website side is in [frontend.md
 Mount the router whatever the flag says and check the flag in each route, never by leaving the
 router out of `main.py`: an unmounted route answers 404, which the website does not read as off,
 and drops out of `openapi.json`, which is exported with the flags at their defaults (#559).
+A new flag also gets a line in the `api` service's `environment` in `docker-compose.yml`, which
+passes the container nothing else: the comment there gives the form, and
+`backend/tests/test_compose_flags.py` fails until the line is there (#435).

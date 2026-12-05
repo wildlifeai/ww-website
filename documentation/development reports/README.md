@@ -78,7 +78,7 @@ Ordered roughly by how likely you are to need them. Descriptions live in the
 |---|---|
 | [2026-11_dead-code-and-debt-audit](2026-11_dead-code-and-debt-audit.md) | 📋 Plan, 2026-11-29: dead code and debt after the move to AWS, about 3,000 lines removable now, the rest after decisions, flag removal and the Azure teardown; #555 to #565 |
 | [2026-11_label-checks](2026-11_label-checks.md) | 📋 Proposal, decisions taken 2026-11-21: DINOv3 checks for odd-one-out and look-alike labels, not built; #448, #449, #450 |
-| [2026-10_aws-reannz-migration](2026-10_aws-reannz-migration/README.md) | 🔧 Active, 2026-11-29: dev and production run on AWS with REANNZ batches, production since the window of 29 Nov; Azure is the rollback until step 8 (#564) |
+| [2026-10_aws-reannz-migration](2026-10_aws-reannz-migration/README.md) | 🔧 Active, 2026-11-29: dev and production run on AWS with REANNZ batches, production since the window of 29 Nov; `WW-AE` deleted 2026-12-06 |
 | [2026-10_ui-audit](2026-10_ui-audit/README.md) | ✅ Built 21 to 25 October 2026 (#381, #389 to #396, follow-ups #399); kept because code and docs cite its numbered decisions |
 | [2026-10_e2e-in-ci](2026-10_e2e-in-ci.md) | 🔧 Active, 2026-11-26: items 2 to 6 done; item 1, pull request previews through Cloudflare's branch control, open with no issue |
 | [species-brain-training-spec](species-brain-training-spec.md) | 🔧 Active: built behind `FF_MODEL_TRAINING_ENABLED` (#151); first live Edge Impulse run and a load on a camera still to do; training moves to the REANNZ cluster with #463 |
@@ -93,9 +93,8 @@ Ordered roughly by how likely you are to need them. Descriptions live in the
 | [storage-quota-spec](storage-quota-spec.md) | 📋 Proposal, not scheduled: nothing built; its ww-backend half is item 8 of the schema hand-off; assumes Drive originals |
 | [exif-telemetry-firmware-spec](exif-telemetry-firmware-spec.md) | 🔧 Active, firmware hand-off: NN scores reach `UserComment` since 2026-07-08; temperature and battery still to add; website side shipped |
 | [dual-camera-rpi-analysis](dual-camera-rpi-analysis.md) | 📋 Analysis, not scheduled: the WW500 ships one camera per board in two variants, both packed by Prepare SD card; switching sensors by day and night is not built, and is the firmware's to decide |
-| [inaturalist-integration](inaturalist-integration.md) | 🔧 Built behind `FF_INAT_ENABLED`, off everywhere; the tables are in ww-backend's baseline |
+| [inaturalist-integration](inaturalist-integration.md) | 🔧 Built behind `FF_INAT_ENABLED`, on in dev and production (since 2026-12-04), pasted-token connect; the tables are in ww-backend's baseline |
 | [dual-layer-ai-architecture-proposal](dual-layer-ai-architecture-proposal.md) | ✅ Adopted — v0 built and merged |
-| [gpu-worker-infra-spec](gpu-worker-infra-spec.md) | ✅ Shipped, dev 2026-07-03 and production 2026-07-26; kept as design history; the AWS migration retires the worker at its step 8 |
 | [bmp-ingestion-analysis](bmp-ingestion-analysis.md) | ✅ Website side shipped |
 
 Closed reports are in [`_archive/`](_archive/), listed in the [documentation index](../README.md).

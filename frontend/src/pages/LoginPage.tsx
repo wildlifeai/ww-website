@@ -4,7 +4,7 @@ import { supabase } from '../config/supabase'
 import { useAuth } from '../hooks/useAuth'
 import { DemoLoginButton } from '../components/common/DemoLoginButton'
 import { MIN_PASSWORD_LENGTH, createAccount, signUpProblem, type SignUpFields } from '../lib/signUp'
-import { sendPasswordReset, signInWithEmail, signInWithGoogleRedirect, signInWithGoogleToken } from '../lib/signIn'
+import { sendPasswordReset, signInWithEmail, signInWithGoogleToken } from '../lib/signIn'
 import { loadGoogleIdentity, newNonce } from '../lib/googleIdentity'
 import { usePageMeta } from '../lib/pageMeta'
 import { returnPath } from '../lib/returnPath'
@@ -14,12 +14,14 @@ import { returnPath } from '../lib/returnPath'
  * for a password reset link. The forms are the site's own over supabase-js (#565): the calls are
  * in lib/signIn.ts and lib/signUp.ts, and the messages are Supabase's own.
  *
- * Google sign-in uses Google's own button when VITE_GOOGLE_CLIENT_ID is set, so the consent
- * screen names this site rather than the Supabase project's domain (lib/googleIdentity.ts);
- * without it, the redirect flow. Redirects and email-confirmation links return to this site's
- * own origin, which is on each Supabase project's redirect allow-list; anything else falls back
- * to the project's Site URL, which on staging is the app's wildlifewatcher:// link that a
- * desktop browser cannot open. supabase-js completes the session from the returning URL. A new account becomes a
+ * Google sign-in is Google's own button, so the consent screen names this site rather than the
+ * Supabase project's domain (lib/googleIdentity.ts). It shows only where VITE_GOOGLE_CLIENT_ID is
+ * set, which is production; elsewhere the page has the email forms alone (#660), since Supabase's
+ * redirect flow has no redirect URI on the Google client. Email-confirmation and password-reset
+ * links return to this site's own origin, which is on each Supabase project's redirect
+ * allow-list; anything else falls back to the project's Site URL, which on staging is the app's
+ * wildlifewatcher:// link that a desktop browser cannot open. supabase-js completes the session
+ * from the returning URL. A new account becomes a
  * `users` row in the General organisation (ww-backend `handle_new_user`). Signing in returns to
  * the page that sent the visitor here (`location.state.from`), or home.
  */
@@ -49,9 +51,11 @@ export function LoginPage({ mode = 'sign_in' }: { mode?: 'sign_in' | 'sign_up' }
 
       {forgotten ? (
         <>
-          <p style={{ fontSize: '0.8125rem', opacity: 0.75, margin: '0 0 1rem' }}>
-            Signed up with Google? You have no password: use Continue with Google, or set one here.
-          </p>
+          {GOOGLE_CLIENT_ID && (
+            <p style={{ fontSize: '0.8125rem', opacity: 0.75, margin: '0 0 1rem' }}>
+              Signed up with Google? You have no password: use Continue with Google, or set one here.
+            </p>
+          )}
           <ForgottenPasswordForm redirectTo={siteUrl + '/reset-password'} />
           <div style={{ textAlign: 'center', marginTop: '1rem' }}>
             <button type="button" onClick={() => setForgotten(false)} style={LINK_BUTTON}>Back to log in</button>
@@ -59,8 +63,12 @@ export function LoginPage({ mode = 'sign_in' }: { mode?: 'sign_in' | 'sign_up' }
         </>
       ) : (
         <>
-          <GoogleButton redirectTo={siteUrl + '/'} text={signingUp ? 'signup_with' : 'continue_with'} />
-          <Divider />
+          {GOOGLE_CLIENT_ID && (
+            <>
+              <GoogleIdentityButton clientId={GOOGLE_CLIENT_ID} text={signingUp ? 'signup_with' : 'continue_with'} />
+              <Divider />
+            </>
+          )}
           {signingUp ? (
             <SignUpForm redirectTo={siteUrl + '/'} />
           ) : (
@@ -91,13 +99,8 @@ export function LoginPage({ mode = 'sign_in' }: { mode?: 'sign_in' | 'sign_up' }
   )
 }
 
+/** Empty where the build has no Google client: no Google sign-in there (#660). */
 const GOOGLE_CLIENT_ID: string = import.meta.env.VITE_GOOGLE_CLIENT_ID || ''
-
-function GoogleButton({ redirectTo, text }: { redirectTo: string; text: 'signup_with' | 'continue_with' }) {
-  return GOOGLE_CLIENT_ID
-    ? <GoogleIdentityButton clientId={GOOGLE_CLIENT_ID} text={text} />
-    : <GoogleRedirectButton redirectTo={redirectTo} />
-}
 
 /** Google's button: the ID token comes straight back here and goes to Supabase. */
 function GoogleIdentityButton({ clientId, text }: { clientId: string; text: 'signup_with' | 'continue_with' }) {
@@ -127,37 +130,6 @@ function GoogleIdentityButton({ clientId, text }: { clientId: string; text: 'sig
   return (
     <>
       <div ref={slot} style={{ display: 'flex', justifyContent: 'center', minHeight: 44 }} />
-      {error && <p role="alert" style={ERROR_TEXT}>{error}</p>}
-    </>
-  )
-}
-
-/** The redirect flow, for an environment without VITE_GOOGLE_CLIENT_ID. */
-function GoogleRedirectButton({ redirectTo }: { redirectTo: string }) {
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-
-  const signIn = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      setError(await signInWithGoogleRedirect(supabase, redirectTo))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <>
-      <button type="button" onClick={signIn} disabled={busy} style={GOOGLE_BUTTON}>
-        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
-          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
-          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
-          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
-        </svg>
-        Continue with Google
-      </button>
       {error && <p role="alert" style={ERROR_TEXT}>{error}</p>}
     </>
   )
@@ -307,11 +279,6 @@ function Divider() {
 const LINK_BUTTON: React.CSSProperties = {
   background: 'none', border: 'none', color: 'var(--primary)', cursor: 'pointer',
   fontSize: '0.875rem', textDecoration: 'underline', padding: '0.25rem',
-}
-const GOOGLE_BUTTON: React.CSSProperties = {
-  width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.625rem',
-  padding: '0.6rem 1rem', fontSize: '0.9375rem', fontWeight: 500, cursor: 'pointer',
-  background: '#fff', color: '#1f1f1f', border: '1px solid #dadce0', borderRadius: 'var(--radius)',
 }
 const FORM: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.75rem' }
 const SUBMIT: React.CSSProperties = { padding: '0.6rem 1rem' }

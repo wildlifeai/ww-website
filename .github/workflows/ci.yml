@@ -79,42 +79,33 @@ jobs:
         working-directory: backend
         run: python scripts/export_openapi.py --check
 
-  # ── Backend: the images the deploys ship ─────────────────────────────
-  # deploy-aws.yml builds the `lambda` stage (arm64) that dev and production run, and
-  # deploy-backend.yml the `api` stage of the Azure rollback, until #564 removes it. Both
-  # used to be found broken only at deploy time (#224), so each is built here on the pull
-  # request, on the architecture its deploy uses, then started with the test env the pytest
-  # job uses and asked for /docs, which proves the entrypoint and the config validation, not
-  # just the build. The `gpu` stage pulls the ML requirements and is built by deploy-aws.yml.
+  # ── Backend: the image the deploys ship ──────────────────────────────
+  # deploy-aws.yml builds the `lambda` stage (arm64) that dev and production run. It used to be
+  # found broken only at deploy time (#224), so it is built here on the pull request, on arm64,
+  # then started with the test env the pytest job uses and asked for /docs, which proves the
+  # entrypoint and the config validation, not just the build. The `gpu` stage pulls the ML
+  # requirements and is built by deploy-aws.yml.
   backend-image:
-    name: Backend Docker image (${{ matrix.target }} stage)
-    runs-on: ${{ matrix.runner }}
+    name: Backend Docker image (lambda stage)
+    runs-on: ubuntu-24.04-arm
     needs: backend-lint
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: api
-            runner: ubuntu-latest
-          - target: lambda
-            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
-      - name: Build the ${{ matrix.target }} stage
+      - name: Build the lambda stage
         uses: docker/build-push-action@v7
         with:
           context: backend
           file: backend/Dockerfile
-          target: ${{ matrix.target }}
+          target: lambda
           push: false
           load: true
           tags: ww-backend:pr
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+          cache-from: type=gha,scope=lambda
+          cache-to: type=gha,mode=max,scope=lambda
 
       - name: Start it and ask for /docs
         run: |
@@ -125,12 +116,12 @@ jobs:
             ww-backend:pr
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8000/docs >/dev/null; then
-              echo "${{ matrix.target }} answered /docs after ${i}s"
+              echo "lambda answered /docs after ${i}s"
               exit 0
             fi
             sleep 1
           done
-          echo "::error::the ${{ matrix.target }} image started but /docs did not answer within 30 s"
+          echo "::error::the lambda image started but /docs did not answer within 30 s"
           docker logs api
           exit 1
 

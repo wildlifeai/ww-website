@@ -124,7 +124,10 @@ export const apiClient = {
   upload: async (path: string, formData: FormData, onRateLimited?: (seconds: number) => void) => {
     const body = await prepareUpload(path, formData, {
       getConfig: () => request('/api/uploads/config'),
-      presign: (purpose, files) => request('/api/uploads/presign', { method: 'POST', body: JSON.stringify({ purpose, files }) }),
+      presign: (purpose, files, deploymentId) => request('/api/uploads/presign', {
+        method: 'POST',
+        body: JSON.stringify({ purpose, files, ...(deploymentId ? { deployment_id: deploymentId } : {}) }),
+      }),
       postFile: postFileToS3,
     })
     return resendWhileRateLimited(() => request(path, { method: 'POST', body }), onRateLimited)

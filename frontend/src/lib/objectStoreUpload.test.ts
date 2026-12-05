@@ -56,8 +56,19 @@ describe('uploads straight to S3', () => {
     expect(d.presign).toHaveBeenCalledWith('photos', [
       { name: 'A.JPG', size: 1, content_type: 'image/jpeg' },
       { name: 'B.JPG', size: 2, content_type: 'image/jpeg' },
-    ])
+    ], undefined)
     expect(d.posted.sort()).toEqual(['A.JPG', 'B.JPG'])
+  })
+
+  it('names the assigned deployment to the presign, so an archived project is refused first (#657)', async () => {
+    const d = deps('s3')
+    const fd = form()
+    fd.append('assigned_deployment_id', 'dep-1')
+    const out = await prepareUpload('/api/exif/parse', fd, d)
+    expect(vi.mocked(d.presign).mock.calls[0][2]).toBe('dep-1')
+    expect(out.get('assigned_deployment_id')).toBe('dep-1')
+    await prepareUpload('/api/exif/parse', form(), d)
+    expect(vi.mocked(d.presign).mock.calls[1][2]).toBeUndefined()
   })
 
   it('sends every file, never more than four at once', async () => {

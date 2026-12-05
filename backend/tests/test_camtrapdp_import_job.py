@@ -176,7 +176,6 @@ def importing(monkeypatch, local_store, jobs):
     archive = _Archive()
     monkeypatch.setattr(camtrapdp_import, "create_service_client", lambda: db)
     monkeypatch.setattr(object_store, "archive_service", lambda: archive)
-    monkeypatch.setattr(settings, "ARCHIVE_BACKEND", "s3")
     monkeypatch.setattr(settings, "S3_BUCKET", "bucket")
     monkeypatch.setattr("app.jobs.definitions.build_pipeline_steps", lambda: [])
     inat = AsyncMock(return_value={"scientific_name": "Rattus rattus", "inat_taxon_id": 44576})
@@ -202,8 +201,8 @@ async def test_a_package_of_a_few_hundred_photos_completes_with_its_counts(impor
     assert job is not None and job.status == JobStatus.COMPLETED and job.progress == 1.0
     result = job.result or {}
     assert (result["deployments_imported"], result["media_imported"], result["observations_imported"]) == (1, 305, 305)
-    assert result["project_name"] == "Test package" and result["warnings"] == [] and "pending_drive_uploads" not in result
-    assert result["drive_uploads"] == {"uploaded": 300, "skipped": 0, "failed": 0}
+    assert result["project_name"] == "Test package" and result["warnings"] == [] and "pending_archive" not in result
+    assert result["archive"] == {"uploaded": 300, "skipped": 0, "failed": 0}
     assert "305 photos" in (job.message or "")
     # The 300 images in the ZIP point at their archived copies; the 5 public URLs stay as they were.
     paths = [m["file_path"] for m in importing.db.rows("media")]
@@ -417,8 +416,8 @@ def test_a_caller_without_an_organisation_gets_403(api, local_store, monkeypatch
 
 
 def test_no_object_store_answers_503(api, monkeypatch):
-    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "azure")
-    monkeypatch.setattr(settings, "AZURE_STORAGE_CONNECTION_STRING", "")
+    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "s3")
+    monkeypatch.setattr(settings, "S3_BUCKET", "")
     assert _post(api, files={"file": ("pkg.zip", b"x", "application/zip")}).status_code == 503
 
 
@@ -456,16 +455,13 @@ async def test_on_lambda_the_job_goes_to_the_cpu_function(monkeypatch):
         ("export_camtrapdp_originals_job", (JOB, {"project_id": "p"}, {"user_token": "t"})),
     ],
 )
-async def test_on_azure_the_camtrapdp_jobs_stay_in_the_api_process(monkeypatch, name, args):
-    """Never on the ARQ GPU worker, which would scale a T4 from zero for work with no model in it."""
-    import arq
+async def test_on_aws_the_camtrapdp_jobs_go_to_the_cpu_function(monkeypatch, name, args):
+    """Never to the REANNZ batch, which would wait hours for a GPU for work with no model in it."""
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
+    monkeypatch.setattr(settings, "CPU_FUNCTION_NAME", "ww-dev-cpu")
+    invoke = AsyncMock()
+    monkeypatch.setattr(lambda_invoke, "invoke_job", invoke)
 
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://localhost:6379")
-    pool = AsyncMock()
-    monkeypatch.setattr(arq, "create_pool", pool)
-    ran = []
-    monkeypatch.setattr("app.jobs.runner.enqueue_local_job", lambda coro: ran.append(coro.close()))
-
-    assert await dispatch.enqueue_job(name, *args) == "local"
-    assert len(ran) == 1
-    pool.assert_not_awaited()
+    assert name not in dispatch.BATCH_JOBS
+    assert await dispatch.enqueue_job(name, *args) == "lambda"
+    invoke.assert_awaited_once_with(name, args, {})

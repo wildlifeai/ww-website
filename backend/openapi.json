@@ -398,6 +398,11 @@
       },
       "Body_parse_exif_api_exif_parse_post": {
         "properties": {
+          "archive": {
+            "default": false,
+            "title": "Archive",
+            "type": "boolean"
+          },
           "assigned_deployment_id": {
             "anyOf": [
               {
@@ -468,16 +473,10 @@
             "type": "boolean"
           },
           "upload_to_drive": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
             "default": false,
-            "title": "Upload To Drive"
+            "deprecated": true,
+            "title": "Upload To Drive",
+            "type": "boolean"
           }
         },
         "title": "Body_parse_exif_api_exif_parse_post",
@@ -1171,6 +1170,15 @@
             "title": "Deployment Ids",
             "type": "array"
           },
+          "media_ids": {
+            "description": "The photos to place, the grid's page: media_clusters and outlier_media_ids cover these only (#474)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Media Ids",
+            "type": "array"
+          },
           "min_confidence": {
             "default": 0.0,
             "description": "Minimum cluster_confidence to include an image",
@@ -1508,6 +1516,18 @@
       },
       "PresignRequest": {
         "properties": {
+          "deployment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deployment the files are assigned to, if any (`assigned_deployment_id`).",
+            "title": "Deployment Id"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/PresignFile"
@@ -2330,7 +2350,7 @@
     },
     "/api/brain/clusters/multi": {
       "post": {
-        "description": "Aggregate clusters across multiple deployments.\n\nReturns clusters from each deployment's latest completed embedding run,\ngrouped by model variant (ViT-H vs ViT-S are separate vector spaces).\nOptionally filters member media by cluster_confidence >= min_confidence.\nOn Lambda, a selection over ``MULTI_CLUSTER_MAX_PHOTOS`` photos answers ``TOO_MANY_PHOTOS``.",
+        "description": "Aggregate clusters across multiple deployments.\n\nReturns clusters from each deployment's latest completed embedding run,\ngrouped by model variant (ViT-H vs ViT-S are separate vector spaces), and where each of\n``media_ids``, the grid's page, sits: its cluster, or among the outliers. The answer grows\nwith the page, not with the deployments (#474). Optionally filters member media by\ncluster_confidence >= min_confidence.",
         "operationId": "multi_clusters_api_brain_clusters_multi_post",
         "parameters": [
           {
@@ -2491,7 +2511,7 @@
     },
     "/api/brain/clusters/{deployment_id}": {
       "get": {
-        "description": "List HDBSCAN clusters for the deployment's latest embedding run.",
+        "description": "List HDBSCAN clusters for the deployment's latest embedding run.\n\nWith no run yet, ``photos`` and ``crops`` count the deployment's live photos and those with an\nanimal crop, so the Clusters page can say why there are no groups (#652); both are null once\nit has a run.",
         "operationId": "list_clusters_api_brain_clusters__deployment_id__get",
         "parameters": [
           {
@@ -2666,7 +2686,7 @@
     },
     "/api/brain/embed/{deployment_id}": {
       "post": {
-        "description": "Embed + cluster a deployment: enqueues a GPU job.",
+        "description": "Embed + cluster a deployment: enqueues a GPU job. ``409 PROJECT_ARCHIVED`` in an archived project.",
         "operationId": "embed_deployment_api_brain_embed__deployment_id__post",
         "parameters": [
           {
@@ -2891,7 +2911,7 @@
     },
     "/api/brain/reprocess/deployment/{deployment_id}": {
       "post": {
-        "description": "Supersede current runs and re-embed a deployment (new embedding_run).",
+        "description": "Supersede current runs and re-embed a deployment (new embedding_run). ``409 PROJECT_ARCHIVED`` in an archived project.",
         "operationId": "reprocess_deployment_endpoint_api_brain_reprocess_deployment__deployment_id__post",
         "parameters": [
           {
@@ -2958,7 +2978,7 @@
     },
     "/api/brain/reprocess/project/{project_id}": {
       "post": {
-        "description": "Reprocess all deployments in a project.",
+        "description": "Reprocess all deployments in a project. ``409 PROJECT_ARCHIVED`` when it is archived.",
         "operationId": "reprocess_project_endpoint_api_brain_reprocess_project__project_id__post",
         "parameters": [
           {
@@ -3742,7 +3762,7 @@
     },
     "/api/exif/parse": {
       "post": {
-        "description": "Parse EXIF metadata from one or more uploaded JPEG files.\n\nOptionally uploads images to Supabase Storage and enqueues the\nasync job that archives the originals (S3 on AWS, Google Drive locally).\n\nForm fields\n-----------\nfiles : List[UploadFile]\n    JPEG image files to analyse.\npaths : List[str], optional\n    Relative paths from folder upload (e.g. ``MEDIA/655BC4E5/IMAGES.000/file.JPG``).\n    Used to extract deployment IDs from the SD card folder hierarchy.\nproject_id : str, optional\n    User-selected project ID for Drive folder organisation.\ndeployment_id : str, optional\n    User-selected deployment ID for Drive subfolder organisation.\nupload_to_drive : bool, optional\n    Whether to enqueue the archive job (default ``False``).\nrun_ai : bool, optional\n    Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).\n    ``False`` uploads/archives only \u2014 no SpeciesNet/embedding.",
+        "description": "Parse EXIF metadata from one or more uploaded JPEG files.\n\nOptionally uploads images to Supabase Storage and enqueues the\nasync job that archives the originals to S3 (when ``S3_BUCKET`` is set).\n\nForm fields\n-----------\nfiles : List[UploadFile]\n    JPEG image files to analyse.\npaths : List[str], optional\n    Relative paths from folder upload (e.g. ``MEDIA/655BC4E5/IMAGES.000/file.JPG``).\n    Used to extract deployment IDs from the SD card folder hierarchy.\nproject_id : str, optional\n    User-selected project ID the photos belong to.\ndeployment_id : str, optional\n    User-selected deployment ID the photos belong to.\narchive : bool, optional\n    Whether to store the photos: enqueue the upload job, which archives the originals\n    (default ``False``). ``upload_to_drive`` is its old name, accepted for one release.\nrun_ai : bool, optional\n    Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).\n    ``False`` uploads/archives only \u2014 no SpeciesNet/embedding.",
         "operationId": "parse_exif_api_exif_parse_post",
         "parameters": [
           {
@@ -5266,7 +5286,7 @@
     },
     "/api/media/run-selected": {
       "post": {
-        "description": "Queue an AI run on the selected photos and answer with its job.\n\nThe photos may span deployments: one ``ai_run`` job covers them all and runs the steps on\nthose photos only. Photos in projects the caller cannot change are left out (``403`` when\nthat is all of them). ``PIPELINE_BUSY`` while an AI job is queued or running on any of their\ndeployments. On AWS the job waits for the next REANNZ GPU batch.",
+        "description": "Queue an AI run on the selected photos and answer with its job.\n\nThe photos may span deployments: one ``ai_run`` job covers them all and runs the steps on\nthose photos only. Photos in projects the caller cannot change are left out (``403`` when\nthat is all of them). ``PIPELINE_BUSY`` while an AI job is queued or running on any of their\ndeployments. On AWS the job waits for the next REANNZ GPU batch. ``409 PROJECT_ARCHIVED`` when\nany of the photos is in an archived project.",
         "operationId": "run_pipeline_selected_api_media_run_selected_post",
         "parameters": [
           {
@@ -6091,7 +6111,7 @@
     },
     "/api/pipeline/run": {
       "post": {
-        "description": "Queue an AI inference pipeline run on a deployment and answer with its job.\n\nThe job runs the given steps (e.g. media prep, SpeciesNet) on the deployment's media\nand writes observations with source_type='ai'; follow it with ``GET /api/jobs/{id}``.\nOn AWS it waits for the next REANNZ GPU batch.\n\nRequires authentication.",
+        "description": "Queue an AI inference pipeline run on a deployment and answer with its job.\n\nThe job runs the given steps (e.g. media prep, SpeciesNet) on the deployment's media\nand writes observations with source_type='ai'; follow it with ``GET /api/jobs/{id}``.\nOn AWS it waits for the next REANNZ GPU batch. ``409 PROJECT_ARCHIVED`` in an archived project.\n\nRequires authentication.",
         "operationId": "run_inference_pipeline_api_pipeline_run_post",
         "parameters": [
           {
@@ -6592,7 +6612,7 @@
     },
     "/api/uploads/presign": {
       "post": {
-        "description": "One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.",
+        "description": "One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.\n\n``409 PROJECT_ARCHIVED`` when ``deployment_id`` is in an archived project.",
         "operationId": "presign_api_uploads_presign_post",
         "parameters": [
           {

@@ -3,8 +3,8 @@
 """The CamtrapDP export with the original photos (#328): domain, job, routes and the signed link (#462).
 
 Fakes stand in for ww-backend's export-camtrap-dp (a metadata ZIP shaped like its package.ts
-output), for Drive (a fetch function) and for Azure Blob Storage. S3 is a real boto3 client with
-dummy credentials: presigning is offline.
+output), for the archive (a fetch function) and for the object store's export calls. S3 is a real boto3
+client with dummy credentials: presigning is offline.
 """
 
 import csv
@@ -66,7 +66,7 @@ def _metadata_zip(path: Path, rows: list[dict], description: str = "Project note
     return path
 
 
-def _originals(rows, prefix="gdrive://"):
+def _originals(rows, prefix="https://example.org/"):
     return {r["mediaID"]: export.Original(f"{prefix}{r['mediaID']}", 10, r["deploymentID"]) for r in rows}
 
 
@@ -133,7 +133,7 @@ async def test_every_original_lands_at_its_media_csv_path(tmp_path):
     with zipfile.ZipFile(tmp_path / "out.zip") as out:
         media_csv = list(csv.DictReader(io.StringIO(out.read("media.csv").decode())))
         for row in media_csv:
-            assert out.read(row["filePath"]) == f"JPEG:gdrive://{row['mediaID']}".encode()
+            assert out.read(row["filePath"]) == f"JPEG:https://example.org/{row['mediaID']}".encode()
             assert out.getinfo(row["filePath"]).compress_type == zipfile.ZIP_STORED
         # The metadata is the function's, unchanged: filePublic included.
         for name in ("media.csv", "deployments.csv", "observations.csv"):
@@ -144,7 +144,7 @@ async def test_every_original_lands_at_its_media_csv_path(tmp_path):
     assert (result.photos, result.written, result.missing) == (3, 3, [])
     assert progress[-1] == (3, 3, 0)
     # Each original is read as part of its own media row.
-    assert drive.rows == {f"gdrive://{r['mediaID']}": MediaRef(r["mediaID"], r["deploymentID"]) for r in rows}
+    assert drive.rows == {f"https://example.org/{r['mediaID']}": MediaRef(r["mediaID"], r["deploymentID"]) for r in rows}
 
 
 async def test_missing_originals_are_retried_reported_and_not_fatal(tmp_path):
@@ -155,14 +155,14 @@ async def test_missing_originals_are_retried_reported_and_not_fatal(tmp_path):
     originals = _originals(rows)
     originals[_mid(3)] = export.Original("media/IMG_3.JPG")  # imported without its file: never fetched
     del originals[_mid(4)]  # deleted since the function ran
-    drive = FakeDrive(fail={f"gdrive://{_mid(1)}": 2, f"gdrive://{_mid(2)}": None})
+    drive = FakeDrive(fail={f"https://example.org/{_mid(1)}": 2, f"https://example.org/{_mid(2)}": None})
 
     result = await export.write_package(
         meta_path, tmp_path / "out.zip", photos, originals, fetch=drive, max_bytes=10**9, missing=[("bad-id", "unexpected filePath")], backoff_s=0
     )
 
-    assert drive.calls.count(f"gdrive://{_mid(1)}") == 3  # two failures, then it reads
-    assert drive.calls.count(f"gdrive://{_mid(2)}") == export.FETCH_ATTEMPTS
+    assert drive.calls.count(f"https://example.org/{_mid(1)}") == 3  # two failures, then it reads
+    assert drive.calls.count(f"https://example.org/{_mid(2)}") == export.FETCH_ATTEMPTS
     assert "media/IMG_3.JPG" not in drive.calls
     assert result.written == 1 and result.photos == 5
     assert dict(result.missing) == {
@@ -192,14 +192,18 @@ async def test_the_cap_stops_a_package_that_outgrows_it(tmp_path):
     meta_path = _metadata_zip(tmp_path / "m.zip", rows)
     with zipfile.ZipFile(meta_path) as meta:
         photos, _ = export.read_photos(meta)
-    one = len(f"JPEG:gdrive://{_mid(1)}")
+    one = len(f"JPEG:https://example.org/{_mid(1)}")
     with pytest.raises(export.ExportTooLarge, match="Export fewer deployments"):
         await export.write_package(meta_path, tmp_path / "out.zip", photos, _originals(rows), fetch=FakeDrive(), max_bytes=one * 2, concurrency=1)
 
 
 def test_estimate_uses_recorded_sizes_and_their_average():
     photos = [export.Photo(_mid(n), DEP_A, "p") for n in range(4)]
-    originals = {_mid(0): export.Original("gdrive://a", 100), _mid(1): export.Original("gdrive://b", 300), _mid(2): export.Original("gdrive://c")}
+    originals = {
+        _mid(0): export.Original("https://example.org/a", 100),
+        _mid(1): export.Original("https://example.org/b", 300),
+        _mid(2): export.Original("https://example.org/c"),
+    }
     assert export.estimate_bytes(photos, originals) == 800
     assert export.estimate_bytes(photos[:1], {}) == export.ASSUMED_PHOTO_BYTES
     export.check_size(800, 800)
@@ -251,13 +255,15 @@ class FakeSvc:
 
 
 def test_lookup_reads_every_page():
-    db = [{"id": _mid(n), "deployment_id": DEP_A, "file_path": f"gdrive://{n}", "media_assets": {"file_size_bytes": n}} for n in range(2500)]
-    db.append({"id": _mid(9999), "deployment_id": DEP_A, "file_path": "gdrive://x", "media_assets": None})
+    db = [
+        {"id": _mid(n), "deployment_id": DEP_A, "file_path": f"https://example.org/{n}", "media_assets": {"file_size_bytes": n}} for n in range(2500)
+    ]
+    db.append({"id": _mid(9999), "deployment_id": DEP_A, "file_path": "https://example.org/x", "media_assets": None})
     photos = [export.Photo(r["id"], DEP_A, "p") for r in db]
     found = export.lookup_originals(FakeSvc(db), photos)
     assert len(found) == 2501
-    assert found[_mid(2400)] == export.Original("gdrive://2400", 2400, DEP_A)
-    assert found[_mid(9999)] == export.Original("gdrive://x", None, DEP_A)
+    assert found[_mid(2400)] == export.Original("https://example.org/2400", 2400, DEP_A)
+    assert found[_mid(9999)] == export.Original("https://example.org/x", None, DEP_A)
 
 
 # ── build_export and the function: authorisation is the function's ────────
@@ -282,7 +288,8 @@ async def test_build_export_calls_the_function_as_the_user(tmp_path, monkeypatch
     calls = []
     monkeypatch.setattr(fn, "download_package", _fake_function(rows, calls))
     monkeypatch.setattr(
-        "app.services.supabase_client.create_service_client", lambda: FakeSvc([{"id": _mid(1), "deployment_id": DEP_A, "file_path": "gdrive://1"}])
+        "app.services.supabase_client.create_service_client",
+        lambda: FakeSvc([{"id": _mid(1), "deployment_id": DEP_A, "file_path": "https://example.org/1"}]),
     )
     sel = export.ExportSelection(PROJECT, [DEP_A], "2026-01-01T00:00:00+00:00", None)
 
@@ -295,7 +302,7 @@ async def test_build_export_calls_the_function_as_the_user(tmp_path, monkeypatch
 
 
 async def test_an_export_of_s3_originals_has_every_photo_in_media(tmp_path, monkeypatch):
-    """With ARCHIVE_BACKEND=s3 (AWS) originals are s3:// keys, and each one is read into media/ (#493)."""
+    """Originals archived to S3 are s3:// keys, and each one is read into media/ (#493)."""
     rows = _media_rows([(1, DEP_A, "jpg", True), (2, DEP_A, "jpg", False), (3, DEP_A, "png", True)])
     keys = {r["mediaID"]: f"s3://ww-test-media/originals/{PROJECT}/{DEP_A}/{r['mediaID']}.jpg" for r in rows}
     monkeypatch.setattr(fn, "download_package", _fake_function(rows, []))
@@ -360,22 +367,22 @@ def job_env(tmp_path, monkeypatch):
     db = MagicMock()
     monkeypatch.setattr(store, "create_service_client", lambda: db)
     rows = _media_rows([(1, DEP_A, "jpg", True), (2, DEP_B, "jpg", False)])
-    media = [{"id": r["mediaID"], "deployment_id": r["deploymentID"], "file_path": f"gdrive://{r['mediaID']}"} for r in rows]
+    media = [{"id": r["mediaID"], "deployment_id": r["deploymentID"], "file_path": f"https://example.org/{r['mediaID']}"} for r in rows]
     svc = FakeSvc(media)
     monkeypatch.setattr("app.services.supabase_client.create_service_client", lambda: svc)
     calls = []
     monkeypatch.setattr(fn, "download_package", _fake_function(rows, calls))
-    monkeypatch.setattr(export, "_fetch_original", FakeDrive(fail={f"gdrive://{_mid(2)}": None}))
+    monkeypatch.setattr(export, "_fetch_original", FakeDrive(fail={f"https://example.org/{_mid(2)}": None}))
     monkeypatch.setattr(export, "FETCH_BACKOFF_S", 0)
-    monkeypatch.setattr("app.config.settings.AZURE_STORAGE_CONNECTION_STRING", "UseDevelopmentStorage=true")
+    monkeypatch.setattr("app.config.settings.OBJECT_STORE_BACKEND", "local")
     uploads = {}
 
-    async def upload(container, blob, local_path, content_type):
-        uploads[(container, blob, content_type)] = local_path.read_bytes()
+    async def upload(name, local_path, content_type):
+        uploads[(name, content_type)] = local_path.read_bytes()
 
-    monkeypatch.setattr("app.services.azure_storage.upload_file", upload)
+    monkeypatch.setattr("app.services.object_store.upload_export", upload)
     monkeypatch.setattr(
-        "app.services.azure_storage.read_link", lambda container, blob, ttl, name: f"https://blob/{container}/{blob}?ttl={ttl}&name={name}"
+        "app.services.object_store.export_link", lambda name, ttl, filename: f"https://store/exports/{name}?ttl={ttl}&name={filename}"
     )
     return SimpleNamespace(svc=svc, calls=calls, uploads=uploads)
 
@@ -388,11 +395,11 @@ async def test_job_packages_stores_links_and_notifies(job_env, monkeypatch):
 
     job = await store.get_job(job_id)
     assert job.status.value == "completed_with_errors"
-    assert job.result_url.startswith(f"https://blob/camtrapdp-exports/{job_id}.zip?ttl=86400&name=camtrapdp-{PROJECT}-")
+    assert job.result_url.startswith(f"https://store/exports/{job_id}.zip?ttl=86400&name=camtrapdp-{PROJECT}-")
     assert "1 of 2 photos" in job.message and "24 hours" in job.message
     assert job_env.calls[0][1] == "user-jwt"
     ((key, data),) = job_env.uploads.items()
-    assert key == ("camtrapdp-exports", f"{job_id}.zip", "application/zip")
+    assert key == (f"{job_id}.zip", "application/zip")
     with zipfile.ZipFile(io.BytesIO(data)) as out:
         assert f"media/{DEP_A}/{_mid(1)}.jpg" in out.namelist()
         assert _mid(2) in json.loads(out.read("datapackage.json"))["description"]
@@ -415,7 +422,7 @@ async def test_job_fails_with_the_functions_message(job_env, monkeypatch):
 async def test_job_fails_when_storage_refuses(job_env, monkeypatch):
     from app.jobs import definitions, store
 
-    monkeypatch.setattr("app.services.azure_storage.upload_file", AsyncMock(side_effect=OSError("connection reset")))
+    monkeypatch.setattr("app.services.object_store.upload_export", AsyncMock(side_effect=OSError("connection reset")))
     job_id = await store.create_job(user_id="user-1", kind="export")
     await definitions.export_camtrapdp_originals_job(job_id, {"project_id": PROJECT}, {"user_token": "t"})
     job = await store.get_job(job_id)
@@ -424,12 +431,12 @@ async def test_job_fails_when_storage_refuses(job_env, monkeypatch):
 
 async def test_job_fails_when_no_link_can_be_signed(job_env, monkeypatch):
     from app.jobs import definitions, store
-    from app.services.azure_storage import AzureStorageError
+    from app.services.object_store import ObjectStoreError
 
-    def no_key(*args):
-        raise AzureStorageError("The connection string has no AccountKey to sign a link with")
+    def no_link(*args):
+        raise ObjectStoreError("S3_BUCKET is not set")
 
-    monkeypatch.setattr("app.services.azure_storage.read_link", no_key)
+    monkeypatch.setattr("app.services.object_store.export_link", no_link)
     job_id = await store.create_job(user_id="user-1", kind="export")
     await definitions.export_camtrapdp_originals_job(job_id, {"project_id": PROJECT}, {"user_token": "t"})
     job = await store.get_job(job_id)
@@ -439,7 +446,8 @@ async def test_job_fails_when_no_link_can_be_signed(job_env, monkeypatch):
 async def test_job_without_storage_fails_before_reading_anything(job_env, monkeypatch):
     from app.jobs import definitions, store
 
-    monkeypatch.setattr("app.config.settings.AZURE_STORAGE_CONNECTION_STRING", "")
+    monkeypatch.setattr("app.config.settings.OBJECT_STORE_BACKEND", "s3")
+    monkeypatch.setattr("app.config.settings.S3_BUCKET", "")
     job_id = await store.create_job(user_id="user-1", kind="export")
     await definitions.export_camtrapdp_originals_job(job_id, {"project_id": PROJECT}, {"user_token": "t"})
     job = await store.get_job(job_id)
@@ -466,7 +474,7 @@ def route(monkeypatch):
     enqueue = AsyncMock(return_value="local")
     monkeypatch.setattr(exports, "enqueue_job", enqueue)
     monkeypatch.setattr(exports, "create_job", AsyncMock(return_value="job-1"))
-    monkeypatch.setattr(exports.settings, "AZURE_STORAGE_CONNECTION_STRING", "UseDevelopmentStorage=true")
+    monkeypatch.setattr(exports.settings, "OBJECT_STORE_BACKEND", "local")
     yield SimpleNamespace(module=exports, enqueue=enqueue)
     app.dependency_overrides.pop(get_current_user, None)
 
@@ -496,7 +504,8 @@ def test_route_hides_another_organisations_project(client, route, monkeypatch):
 
 def test_route_is_off_without_storage_for_its_zips(client, route, monkeypatch):
     # The website then falls back to the metadata-only package.
-    monkeypatch.setattr(route.module.settings, "AZURE_STORAGE_CONNECTION_STRING", "")
+    monkeypatch.setattr(route.module.settings, "OBJECT_STORE_BACKEND", "s3")
+    monkeypatch.setattr(route.module.settings, "S3_BUCKET", "")
     assert _post(client).json()["error"]["code"] == "FEATURE_DISABLED"
     route.enqueue.assert_not_awaited()
 
@@ -581,7 +590,7 @@ def test_a_link_never_carries_an_unsafe_file_name(name):
 
 
 def test_with_the_secret_on_s3_the_link_is_the_signed_route(signed):
-    link = export.download_link(JOB, NAME, "camtrapdp-exports", API)
+    link = export.download_link(JOB, NAME, API)
     assert link.startswith(f"{API}api/exports/camtrapdp/{JOB}/download?")
     q = _query(link)
     assert int(q["expires"]) - time.time() == pytest.approx(export.LINK_TTL_SECONDS, abs=5)
@@ -590,23 +599,24 @@ def test_with_the_secret_on_s3_the_link_is_the_signed_route(signed):
 
 def test_without_the_secret_the_link_is_todays_presigned_get(signed, monkeypatch):
     monkeypatch.setattr(signed, "EXPORT_LINK_SECRET", "")
-    link = export.download_link(JOB, NAME, "camtrapdp-exports", API)
+    link = export.download_link(JOB, NAME, API)
     assert link.startswith("https://ww-test-media.s3.ap-southeast-2.amazonaws.com/") and f"/exports/{JOB}.zip?" in link
     assert "X-Amz-Expires=86400" in link
 
 
 def test_without_the_apis_address_the_link_is_todays_presigned_get(signed):
     # A job queued before this change has no link_base.
-    assert f"/exports/{JOB}.zip?" in export.download_link(JOB, NAME, "camtrapdp-exports", "")
+    assert f"/exports/{JOB}.zip?" in export.download_link(JOB, NAME, "")
 
 
-def test_azure_keeps_its_sas_link_with_the_secret_set(monkeypatch):
+def test_the_local_backend_keeps_its_file_link_with_the_secret_set(monkeypatch, tmp_path):
     from app.config import settings
 
-    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "azure")
+    monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
+    monkeypatch.setattr(settings, "LOCAL_OBJECT_STORE_DIR", str(tmp_path))
     monkeypatch.setattr(settings, "EXPORT_LINK_SECRET", SECRET)
-    monkeypatch.setattr("app.services.azure_storage.read_link", lambda container, blob, ttl, name: f"https://blob/{container}/{blob}?ttl={ttl}")
-    assert export.download_link(JOB, NAME, "camtrapdp-exports", API) == f"https://blob/camtrapdp-exports/{JOB}.zip?ttl=86400"
+    link = export.download_link(JOB, NAME, API)
+    assert link.startswith("file:") and link.endswith(f"/exports/{JOB}.zip")
 
 
 async def test_the_job_on_s3_stores_the_signed_route(job_env, signed, monkeypatch):
@@ -676,7 +686,7 @@ def test_the_route_refuses_a_link_moved_to_another_path(client, signed):
     assert (resp.status_code, resp.json()) == (403, REFUSED)
 
 
-@pytest.mark.parametrize("backend, secret", [("s3", ""), ("azure", SECRET), ("local", SECRET)])
+@pytest.mark.parametrize("backend, secret", [("s3", ""), ("local", SECRET)])
 def test_the_route_is_not_there_without_signed_links(client, signed, monkeypatch, backend, secret):
     monkeypatch.setattr(signed, "OBJECT_STORE_BACKEND", backend)
     monkeypatch.setattr(signed, "EXPORT_LINK_SECRET", secret)

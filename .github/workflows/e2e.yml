@@ -203,7 +203,7 @@ jobs:
               echo "::notice::Dependabot run: the sign-in check is skipped by design and runs on dev after the merge, see e2e/README.md"
               exit 0
             fi
-            echo "::error::no password for the seeded account: the dev environment needs E2E_PASSWORD, or the DEMO_PASSWORD the backend deploy already uses, see e2e/README.md"
+            echo "::error::no password for the seeded account: the dev environment needs E2E_PASSWORD or DEMO_PASSWORD, see e2e/README.md"
             exit 1
           fi
 

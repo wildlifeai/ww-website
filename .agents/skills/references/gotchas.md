@@ -67,7 +67,7 @@ Supabase caps every response at 1,000 rows, and a query without `.range()` just 
 than 1,000 photos labelled only 1,000 (2026-10-21). Any backend read over a whole deployment or
 project goes through `services/db_utils.read_all`, a query ordered on a unique key and paged with
 `.range()` until a short page. A check for known keys looks up only those keys with
-`.in_()` in chunks, as the upload dedup in `jobs.definitions.existing_media_keys` does (#317).
+`.in_()` in chunks, as the upload dedup in `jobs.upload.existing_media_keys` does (#317).
 The test stand-in `tests/fake_postgrest.FakeDB` returns at most 1,000 rows a read too, so a test
 with more rows than that catches a read that does not page (25 Oct 2026).
 
@@ -146,14 +146,14 @@ with each reset; what to redo is in
 ## The shared Supabase service client is one HTTP/2 connection
 
 `create_service_client()` returns a process-wide cached client (see
-`services/supabase_client.py`). A request handler and a background job (the Drive upload job
-runs in-process on the dev image) share that connection. When the server drops it, both see
-`ConnectionTerminated` at once. On 2026-09-05 that cost an upload batch its Drive job while the
+`services/supabase_client.py`). A request handler and a background job (the upload job, which archives the
+originals, runs in-process on the dev image) share that connection. When the server drops it, both see
+`ConnectionTerminated` at once. On 2026-09-05 that cost an upload batch its upload job while the
 request still returned 200. On Lambda the server closes it while the environment sits frozen, so
 the first request after a pause fails with `Server disconnected` (AWS dev, 2026-11-20: 17 job
 status writes skipped in one upload test). Callers that can safely repeat a call catch
 `is_dropped_connection(exc)` (`services/supabase_client.py`), call `reset_service_client()` and
-retry once, as the Drive job enqueue (`routers/exif.py`), the job store's reads and writes
+retry once, as the upload job enqueue (`domain/upload_intake.py`), the job store's reads and writes
 (`jobs/store.py`) and the rendition uploads (`services/storage.py`, #641) do. Do the same for any new call that runs beside a background job or on
 Lambda, and never let a transport error surface as a silent success. A call waits up to
 postgrest's 120 s, so a stalled Supabase holds a request until API Gateway cuts it at 30 s: a caller that
@@ -167,7 +167,7 @@ asks again itself wraps its calls in `bounded_calls(seconds)` and treats `did_no
 Both Supabase projects are on the Free plan, whose upload limit is 50 MB for every bucket,
 whatever the bucket's own limit says. The CamtrapDP export stored its ZIPs there and failed
 past about 50 photos (#387). A file that can grow, like an export, goes to the object store
-instead: `services/object_store.upload_export` streams it (S3 on AWS; Azure Blob only on an Azure API, until step 8) and
+instead: `services/object_store.upload_export` streams it (S3 on AWS, a local directory otherwise) and
 `domain/camtrapdp_export.download_link` makes its read-only link.
 
 ---
@@ -284,8 +284,7 @@ folder: `originals/<project>/<deployment>/` in `S3_BUCKET`, the layout `object_s
 writes, where the project is the deployment's or one it was moved from (`deployment_moves`; a move
 leaves the files where they were). Without the row, or for any other key or bucket, the answer is
 the one for a missing original, with a `media_s3_original_refused` warning naming the photo. A new
-reader passes the row, a crop its photo's row. An Azure API reads `s3://` originals only when its
-`S3_BUCKET` names the bucket.
+reader passes the row, a crop its photo's row.
 
 ---
 
@@ -306,8 +305,8 @@ plain presigned GET and dies with the role.
 Starlette parses a form with `max_fields=1000` and `max_files=1000` and answers `400` "Too many
 fields" above either, before the route runs. Keys sent by S3 upload (`files_key`) are fields, so
 `/api/exif/parse` by key, with a `paths` field per photo and one option, stops at 499 photos under
-the Azure cap of 500 (`MAX_UPLOAD_IMAGES_PER_REQUEST`). On Lambda the cap is 25 a call
-(`LAMBDA_MAX_IMAGES_PER_REQUEST` in `routers/exif.py`, #457), and the website sends 10 a request
+the cap of 500 off Lambda (`MAX_UPLOAD_IMAGES_PER_REQUEST`). On Lambda the cap is 25 a call
+(`LAMBDA_MAX_IMAGES_PER_REQUEST` in `domain/upload_intake.py`, #457), and the website sends 10 a request
 (checked 22 Nov 2026). Size a key endpoint's cap by its fields, not its photos.
 
 ---

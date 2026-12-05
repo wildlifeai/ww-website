@@ -1,7 +1,7 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The iNaturalist sync as a job (#455): the route answers with a job id, and the job runs on the
-cpu function on AWS and in the API process on Azure, carrying the user's id and no token."""
+cpu function on AWS and in the API process locally, carrying the user's id and no token."""
 
 from __future__ import annotations
 
@@ -70,10 +70,8 @@ async def test_on_lambda_the_sync_job_goes_to_the_cpu_function_with_no_token(mon
     assert local == []
 
 
-async def test_on_azure_the_sync_job_stays_in_the_api_process_even_with_redis(monkeypatch):
-    """Not the GPU worker: a sync should not cold-start a T4."""
+async def test_locally_the_sync_job_runs_in_the_api_process(monkeypatch):
     monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
-    monkeypatch.setattr(settings, "REDIS_URL", "redis://localhost:6379")
     ran = []
     monkeypatch.setattr("app.jobs.runner.enqueue_local_job", lambda coro: ran.append(coro.close()))
     assert await dispatch.enqueue_job("sync_inat_job", JOB, "u1") == "local"

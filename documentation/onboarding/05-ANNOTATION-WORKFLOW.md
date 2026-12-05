@@ -21,9 +21,9 @@ iNaturalist, groups, viewer) and the components `components/data/Grid*.tsx`.
 
 Annotations ribbon, in tab order: a **Review** tab, open first (with the active-learning flag on,
 an *Order* choice, *Needs review first*; the Wildlife Brain's *Review clusters* and *UMAP* for the
-one deployment in view once it has an embedding run, *Run Wildlife Brain* before, and a hint to
+one deployment in view once it has an embedding run, a *No groups yet* link to why before, and a hint to
 pick one deployment otherwise), a **Filter** tab (Deployment, Species, and an *Advanced filters*
-dialog for status, type, annotator, AI model, sex, life stage, date range and time of day, applied
+dialog for status, type, annotator, AI model, person result, sex, life stage, date range and time of day, applied
 on *Apply*) and a **Group** tab (Group by, Collapse all). The menu bar's status slot holds the pager ("1–100 of N"
 with Prev and Next), the Photo / Labels toggle, the thumbnail size and *All on page*. Insights uses its four sub-tabs (Projects · Deployments · Map · Reports) as the menu bar.
 
@@ -39,6 +39,9 @@ query by the photo's active-learning score on `media_embeddings`, highest first,
 score last, then newest first (`gridSortPlan`, #337). *Time of day* reads `media.local_hour`, the
 capture hour in the deployment's zone (UTC when it has none) that ww-backend keeps (#335): day is
 06:00 to 18:00 (`DAY_START_HOUR` in `lib/time.ts`), and a photo with no capture time is neither.
+*Person result*, which AI says person (#622), opens a cell of the Camera AI and Cloud AI table on Insights >
+Reports, by the table's own rules (`lib/personAgreement.ts`); the table links to it with
+`?person=both|camera|cloud|neither`.
 Groups split the page: a grouping is offered only when it splits the page's photos into at least
 two groups (no *Sex* when no photo has one, no *Project* with one project), grouping by deployment
 for 2 to 12 deployments and by cluster for one (`lib/gridGrouping.ts`), and grouping is not
@@ -60,7 +63,7 @@ with such cards (#208). The grid also
 starts that backfill by itself, once per deployment per browser session, the first time it shows a
 deployment's **No thumbnail** card, so a deployment whose thumbnails cannot be made does not loop
 (`hooks/useAutoRetryThumbnails.ts`, #175). Either way at most two backfills start at a time, the
-rest queued (`THUMBNAIL_RETRY_CONCURRENCY`). A photo with no rendition and a Google Drive original
+rest queued (`THUMBNAIL_RETRY_CONCURRENCY`). A photo with no rendition and a private `s3://` original
 has nothing an `<img>` can load, since `/api/media/{id}/image` needs a Bearer header, so the grid
 and the viewer never request it (`lib/mediaImageUrl.ts`, #300). The viewer shows the same states
 as the card, **Processing…** or **No preview yet** with Retry, and its filmstrip a plain tile. Both

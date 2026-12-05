@@ -20,7 +20,8 @@ from typing import Optional
 import structlog
 from postgrest import CountMethod
 
-from app.services.db_utils import rows_of
+from app.domain.project_archive import is_archived_row
+from app.services.db_utils import read_all, rows_of
 
 logger = structlog.get_logger()
 
@@ -127,8 +128,8 @@ async def project_deployment_ids(project_id: str) -> list[str]:
     svc = create_service_client()
 
     def _deps():
-        resp = svc.table("deployments").select("id").eq("project_id", project_id).is_("deleted_at", "null").execute()
-        return [d["id"] for d in rows_of(resp)]
+        rows = read_all(lambda: svc.table("deployments").select("id").eq("project_id", project_id).is_("deleted_at", "null").order("id"))
+        return [d["id"] for d in rows]
 
     return await asyncio.to_thread(_deps)
 
@@ -140,8 +141,7 @@ async def live_deployment_ids() -> list[str]:
     svc = create_service_client()
 
     def _deps():
-        resp = svc.table("deployments").select("id").is_("deleted_at", "null").execute()
-        return [d["id"] for d in rows_of(resp)]
+        return [d["id"] for d in read_all(lambda: svc.table("deployments").select("id").is_("deleted_at", "null").order("id"))]
 
     return await asyncio.to_thread(_deps)
 
@@ -183,6 +183,54 @@ async def reprocess_all(model_name: Optional[str] = None, dry_run: bool = True, 
     return {"dry_run": False, "deployments": len(deployment_ids), **estimate_embedding_cost(total)}
 
 
+# ── Groups without asking (#652) ─────────────────────────────────────
+
+
+def _live_media(svc, columns: str, deployment_id: str):
+    return svc.table("media").select(columns, count=CountMethod.exact).eq("deployment_id", deployment_id).is_("deleted_at", "null")
+
+
+def count_crops(svc, deployment_id: str) -> int:
+    """The deployment's live photos with an animal crop: the photos its grouping embeds. Blocking."""
+    query = _live_media(svc, "id, media_assets!inner(animal_crop_url)", deployment_id).not_.is_("media_assets.animal_crop_url", "null")
+    return query.limit(1).execute().count or 0
+
+
+def photos_and_crops(svc, deployment_id: str) -> tuple[int, int]:
+    """A deployment's live photos, and those with an animal crop, for the Clusters page of a
+    deployment with no groups yet. Blocking."""
+    photos = _live_media(svc, "id", deployment_id).limit(1).execute().count or 0
+    return photos, count_crops(svc, deployment_id) if photos else 0
+
+
+def ungrouped_deployments(svc, max_crops: int) -> list[tuple[str, int]]:
+    """The deployments the nightly fill-in groups, with their crops: live, in a project that is not
+    archived (#657), with animal crops, no complete embedding run and no queued or processing job of
+    any kind on them, oldest first, while their crops stay within ``max_crops``. The first goes
+    however many it has. Blocking."""
+    from app.schemas.job import JobStatus
+
+    active = svc.table("api_jobs").select("job_data").in_("status", [JobStatus.QUEUED.value, JobStatus.PROCESSING.value]).execute()
+    busy = {dep for row in rows_of(active) for dep in (row.get("job_data") or {}).get("deployment_ids") or []}
+    runs = read_all(lambda: svc.table("embedding_runs").select("id, deployment_id").eq("status", "complete").order("id"))
+    grouped = {r["deployment_id"] for r in runs}
+    deployments = read_all(
+        lambda: svc.table("deployments").select("id, projects(is_archived)").is_("deleted_at", "null").order("created_at").order("id")
+    )
+    chosen: list[tuple[str, int]] = []
+    total = 0
+    live = (d["id"] for d in deployments if not is_archived_row(d.get("projects")))
+    for dep in (d for d in live if d not in grouped and d not in busy):
+        crops = count_crops(svc, dep)
+        if not crops:
+            continue
+        if chosen and total + crops > max_crops:
+            break
+        chosen.append((dep, crops))
+        total += crops
+    return chosen
+
+
 # ── Comparison ───────────────────────────────────────────────────────
 
 
@@ -192,10 +240,14 @@ async def compare_runs(run_a: str, run_b: str) -> dict:
     svc = create_service_client()
 
     def _fetch(run_id):
-        resp = (
-            svc.table("cluster_assignments").select("cluster_id, taxon_id, image_count, is_outlier_cluster").eq("embedding_run_id", run_id).execute()
+        return read_all(
+            lambda: (
+                svc.table("cluster_assignments")
+                .select("cluster_id, taxon_id, image_count, is_outlier_cluster")
+                .eq("embedding_run_id", run_id)
+                .order("id")
+            )
         )
-        return rows_of(resp)
 
     rows_a = await asyncio.to_thread(_fetch, run_a)
     rows_b = await asyncio.to_thread(_fetch, run_b)

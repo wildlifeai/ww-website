@@ -13,14 +13,8 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       # Security
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://wildlifewatcher.ai,http://localhost:5173}
-      # Azure Storage
-      - AZURE_STORAGE_CONNECTION_STRING=${AZURE_STORAGE_CONNECTION_STRING:-}
-      - AZURE_STORAGE_CONTAINER_NAME=${AZURE_STORAGE_CONTAINER_NAME:-wildlife-watcher-uploads}
-      # Google Drive
-      - GOOGLE_DRIVE_ENABLED=${GOOGLE_DRIVE_ENABLED:-false}
-      - GOOGLE_DRIVE_FOLDER_ID=${GOOGLE_DRIVE_FOLDER_ID:-}
-      - GOOGLE_SERVICE_ACCOUNT_JSON=${GOOGLE_SERVICE_ACCOUNT_JSON:-}
-      - GOOGLE_DRIVE_MAX_FILE_SIZE_MB=${GOOGLE_DRIVE_MAX_FILE_SIZE_MB:-50}
+      # The largest photo an upload archives, in MB
+      - UPLOAD_MAX_FILE_SIZE_MB=${UPLOAD_MAX_FILE_SIZE_MB:-50}
       # BMP ingest (raw device frames → JPEG in-pipeline); on for the quality trial
       - FF_BMP_INGEST_ENABLED=${FF_BMP_INGEST_ENABLED:-true}
       - BMP_JPEG_QUALITY=${BMP_JPEG_QUALITY:-90}
@@ -28,13 +22,19 @@ services:
       - INAT_TOKEN_KEY=${INAT_TOKEN_KEY:-}
       - INAT_CLIENT_ID=${INAT_CLIENT_ID:-}
       - INAT_CLIENT_SECRET=${INAT_CLIENT_SECRET:-}
-      # AWS + REANNZ batch (2026-10_aws-reannz-migration); the defaults are today's path.
-      - OBJECT_STORE_BACKEND=${OBJECT_STORE_BACKEND:-azure}
+      # AWS + REANNZ batch (2026-10_aws-reannz-migration). The object store is a directory in
+      # the container (local). Originals are archived to S3 whenever S3_BUCKET is set, and S3_*
+      # are not passed, so a compose stack has no archive: an upload is parsed, then
+      # answers upload_job "server_disabled" and stores nothing. To keep originals, list
+      # S3_BUCKET, S3_REGION and AWS credentials here.
+      - OBJECT_STORE_BACKEND=${OBJECT_STORE_BACKEND:-local}
       - LOCAL_OBJECT_STORE_DIR=${LOCAL_OBJECT_STORE_DIR:-}
       - WORKER_BACKEND=${WORKER_BACKEND:-local}
       - WORKER_TOKEN_SHA256=${WORKER_TOKEN_SHA256:-}
       - INAT_REDIRECT_URI=${INAT_REDIRECT_URI:-http://localhost:8000/api/inat/callback}
-      # Feature Flags
+      # Feature flags. The api gets only what this list names, so every FF_ setting in
+      # backend/app/config.py is here, as FF_X=${FF_X:-default}, or .env cannot change it
+      # (backend/tests/test_compose_flags.py).
       - FF_INAT_ENABLED=${FF_INAT_ENABLED:-false}
       - FF_PUBLIC_API_ENABLED=${FF_PUBLIC_API_ENABLED:-false}
       - PUBLIC_API_RATE_LIMIT_PER_MINUTE=${PUBLIC_API_RATE_LIMIT_PER_MINUTE:-60}
@@ -48,14 +48,17 @@ services:
       # Observability
       - SENTRY_DSN=${SENTRY_DSN:-}
       - LOG_LEVEL=${LOG_LEVEL:-info}
-      # Redis (future)
-      - REDIS_URL=${REDIS_URL:-}
       # Wildlife Brain (vectors → Supabase pgvector) / Media Registry
       - FF_SPECIESNET_ENABLED=${FF_SPECIESNET_ENABLED:-false}
       - FF_BIOCLIP_ENABLED=${FF_BIOCLIP_ENABLED:-false}
       - BIOCLIP_DEVICE=${BIOCLIP_DEVICE:-cpu}
-      # Species Brain training (Annotations → Actions → Create species ID model). The job
-      # runs on the worker when REDIS_URL is set, so the worker carries the same values.
+      - FF_PER_CROP_CLASSIFY_ENABLED=${FF_PER_CROP_CLASSIFY_ENABLED:-false}
+      - FF_MOTION_ROI_FALLBACK_ENABLED=${FF_MOTION_ROI_FALLBACK_ENABLED:-false}
+      - FF_EVIDENCE_FUSION_ENABLED=${FF_EVIDENCE_FUSION_ENABLED:-false}
+      # Gemini presence does nothing without its key
+      - FF_GEMINI_PRESENCE_ENABLED=${FF_GEMINI_PRESENCE_ENABLED:-false}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      # Species Brain training (Annotations → Actions → Create species ID model).
       - FF_MODEL_TRAINING_ENABLED=${FF_MODEL_TRAINING_ENABLED:-false}
       - EDGE_IMPULSE_API_KEY=${EDGE_IMPULSE_API_KEY:-}
       - EDGE_IMPULSE_PROJECT_ID=${EDGE_IMPULSE_PROJECT_ID:-0}
@@ -68,48 +71,6 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-    restart: unless-stopped
-
-  # --- Redis (queue for GPU offload; only the 'gpu' profile uses it) ---
-  redis:
-    image: redis:7-alpine
-    profiles: ["gpu"]
-    restart: unless-stopped
-
-  # --- Embedding worker (DINOv3 / SpeciesNet on GPU) ---
-  # Opt-in:  docker compose --profile gpu up
-  # The default stack runs jobs in-process in the API; activating this worker also
-  # requires REDIS_URL + switching enqueue to ARQ (see backend/app/jobs/worker.py).
-  embedding-worker:
-    build:
-      context: ./backend
-      target: worker
-    profiles: ["gpu"]
-    environment:
-      - SUPABASE_URL=${SUPABASE_URL}
-      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
-      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379}
-      - SUPABASE_MEDIA_BUCKET=${SUPABASE_MEDIA_BUCKET:-media-renditions}
-      # A Brain run here queues its projects' label checks (#448).
-      - FF_LABEL_CHECKS_ENABLED=${FF_LABEL_CHECKS_ENABLED:-false}
-      - HF_TOKEN=${HF_TOKEN:-}
-      - EMBEDDING_DEFAULT_MODEL=${EMBEDDING_DEFAULT_MODEL:-dinov3-vith}
-      - EMBEDDING_DEVICE=${EMBEDDING_DEVICE:-cuda}
-      - EMBEDDING_BATCH_SIZE=${EMBEDDING_BATCH_SIZE:-32}
-      - FF_MODEL_TRAINING_ENABLED=${FF_MODEL_TRAINING_ENABLED:-false}
-      - EDGE_IMPULSE_API_KEY=${EDGE_IMPULSE_API_KEY:-}
-      - EDGE_IMPULSE_PROJECT_ID=${EDGE_IMPULSE_PROJECT_ID:-0}
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-    depends_on:
-      - redis
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
     restart: unless-stopped
 
   # --- The REANNZ batch job, run here against this API (jobs/batch_infer.py) ---

@@ -160,7 +160,7 @@ export function buildSessions(
 /**
  * Indices of files that resolve to no deployment the user can see, from their
  * EXIF id (exact) or their card folder (prefix). These are the ones the backend
- * would silently drop, because the drive-upload job only stores files that carry
+ * would silently drop, because the upload job only stores files that carry
  * a deployment_id, so they are exactly the set triage has to resolve.
  *
  * The EXIF id wins, so a frame whose folder prefix matches nothing is still

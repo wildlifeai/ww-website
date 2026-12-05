@@ -1,16 +1,11 @@
 # Spec — ARQ GPU Worker infrastructure (Wildlife Watcher AI pipeline)
 
-> **Status:** ✅ **Shipped**, dev 2026-07-03 and production 2026-07-26 (`ww-embedding-worker`); retained
-> as the original **design spec / history**, not as an operating procedure. The AWS migration retires
-> it at its step 8 ([2026-10_aws-reannz-migration](2026-10_aws-reannz-migration/README.md)). The dev worker `ww-embedding-worker-dev` ran on a **serverless T4 GPU** until its deletion on 2026-11-27 ([#538](https://github.com/wildlifeai/ww-website/pull/538))
-> (`gpu-t4` = `Consumption-GPU-NC8as-T4` profile on `ww-env`, `cuda`, scale-to-zero).
->
-> **Read the live docs first — parts of this spec were overridden during the build** (§3 Redis and §7
-> scale rule in particular; see the note at the end). What actually exists:
-> [cloud-infrastructure.md](../resources/cloud-infrastructure.md) · how to stand up prod:
-> [prod-worker-provisioning-runbook.md](../resources/prod-worker-provisioning-runbook.md).
-> All `--resource-group WW-Website` commands below are **stale** — everything now lives in `WW-AE`
-> (`australiaeast`); the old RG was deleted 2026-06-30.
+> **Status:** 🕰️ Historical snapshot, archived 2026-12-05. Shipped on dev 2026-07-03 and production
+> 2026-07-26 as the ARQ worker `ww-embedding-worker`; the AWS migration replaced it with batches on
+> the REANNZ cluster ([2026-10_aws-reannz-migration](../2026-10_aws-reannz-migration/README.md)), and
+> [#564](https://github.com/wildlifeai/ww-website/issues/564) removed its code. Parts were overridden
+> during the build (§3 Redis and §7 scale rule, see the note at the end). Below is the spec as written,
+> kept for the why.
 
 **Goal:** stand up the **ARQ GPU worker** that runs the heavy ML pipeline (SpeciesNet detect, BioCLIP
 classify, DINOv3 embeddings) off the lean API. This is the **infrastructure prerequisite** for (a)
@@ -27,7 +22,7 @@ What's missing is **infra + config**, not implementation:
 |-------|--------------|-----------|
 | `dispatch.enqueue_job` routes ARQ vs in-process on `REDIS_URL` | ✅ [dispatch.py](../../backend/app/jobs/dispatch.py) | provision Redis, set `REDIS_URL` |
 | `worker` Dockerfile target (heavy ML, `CMD ["arq", …]`) | ✅ [Dockerfile](../../backend/Dockerfile) — **never built/deployed** | build `--target worker`, push, deploy |
-| ARQ registration + KEDA pending-list marker | ✅ [worker.py](../../backend/app/jobs/worker.py) (`ww:gpu:pending` LPUSH/LREM) | wire the KEDA scale rule |
+| ARQ registration + KEDA pending-list marker | ✅ `jobs/worker.py`, removed in #564 (`ww:gpu:pending` LPUSH/LREM) | wire the KEDA scale rule |
 | Redis broker | ❌ `REDIS_URL` unset on dev → in-process fallback | Azure Cache for Redis (Basic C0) |
 | GPU compute | ❌ no worker app exists | ACA GPU workload profile, scale-to-zero |
 | Vector store (DINOv3 vectors) | ❌ "NOT yet in cloud" — code targets Qdrant at a Docker address | **pgvector** in Supabase (chosen, §4); Qdrant = scale-up |
@@ -39,7 +34,7 @@ queue but never run — so **Redis + worker must land together** (see [Rollout](
 
 ## 1. Build + push the worker image
 
-Mirror the api tag scheme in [deploy-backend.yml](../../.github/workflows/deploy-backend.yml)
+Mirror the api tag scheme in `deploy-backend.yml` (removed in #564)
 (`dev` branch → `dev-latest` + `<sha>`; `main` → `latest` + `<sha>`), but to a **separate repository**
 `ww-backend-worker` so the api and worker images version independently:
 
@@ -187,7 +182,7 @@ api and worker so endpoint gating and execution agree.
 ## 6. CI/CD
 
 Add a **worker build/deploy step**. Cleanest as a parallel job in
-[deploy-backend.yml](../../.github/workflows/deploy-backend.yml) (shares the ACR login + env scoping)
+`deploy-backend.yml` (removed in #564) (shares the ACR login + env scoping)
 or a sibling `deploy-worker.yml` triggered on the same `dev`/`main` pushes (+ `workflow_dispatch`).
 Mirror the api environment scoping and tag scheme:
 
@@ -366,7 +361,7 @@ marker outlives the job → a needless wake. The code labels this "best-effort,"
 a real production-failure surface, not just a tidiness nit.
 
 **(b) `max_tries = 1`.** Deliberately coupled to the marker (a retry would strand the exactly-once
-marker — see [worker.py](../../backend/app/jobs/worker.py)), but the consequence is that **any** transient
+marker; see `jobs/worker.py`, removed in #564), but the consequence is that **any** transient
 failure — GPU OOM, HF download timeout, Redis blip, vector store unavailable, a single corrupt frame —
 *permanently* fails the job with no retry. That's dangerous for an ML pipeline where transient faults are
 routine.

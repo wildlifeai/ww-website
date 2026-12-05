@@ -8,7 +8,7 @@ Validated at startup — the app refuses to boot if required vars are missing.
 
 from typing import Literal, Optional
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings
 
 from app.aws_params import load_parameters_into_environ
@@ -24,9 +24,6 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = Field("", description="Supabase project URL")
     SUPABASE_ANON_KEY: str = Field("", description="Supabase anonymous/public key")
     SUPABASE_SERVICE_ROLE_KEY: str = Field("", description="Supabase service-role key (admin ops only)")
-
-    # ── Redis (future — not yet required) ────────────────────────────
-    REDIS_URL: str = Field("", description="Redis connection URL (empty = in-memory fallback)")
 
     # ── Security ─────────────────────────────────────────────────────
     ALLOWED_ORIGINS: str = Field(
@@ -52,14 +49,10 @@ class Settings(BaseSettings):
     FF_INAT_ENABLED: bool = Field(False)
     FF_PUBLIC_API_ENABLED: bool = Field(False, description="Enable the public API (/api/v1/*) and its key management")
     PUBLIC_API_RATE_LIMIT_PER_MINUTE: int = Field(60, ge=1, description="Calls a minute one API key may make to the /api/v1 data endpoints")
-    CAMTRAPDP_EXPORT_CONTAINER: str = Field(
-        "camtrapdp-exports",
-        description="Private Azure Blob container, in AZURE_STORAGE_CONNECTION_STRING's account, the export ZIPs go to",
-    )
     CAMTRAPDP_EXPORT_MAX_BYTES: int = Field(
         4 * 1024**3,
         ge=1,
-        description="Largest export ZIP, spooled on the job's local disk, then uploaded to Azure Blob in blocks",
+        description="Largest export ZIP, spooled on the job's local disk, then uploaded to the object store (in parts on S3)",
     )
     FF_GBF_REPORT_ENABLED: bool = Field(False, description="GET /api/reports/gbf, the GBF contribution report (#371). Off: FEATURE_DISABLED")
 
@@ -157,7 +150,8 @@ class Settings(BaseSettings):
     # animal-present verdict as its own observation row (source_model_version = the
     # Gemini model id). Does not alter SpeciesNet's rows: the two are compared by
     # backend/scripts/eval_presence.py before any production wiring is decided.
-    # Set on the ARQ worker, not just the API, or the step silently no-ops.
+    # Set it wherever the pipeline runs (on AWS, both functions read /ww/<env>/), or the step
+    # silently no-ops.
     FF_GEMINI_PRESENCE_ENABLED: bool = Field(
         False,
         description="Run the Gemini animal-presence step before SpeciesNet (needs GEMINI_API_KEY)",
@@ -213,8 +207,8 @@ class Settings(BaseSettings):
     # bursts, scores every frame from the rows the other steps wrote plus motion
     # between the burst's frames, and writes ONE consensus observation per media
     # (source_type='consensus', classified_by='evidence_fusion_v1'). Signals are
-    # also written to the ww-backend table media_evidence when it exists. Set on
-    # the ARQ worker, not just the API.
+    # also written to the ww-backend table media_evidence when it exists. Set it
+    # wherever the pipeline runs.
     FF_EVIDENCE_FUSION_ENABLED: bool = Field(
         False,
         description="Write a consensus observation per frame from SpeciesNet + Gemini + burst evidence (domain/burst_evidence.py)",
@@ -253,22 +247,14 @@ class Settings(BaseSettings):
         "b0000000-0000-0000-0000-000000000001",
         description="General organisation UUID from seed data",
     )
-    # ── Google Drive ──────────────────────────────────────────────────
-    GOOGLE_DRIVE_ENABLED: bool = Field(False, description="Enable async Google Drive upload of analysed images")
-    GOOGLE_DRIVE_FOLDER_ID: str = Field(
-        "",
-        description=(
-            "Root Google Drive folder ID this environment archives into. No default on "
-            "purpose: every environment gets its own subfolder of the shared 'Data' folder "
-            "(dev, Production), so a default would silently write into whichever folder it "
-            "named. Unset + Drive enabled fails loudly at upload time."
-        ),
+    # ── Uploads ──────────────────────────────────────────────────────
+    UPLOAD_MAX_FILE_SIZE_MB: int = Field(
+        50,
+        # GOOGLE_DRIVE_MAX_FILE_SIZE_MB is its old name, read until /ww/<env>/ holds the new one:
+        # remove in #564's Docs step.
+        validation_alias=AliasChoices("UPLOAD_MAX_FILE_SIZE_MB", "GOOGLE_DRIVE_MAX_FILE_SIZE_MB"),
+        description="Largest photo in MB an upload stores; a larger one is left out of the archive",
     )
-    GOOGLE_SERVICE_ACCOUNT_JSON: str = Field(
-        "",
-        description="Path to service account JSON file, or inline JSON string",
-    )
-    GOOGLE_DRIVE_MAX_FILE_SIZE_MB: int = Field(50, description="Max file size in MB accepted for Drive upload")
     MAX_UPLOAD_IMAGES_PER_REQUEST: int = Field(
         500, ge=1, description="Max images an authenticated user may submit in one /api/exif/parse call (anti-abuse)"
     )
@@ -280,26 +266,19 @@ class Settings(BaseSettings):
     )
     BMP_JPEG_QUALITY: int = Field(90, ge=1, le=100, description="JPEG quality for re-compressed BMP frames")
 
-    # ── Azure Storage (Temporary Image Buffer) ────────────────────────
-    AZURE_STORAGE_CONNECTION_STRING: str = Field(
-        "", description="Azure Storage Account connection string for the upload buffer and the CamtrapDP export ZIPs"
-    )
-    AZURE_STORAGE_CONTAINER_NAME: str = Field("wildlife-watcher-uploads", description="Default container name in Azure Blob Storage")
-
     # ── Object store and the AWS + REANNZ batch path ──────────────────
-    # Every default keeps today's Azure behaviour. Design and status:
+    # AWS sets the s3 backends in infra/aws/template.yaml. Design and status:
     # documentation/development reports/2026-10_aws-reannz-migration/README.md
-    OBJECT_STORE_BACKEND: Literal["azure", "s3", "local"] = Field(
-        "azure",
-        description="Where the upload buffer, export ZIPs and batch results live: azure (Blob, today), s3, or local (a directory, for dev and tests)",
-    )
-    ARCHIVE_BACKEND: Literal["gdrive", "s3"] = Field(
-        "gdrive",
-        description="Where the upload job archives originals: gdrive (today, GOOGLE_DRIVE_*) or s3 (S3_BUCKET, originals/ prefix, s3:// paths)",
+    OBJECT_STORE_BACKEND: Literal["s3", "local"] = Field(
+        "local",
+        description="Where the upload buffer, export ZIPs and batch results live: s3 (S3_BUCKET, as on AWS) or local (a directory)",
     )
     S3_BUCKET: str = Field(
         "",
-        description="The environment's bucket for OBJECT_STORE_BACKEND=s3 and ARCHIVE_BACKEND=s3, and the only bucket s3:// originals are read from",
+        description=(
+            "The environment's bucket: OBJECT_STORE_BACKEND=s3, the archive of uploaded originals "
+            "(originals/, s3:// paths; empty = no archive), and the only bucket s3:// originals are read from"
+        ),
     )
     S3_REGION: str = Field("", description="Region of S3_BUCKET; empty = the SDK default (AWS_REGION on Lambda)")
     S3_PRESIGN_GET_SECONDS: int = Field(300, ge=30, le=3600, description="Lifetime of a presigned GET handed to a browser or the cluster")
@@ -313,10 +292,7 @@ class Settings(BaseSettings):
     LOCAL_OBJECT_STORE_DIR: str = Field("", description="Directory of OBJECT_STORE_BACKEND=local; empty = <system temp>/ww_objects")
     WORKER_BACKEND: Literal["local", "lambda"] = Field(
         "local",
-        description=(
-            "local: today (ARQ when REDIS_URL is set, else in-process). "
-            "lambda: GPU jobs wait in api_jobs for the REANNZ batch, CPU jobs go to CPU_FUNCTION_NAME"
-        ),
+        description="local: every job runs in-process. lambda: GPU jobs wait in api_jobs for the REANNZ batch, CPU jobs go to CPU_FUNCTION_NAME",
     )
     CPU_FUNCTION_NAME: str = Field("", description="Lambda function that runs CPU jobs under WORKER_BACKEND=lambda; empty = run them in-process")
     WORKER_TOKEN_SHA256: str = Field("", description="Hex SHA-256 of the cluster's lease token; empty disables /api/worker/*")
@@ -378,7 +354,7 @@ class Settings(BaseSettings):
         ),
     )
 
-    # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3, older ones in Drive) ──
+    # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3) ──
     SUPABASE_MEDIA_BUCKET: str = Field(
         "media-renditions",
         description="Public Supabase Storage bucket for thumbnails/previews/animal crops",
@@ -417,24 +393,20 @@ class Settings(BaseSettings):
 
     @property
     def object_store_configured(self) -> bool:
-        """The object store backend has what it needs: a connection string, a bucket, or nothing (local)."""
+        """The object store backend has what it needs: a bucket (s3), or nothing (local)."""
         if self.OBJECT_STORE_BACKEND == "s3":
             return bool(self.S3_BUCKET)
-        if self.OBJECT_STORE_BACKEND == "local":
-            return True
-        return bool(self.AZURE_STORAGE_CONNECTION_STRING)
+        return True
 
     @property
     def gpu_offload_configured(self) -> bool:
-        """Heavy AI runs off this process: on the ARQ worker (REDIS_URL) or the REANNZ batch (WORKER_BACKEND=lambda)."""
-        return bool(self.REDIS_URL) or self.WORKER_BACKEND == "lambda"
+        """Heavy AI runs off this process, on the REANNZ batch (WORKER_BACKEND=lambda)."""
+        return self.WORKER_BACKEND == "lambda"
 
     @property
     def archive_enabled(self) -> bool:
-        """Uploaded originals have somewhere to go: Google Drive (today) or the S3 bucket."""
-        if self.ARCHIVE_BACKEND == "s3":
-            return bool(self.S3_BUCKET)
-        return self.GOOGLE_DRIVE_ENABLED
+        """Uploaded originals have somewhere to go: the S3 bucket. Without one, uploads are parsed only."""
+        return bool(self.S3_BUCKET)
 
     @property
     def export_link_signed(self) -> bool:

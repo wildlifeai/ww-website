@@ -114,8 +114,7 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
 - [x] **5. Set the feature flag.** On in production from the move to AWS on 2026-11-29, then
       deleted with its "on" path kept
       ([#563](https://github.com/wildlifeai/ww-website/issues/563)), so
-      reflection always runs. The firmware writes percentage scores (§4). The Azure rollback's
-      API and worker set `FF_EDGE_REFLECT_ENABLED=true` for the code they run.
+      reflection always runs. The firmware writes percentage scores (§4).
 - [ ] **6. Frontend badge** ships with the app (no separate step).
 
 ---
@@ -126,7 +125,7 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
    assign it to a project (`projects.model_id`).
 2. Stamp a few JPEGs with `UserComment = "rat: 87; not rat: 13; "` (or use real device
    frames). Upload via `POST /api/exif/parse` with
-   `upload_to_drive=true`, `run_ai=true`, `assigned_deployment_id=<demo deployment>`.
+   `archive=true`, `run_ai=true`, `assigned_deployment_id=<demo deployment>`.
 3. The upload job on the `cpu` function reflects the edge scores; the REANNZ batch (12:00 and
    17:00) runs the Cloud models, and the `cpu` function's ingest writes their rows.
 4. **Assert:** `observations` for the deployment contain `ai_origin='edge'` rows (one per
@@ -135,7 +134,7 @@ Do these in order. Step 2 is done: `dual_ai_v0` is on ww-backend `main` (checked
 
 > Gotcha checklist if no edge rows appear: the project has a `model_id` with a non-empty `label_map`;
 > `media.exif_metadata.user_comment_fields` is populated (needs the §6 NUL fix);
-> the upload used `upload_to_drive=true` (otherwise nothing is persisted).
+> the upload used `archive=true` (otherwise nothing is persisted).
 
 ---
 

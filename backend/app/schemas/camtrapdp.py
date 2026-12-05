@@ -7,13 +7,13 @@ from typing import Any, Optional
 from pydantic import BaseModel
 
 
-class PendingDriveUpload(BaseModel):
-    """A media file extracted from the zip that needs uploading to Google Drive."""
+class PendingArchiveFile(BaseModel):
+    """A media file extracted from the zip that the archive (S3) stores."""
 
     filename: str
     mime_type: str
     file_bytes: bytes  # raw bytes — excluded from JSON serialisation
-    media_id: str  # ww media UUID — used to patch file_path back to gdrive://<id>
+    media_id: str  # ww media UUID, used to patch file_path to the archived s3:// path
     deployment_id: str
     deployment_start: Optional[str] = None
     deployment_end: Optional[str] = None
@@ -31,8 +31,8 @@ class CamtrapImportResult(BaseModel):
     media_imported: int
     observations_imported: int
     warnings: list[str]
-    # Files inside the zip that need a Google Drive upload (stripped before
+    # Files inside the zip that the archive stores (stripped before
     # returning to the client — handled inside the router).
-    pending_drive_uploads: list[PendingDriveUpload] = []
-    drive_uploads: Optional[dict[str, Any]] = None  # summary after upload
+    pending_archive: list[PendingArchiveFile] = []
+    archive: Optional[dict[str, Any]] = None  # the archive's counts: uploaded, skipped, failed
     ai_job_id: Optional[str] = None  # set when run_ai enqueued a SpeciesNet/Brain job

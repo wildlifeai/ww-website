@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // SettingsPage: configuration, opened from the avatar menu. Projects (a row opens that project's
-// settings in a slide-over, its deployment count goes to its deployments), the account (email and
-// password) and
-// integrations. Tools stay in Toolkit; monitoring stays in Field. What each role sees is in
-// ProjectSettingsDrawer and the guide, /guides/project-settings.
+// settings in a slide-over, its deployment count goes to its deployments; a project admin ticks
+// rows to archive or unarchive them, and archived ones show under Show archived, #657), the
+// account (email and password) and integrations. Tools stay in Toolkit; monitoring stays in Field.
+// What each role sees is in ProjectSettingsDrawer and the guide, /guides/project-settings.
 
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Plus } from 'lucide-react'
 import { useAuth } from '../hooks/useAuth'
+import { useProjectRoles } from '../hooks/useProjectRoles'
 import { useProjectSelection } from '../hooks/useProjectSelection'
 import { useCreatableOrgs } from '../hooks/useCreatableOrgs'
 import { supabase } from '../config/supabase'
@@ -22,6 +23,7 @@ import { fetchSettingsProjects, type SettingsProject } from '../lib/settingsProj
 import { showUndoToast } from '../components/common/undoToastBus'
 import { ConfirmDialog } from '../components/common/ConfirmDialog'
 import { PageHelp } from '../components/common/PageHelp'
+import { ProjectBulkActions } from '../components/settings/ProjectBulkActions'
 import { ProjectSettingsDrawer } from '../components/settings/ProjectSettingsDrawer'
 import { ChangePasswordForm } from '../components/settings/ChangePasswordForm'
 import { IntegrationsSection } from '../components/settings/IntegrationsSection'
@@ -32,6 +34,13 @@ const NO_PROJECTS: SettingsProject[] = []
 const MUTED: React.CSSProperties = { color: 'var(--text-muted)' }
 
 const COUNT_LINK: React.CSSProperties = { fontWeight: 500, color: 'var(--primary)' }
+
+const ARCHIVED_TAG: React.CSSProperties = {
+  marginLeft: '0.4rem', padding: '0.05rem 0.35rem', fontSize: '0.6875rem', fontWeight: 600,
+  border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-muted)', whiteSpace: 'nowrap',
+}
+
+const NO_TICKS: Set<string> = new Set()
 
 export function SettingsPage() {
   const { user, isDemo } = useAuth()
@@ -62,6 +71,20 @@ export function SettingsPage() {
   // The project whose settings are open in the slide-over.
   const [panel, setPanel] = useState<{ id: string; name: string } | null>(null)
   const openKeys = useMemo(() => new Set(panel ? [panel.id] : []), [panel])
+
+  // Archive and unarchive (#657): a project admin ticks rows, kept apart from the open row.
+  // Archived projects stay out of the table until Show archived is on.
+  const roles = useProjectRoles()
+  const [ticked, setTicked] = useState<Set<string>>(NO_TICKS)
+  const [showArchived, setShowArchived] = useState(false)
+  const hasArchived = projects.some(p => p.is_archived)
+  const visible = useMemo(() => (showArchived ? projects : projects.filter(p => !p.is_archived)), [projects, showArchived])
+  const canTick = !isDemo && !roles.loading && projects.some(p => roles.isProjectAdmin(p.id))
+  const reloadAfterArchive = () => {
+    void queryClient.invalidateQueries({ queryKey: projectsKey })
+    // The top-bar and upload pickers read the shared list, not this page's (#299).
+    reloadProjects()
+  }
 
   // Delete confirmation (type the project name to confirm), offered from the slide-over to admins.
   const [deleteTarget, setDeleteTarget] = useState<SettingsProject | null>(null)
@@ -107,7 +130,10 @@ export function SettingsPage() {
   }
 
   const projectColumns = useMemo<Column<SettingsProject>[]>(() => [
-    { key: 'name', label: 'Name', cellStyle: { fontWeight: 500 } },
+    {
+      key: 'name', label: 'Name', cellStyle: { fontWeight: 500 },
+      render: r => <>{r.name}{r.is_archived && <span style={ARCHIVED_TAG}>Archived</span>}</>,
+    },
     {
       key: 'description', label: 'Description', cellStyle: MUTED,
       render: r => r.description ?? '',
@@ -132,6 +158,13 @@ export function SettingsPage() {
       render: r => new Date(r.created_at).toLocaleDateString(),
     },
   ], [clearAll, toggleProject])
+
+  const showArchivedToggle = (hasArchived || showArchived) && (
+    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.8125rem', color: 'var(--text-muted)', cursor: 'pointer' }}>
+      <input type="checkbox" checked={showArchived} onChange={e => { setShowArchived(e.target.checked); setTicked(NO_TICKS) }} />
+      Show archived
+    </label>
+  )
 
   const newProjectButton = canCreate && (
     <button
@@ -159,18 +192,32 @@ export function SettingsPage() {
         {loading ? (
           <p style={MUTED}>Loading projects…</p>
         ) : (
-          <DataTable<SettingsProject>
-            columns={projectColumns}
-            rows={projects}
-            rowKey={r => r.id}
-            searchable={projects.length > 10}
-            searchPlaceholder="Search projects…"
-            emptyMessage={canCreate ? 'No projects yet. Create one here or in the mobile app.' : 'No projects yet.'}
-            onRowClick={r => setPanel({ id: r.id, name: r.name })}
-            selectedKeys={openKeys}
-            toolbar={newProjectButton}
-            pageSize={50}
-          />
+          <>
+            {canTick && (
+              <ProjectBulkActions
+                ticked={visible.filter(p => ticked.has(p.id))}
+                onClear={() => setTicked(NO_TICKS)}
+                onChanged={reloadAfterArchive}
+              />
+            )}
+            <DataTable<SettingsProject>
+              columns={projectColumns}
+              rows={visible}
+              rowKey={r => r.id}
+              searchable={projects.length > 10}
+              searchPlaceholder="Search projects…"
+              emptyMessage={
+                visible.length === 0 && hasArchived ? 'Every project is archived. Tick Show archived to see them.'
+                  : canCreate ? 'No projects yet. Create one here or in the mobile app.' : 'No projects yet.'
+              }
+              onRowClick={r => setPanel({ id: r.id, name: r.name })}
+              selectedKeys={canTick ? ticked : openKeys}
+              highlightKeys={canTick ? openKeys : undefined}
+              onSelectionChange={canTick ? setTicked : undefined}
+              toolbar={<>{showArchivedToggle}{newProjectButton}</>}
+              pageSize={50}
+            />
+          </>
         )}
       </SettingsSection>
 
@@ -189,7 +236,7 @@ export function SettingsPage() {
         onCreated={(p: CreatedProject) => {
           editProjects(rows => [{
             id: p.id, name: p.name, description: null,
-            created_at: new Date().toISOString(), deployment_count: 0,
+            created_at: new Date().toISOString(), deployment_count: 0, is_archived: false,
           }, ...rows])
           // The top-bar and upload pickers read the shared list, not this page's (#299).
           reloadProjects()

@@ -3,7 +3,7 @@
  * UploadContext, the global upload pipeline state.
  *
  * Holds everything that must outlive the /upload-data page (UploadFlow):
- * the multi-batch API loop, Drive-job polling and the progress dock, so an
+ * the multi-batch API loop, upload-job polling and the progress dock, so an
  * upload keeps going while the user navigates away.
  *
  * Usage:
@@ -23,7 +23,7 @@ import { derivePhase, type UploadPhase } from '../lib/uploadPhase'
 import { assignedPerFile, planBatches } from '../lib/uploadPlanning'
 import type { PipelineState, PipelineJob, LogEntry } from '../components/toolkit/PipelineStatusBox'
 import { jobChanged, serverDone, uploadsStored } from '../components/toolkit/pipelineProgress'
-import { fetchJobStatuses, mergeJobStatus, POLL_MS } from '../lib/jobStatusPoll'
+import { applyPoll, fetchJobStatuses, mergeJobStatus, POLL_MS } from '../lib/jobStatusPoll'
 
 // Re-exported for existing consumers; implementations live in lib/ so they
 // can be unit-tested without React or the API client.
@@ -78,7 +78,7 @@ interface UploadContextValue {
   // ── Pipeline ───────────────────────────────────────────────────────────────
   pipelineState: PipelineState
   phase: UploadPhase
-  /** True while a batch loop is running or Drive jobs are still in-flight. */
+  /** True while a batch loop is running or upload jobs are still in-flight. */
   isActive: boolean
 
   // ── Actions ────────────────────────────────────────────────────────────────
@@ -86,7 +86,7 @@ interface UploadContextValue {
   startUpload: (
     files: File[],
     paths: string[],
-    uploadToDrive: boolean,
+    archive: boolean,
     deployments: UploadDeployment[],
     options?: StartUploadOptions,
   ) => Promise<void>
@@ -213,8 +213,8 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         const logsToAdd: LogEntry[] = []
         // Jobs spawned by a running job (e.g. AI analysis offloaded to the GPU
         // worker) that the dock should chain onto so it keeps polling + the dock
-        // stays open until the follow-on finishes.
-        const childJobsToAdd: PipelineJob[] = []
+        // stays open until the follow-on finishes, each with the job that named it.
+        const childJobsToAdd: { parent: string; job: PipelineJob }[] = []
 
         for (let i = 0; i < jobs.length; i++) {
           const prev = jobs[i]
@@ -256,9 +256,9 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               if (
                 childId &&
                 !jobs.some((j) => j.id === childId) &&
-                !childJobsToAdd.some((c) => c.id === childId)
+                !childJobsToAdd.some((c) => c.job.id === childId)
               ) {
-                childJobsToAdd.push({ id: childId, status: 'queued', progress: 0, fileCount: 0 })
+                childJobsToAdd.push({ parent: next.id, job: { id: childId, status: 'queued', progress: 0, fileCount: 0 } })
               }
             }
           } else if (next.message && next.message !== prev.message && events.length === 0) {
@@ -287,10 +287,11 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
         if (changed || childJobsToAdd.length > 0) {
           setPipelineState((prev) => ({
             ...prev,
-            // Append any newly-spawned follow-on jobs so the dock keeps polling
-            // them; the effect re-runs on the new jobs list and the dock stays
+            // Into the list as it is now, not the one this poll started from: a batch sent
+            // meanwhile keeps its job (#602). Newly-spawned follow-on jobs are appended so the
+            // dock keeps polling them; the effect re-runs on the new jobs list and the dock stays
             // open until every job (including the chained AI job) is terminal.
-            jobs: [...updates, ...childJobsToAdd],
+            jobs: applyPoll(prev.jobs, updates, childJobsToAdd),
             logs: [...prev.logs, ...deduped],
             lastUpdateTs: Date.now(),
           }))
@@ -315,7 +316,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
     async (
       files: File[],
       paths: string[],
-      uploadToDrive: boolean,
+      archive: boolean,
       deployments: UploadDeployment[],
       { resolvedDeploymentIds, pending, sessionAssignments, runAi = true }: StartUploadOptions = {},
     ): Promise<void> => {
@@ -394,7 +395,11 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           const formData = new FormData()
           for (const f of chunk) formData.append('files', f)
           for (const p of chunkPaths) formData.append('paths', p)
-          if (uploadToDrive) formData.append('upload_to_drive', 'true')
+          if (archive) {
+            formData.append('archive', 'true')
+            // Its old name, for an API still on the previous release: remove in #564's Docs step.
+            formData.append('upload_to_drive', 'true')
+          }
           formData.append('run_ai', String(runAi))
           // Every file in this batch shares one deployment by construction (see batchPlan).
           if (plan.assigned) formData.append('assigned_deployment_id', plan.assigned)
@@ -414,80 +419,82 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             )
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const data: any = response.data ?? {}
-            const driveInfo = data.drive_upload
+            // drive_upload is the old name, from an API still on the previous release: remove in
+            // #564's Docs step.
+            const uploadJob = data.upload_job ?? data.drive_upload
 
             setPipelineState((prev) => {
               const logs = [...prev.logs]
               const jobs = [...prev.jobs]
               let uploadError = prev.uploadError ?? null
-              // Files in this batch the server accepted but will never store (no Drive job).
+              // Files in this batch the server accepted but will never store (no upload job).
               let failedInBatch = 0
 
-              if (driveInfo) {
-                // The server can refuse the whole storage step - Drive not
-                // configured (GOOGLE_DRIVE_ENABLED unset), or not requested.
+              if (uploadJob) {
+                // The server can refuse the whole storage step: no archive
+                // configured (S3_BUCKET unset), or not requested.
                 // Images are then never stored AND never get a media row (the
-                // drive job is what creates them), so this must read as a
+                // upload job is what creates them), so this must read as a
                 // failure rather than passing silently: production ran this
                 // branch for weeks while the dock showed a green tick.
-                if (driveInfo.enabled === false) {
-                  const why = driveInfo.reason === 'server_disabled'
+                if (uploadJob.enabled === false) {
+                  const why = uploadJob.reason === 'server_disabled'
                     ? 'Image storage is not configured on this server, so nothing was saved. Contact an administrator.'
-                    : `Image storage was not used (${driveInfo.reason ?? 'unknown reason'}), so nothing was saved.`
+                    : `Image storage was not used (${uploadJob.reason ?? 'unknown reason'}), so nothing was saved.`
                   logs.push({ ts: Date.now(), level: 'error', message: why })
                   uploadError = uploadError || why
                 }
                 // Server blocked images whose deployment the user can't access (enforced
                 // regardless of the client-side warning).
-                if (driveInfo.blocked_deployments?.length) {
+                if (uploadJob.blocked_deployments?.length) {
                   logs.push({
                     ts: Date.now(),
                     level: 'warning',
-                    message: `${driveInfo.blocked_deployments.length} deployment${driveInfo.blocked_deployments.length !== 1 ? 's' : ''} skipped: you can't upload to them.`,
+                    message: `${uploadJob.blocked_deployments.length} deployment${uploadJob.blocked_deployments.length !== 1 ? 's' : ''} skipped: you can't upload to them.`,
                   })
                 }
-                if (driveInfo.status === 'skipped') {
+                if (uploadJob.status === 'skipped') {
                   const reason =
-                    driveInfo.reason === 'no_files_stored'
+                    uploadJob.reason === 'no_files_stored'
                       ? 'images already exist (duplicates)'
-                      : driveInfo.reason
+                      : uploadJob.reason
                   logs.push({
                     ts: Date.now(),
                     level: 'warning',
                     message: `Batch ${batchNum} skipped: ${reason}`,
                   })
-                } else if (driveInfo.job_id) {
+                } else if (uploadJob.job_id) {
                   jobs.push({
-                    id: driveInfo.job_id,
-                    status: driveInfo.status || 'queued',
+                    id: uploadJob.job_id,
+                    status: uploadJob.status || 'queued',
                     progress: 0,
-                    fileCount: driveInfo.file_count || chunk.length,
+                    fileCount: uploadJob.file_count || chunk.length,
                   })
-                  if ((driveInfo.duplicates_skipped ?? 0) > 0) {
+                  if ((uploadJob.duplicates_skipped ?? 0) > 0) {
                     logs.push({
                       ts: Date.now(),
                       level: 'warning',
-                      message: `${driveInfo.duplicates_skipped} already exist (skipped).`,
+                      message: `${uploadJob.duplicates_skipped} already exist (skipped).`,
                     })
                   }
-                  if ((driveInfo.file_count ?? 0) > 0) {
+                  if ((uploadJob.file_count ?? 0) > 0) {
                     logs.push({
                       ts: Date.now(),
                       level: 'success',
-                      message: `Buffered. Drive sync queued for ${driveInfo.file_count} images.`,
+                      message: `Buffered. Saving ${uploadJob.file_count} images to storage.`,
                     })
                   }
-                } else if (driveInfo.status === 'error') {
-                  // The server took the files but could not start their Drive job (on the bench
+                } else if (uploadJob.status === 'error') {
+                  // The server took the files but could not start their upload job (on the bench
                   // run: a dropped database connection while enqueueing). Nothing in this batch
                   // gets a media row, so count it as failed and say so in the dock; a log line
                   // alone left "2 photos missing" invisible.
-                  const why = `Batch ${batchNum} was not saved: ${driveInfo.error || 'unknown error'}`
+                  const why = `Batch ${batchNum} was not saved: ${uploadJob.error || 'unknown error'}`
                   logs.push({ ts: Date.now(), level: 'error', message: why })
                   uploadError = uploadError || why
                   failedInBatch = batchEnd - i
                 }
-              } else if (!uploadToDrive) {
+              } else if (!archive) {
                 logs.push({
                   ts: Date.now(),
                   level: 'success',
@@ -511,12 +518,12 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
               }
             })
 
-            // enabled:false is a server-wide condition (Drive unconfigured or
+            // enabled:false is a server-wide condition (no archive configured, or
             // not requested), not a property of this batch - every remaining
             // batch would upload its bytes just to get the same refusal. Stop
             // here and count the unsent files as failed so the dock's totals
             // stay honest.
-            if (driveInfo && driveInfo.enabled === false) {
+            if (uploadJob && uploadJob.enabled === false) {
               const remaining = files.length - batchEnd
               if (remaining > 0) {
                 setPipelineState((prev) => ({

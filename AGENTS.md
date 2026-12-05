@@ -21,8 +21,8 @@ pip install -r requirements.txt && uvicorn app.main:app --reload --port 8000
 cd frontend && npm install && npm run dev                        # :5173, API on :8000
 ```
 
-Full-stack in Docker, **always pass both compose files**, or the Drive credential mount is
-missing and uploads fail to authenticate:
+Full-stack in Docker, **always pass both compose files**, or the API runs the lean base image
+without the ML packages:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
@@ -57,8 +57,8 @@ interpreter, and its count is wrong.
 `react-doctor.yml` runs React Doctor on every pull request and fails one that introduces any
 warning. `ci.yml` runs the other gates, the unit tests (`npm test`, vitest) inside the required
 Frontend Lint (ESLint) check, and adds three that only run there: pytest
-with a statement-coverage floor, builds of the backend's `lambda` (arm64, what AWS runs) and `api` (the
-Azure rollback, until #564) Docker stages, each started and asked for `/docs`, and a check that `backend/openapi.json` matches the app (regenerate it with
+with a statement-coverage floor, a build of the backend's `lambda` Docker stage (arm64, what AWS
+runs), started and asked for `/docs`, and a check that `backend/openapi.json` matches the app (regenerate it with
 `python scripts/export_openapi.py` in `backend/` when a route or a model changes). The coverage
 floor and the `size-limit` budgets in `frontend/package.json` are ratchets set just under today's
 figures: raising one is a deliberate change in the pull request that needs it. The comment above
@@ -116,8 +116,7 @@ deployment and project delete, or GBF report code changes.
   secrets, never bypass the auth dependencies.
 - **Gate unfinished work behind a feature flag** in `backend/app/config.py`, and set AI flags
   wherever the pipeline runs, or it silently no-ops: on AWS (dev and production) both functions
-  read the same `/ww/<env>/` parameters in SSM; on Azure, production's rollback, the
-  **ARQ worker** as well as the API.
+  read the same `/ww/<env>/` parameters in SSM; locally, the one `.env`.
 - **Every file is LF, UTF-8, no BOM.** `.gitattributes` enforces it; PowerShell's
   `Out-File`/`Set-Content` will quietly rewrite a whole file to CRLF, so don't edit through them.
 - **Update the docs with the change.** Route changes update the codebase guide; API changes
@@ -139,7 +138,7 @@ deployment and project delete, or GBF report code changes.
 | Doc index, what's living vs frozen | [`documentation/README.md`](documentation/README.md) |
 | Agent reference files, by task | [`.agents/skills/SKILL.md`](.agents/skills/SKILL.md) |
 | UI design system | [`.agents/DESIGN.md`](.agents/DESIGN.md) |
-| What actually exists in Azure, AWS, REANNZ, Supabase and Cloudflare, and signing in to AWS | [`documentation/resources/cloud-infrastructure.md`](documentation/resources/cloud-infrastructure.md) |
+| What actually exists in AWS, REANNZ, Supabase and Cloudflare, and signing in to AWS | [`documentation/resources/cloud-infrastructure.md`](documentation/resources/cloud-infrastructure.md) |
 | API endpoints | [`documentation/resources/api-reference.md`](documentation/resources/api-reference.md) (authoritative: `/docs`) |
 | Deploys, previews and the deploy pipeline | [`documentation/resources/deployment-guide.md`](documentation/resources/deployment-guide.md) |
 | How the code got this way | [`documentation/development reports/`](documentation/development%20reports/README.md) |

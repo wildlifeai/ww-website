@@ -80,9 +80,10 @@ function allTicked(projects: SelectableProject[], selectedProjectIds: string[]):
 /**
  * The selection after the project list (re)loads. A first load, a different user, or a first list
  * after an empty one selects the default project (`defaultProjectId`). A reload (an accepted
- * invitation, a return to the tab, a project created, deleted or restored in Settings) keeps "all"
- * as all, new projects included, and otherwise keeps the user's choice minus any project that has
- * gone. `projects` is null when the
+ * invitation, a return to the tab, a project created, deleted, archived or restored in Settings)
+ * keeps "all" as all, new projects included, and otherwise keeps the user's choice minus any
+ * project that has gone. When every project the user had ticked has gone, archived for instance,
+ * it falls back to the default project rather than to none (#657). `projects` is null when the
  * load failed: a reload keeps what it had, and a first load records the user with no projects so
  * the list does not read as loading forever.
  *
@@ -100,9 +101,11 @@ export function selectionAfterLoad(
   const present = new Set(ids)
   const firstLoad = prev.userId !== userId || prev.projects.length === 0
   const first = firstLoad ? defaultProjectId(projects) : null
+  const kept = prev.selectedProjectIds.filter(id => present.has(id))
+  const fallback = !firstLoad && prev.selectedProjectIds.length > 0 && kept.length === 0 ? defaultProjectId(projects) : null
   const selectedProjectIds = firstLoad
     ? (first ? [first] : [])
-    : allTicked(prev.projects, prev.selectedProjectIds) ? ids : prev.selectedProjectIds.filter(id => present.has(id))
+    : allTicked(prev.projects, prev.selectedProjectIds) ? ids : fallback ? [fallback] : kept
   const next = { userId, projects, selectedProjectIds }
   return sameSelection(prev, next) ? prev : next
 }

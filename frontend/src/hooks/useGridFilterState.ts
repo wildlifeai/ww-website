@@ -6,10 +6,15 @@
 // Apply), whether the option lists are wanted yet, and the order.
 import { useEffect, useState } from 'react'
 import { NO_FILTERS, type GridFilters } from '../lib/gridFilters'
+import { parsePersonCell } from '../lib/personAgreement'
 
-export function useGridFilterState(initialSpecies: string | undefined, initialDeploymentId: string | undefined) {
+export function useGridFilterState(
+  initialSpecies: string | undefined, initialDeploymentId: string | undefined, initialPerson?: string,
+) {
   const [deployments, setDeployments] = useState<string[]>([])
-  const [filters, setFilters] = useState<GridFilters>(() => ({ ...NO_FILTERS, species: initialSpecies ? [initialSpecies] : [] }))
+  const [filters, setFilters] = useState<GridFilters>(() => ({
+    ...NO_FILTERS, species: initialSpecies ? [initialSpecies] : [], person: parsePersonCell(initialPerson),
+  }))
   const [draft, setDraft] = useState<GridFilters | null>(null)
   const [wantSpeciesOptions, setWantSpeciesOptions] = useState(false)
   const [orderBy, setOrderBy] = useState<'' | 'review'>('')

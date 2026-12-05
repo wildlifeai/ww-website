@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // useGridGroups: the review grid's Group by. Groups split the page (lib/gridGrouping); cluster
-// groups come from the multi-cluster API, fetched only while grouped by cluster, and the groups
-// the reviewer collapsed are kept for the current grouping. An unconfirmed cluster's group carries
-// the species its members carry, for the mixed mark and Label all's warning (#450). It also reports
-// whether the one deployment in view has a Wildlife Brain run, for the Review tab.
+// groups come from the multi-cluster API, asked only about the page's photos and only while
+// grouped by cluster (#474), and the groups the reviewer collapsed are kept for the current
+// grouping. An unconfirmed cluster's group carries the species its members carry, for the mixed
+// mark and Label all's warning (#450). It also reports whether the one deployment in view has a
+// Wildlife Brain run, for the Review tab.
 import { useMemo, useState } from 'react'
 import type { MediaRecord } from '../lib/gridMedia'
-import { availableGroupings, groupInOrder, photoGroupKey, type GroupBy, type GroupNames } from '../lib/gridGrouping'
+import {
+  availableGroupings, clusterGroupKey, clusterPageIds, groupInOrder, photoGroupKey, type ClusterPlacement, type GroupBy, type GroupNames,
+} from '../lib/gridGrouping'
 import { useClusterLabels, useClusters, useMultiClusters, type ClusterLabels } from './useBrain'
 
 /** A cluster's group: its confirm-able row, and the species of its members while it is unconfirmed. */
@@ -39,9 +42,11 @@ export function useGridGroups({ cards, choice, deploymentIds, deploymentNames, p
   const groupBy: GroupBy = options.includes(choice) ? choice : 'none'
   const singleDeployment = deploymentIds.length === 1 ? deploymentIds[0] : null
 
-  const clustersQ = useMultiClusters(groupBy === 'cluster' ? deploymentIds : [], clusterThreshold)
+  // Only the page's photos are placed in their clusters, so the answer grows with the page (#474).
+  const pageIds = useMemo(() => (groupBy === 'cluster' ? clusterPageIds(cards) : []), [groupBy, cards])
+  const clustersQ = useMultiClusters(groupBy === 'cluster' ? deploymentIds : [], pageIds, clusterThreshold)
   // The Review tab offers Review clusters and UMAP once the deployment has an embedding run,
-  // and Run Wildlife Brain before (one row per cluster, so the read is small).
+  // and a link to why it has no groups before (one row per cluster, so the read is small).
   const clusterRun = useClusters(singleDeployment ?? undefined)
 
   // Map a cluster group's display label → its confirm-able row id, so the group
@@ -59,28 +64,19 @@ export function useGridGroups({ cards, choice, deploymentIds, deploymentNames, p
 
   const groups = useMemo(() => {
     if (groupBy === 'none') return null
-    // Cluster lookups (from the multi-cluster API): media → cluster_id, the set
-    // of outliers, and any confirmed species name per cluster for nicer labels.
+    // Cluster lookups (from the multi-cluster API): the page's media → cluster_id, its
+    // outliers, and any confirmed species name per cluster for nicer labels.
     const clusterData = clustersQ.data
-    const mediaCluster = clusterData?.media_clusters ?? {}
-    const outlierSet = new Set(clusterData?.outlier_media_ids ?? [])
-    const clusterNames = new Map<number, string>()
-    for (const c of clusterData?.clusters ?? []) {
-      if (c.scientific_name && !clusterNames.has(c.cluster_id)) clusterNames.set(c.cluster_id, c.scientific_name)
+    let placement: ClusterPlacement | null = null
+    if (clusterData) {
+      const clusterNames = new Map<number, string>()
+      for (const c of clusterData.clusters) {
+        if (c.scientific_name && !clusterNames.has(c.cluster_id)) clusterNames.set(c.cluster_id, c.scientific_name)
+      }
+      placement = { mediaClusters: clusterData.media_clusters, outliers: new Set(clusterData.outlier_media_ids), names: clusterNames }
     }
 
-    return groupInOrder(cards, m => {
-      if (groupBy === 'cluster') {
-        if (!clusterData) return '(Loading clusters…)'
-        if (outlierSet.has(m.id)) return 'Outliers'
-        const cid = mediaCluster[m.id]
-        // Not in any cluster yet (e.g. blank frame with no animal crop, or
-        // embeddings not run for this deployment).
-        if (cid == null) return 'Not yet clustered'
-        return clusterNames.get(cid) ?? `Cluster ${cid}`
-      }
-      return photoGroupKey(groupBy, m, names)
-    })
+    return groupInOrder(cards, m => (groupBy === 'cluster' ? clusterGroupKey(m, placement) : photoGroupKey(groupBy, m, names)))
   }, [cards, groupBy, names, clustersQ.data])
 
   const openClusterIds = useMemo(

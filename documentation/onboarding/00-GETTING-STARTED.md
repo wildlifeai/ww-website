@@ -13,8 +13,9 @@ FastAPI ──▶ upload buffer (S3) ──▶ async job ──▶ originals (S3
 
 A local backend started with the `.env` from `scripts/fetch-env.sh` buffers uploads in a local
 directory, runs its jobs in its own process with the AI switched off, and stores originals in the
-dev bucket ([below](#1-clone-and-configure-environment)). Without that `.env`, the code defaults
-are Azure Blob and Google Drive, until [#564](https://github.com/wildlifeai/ww-website/issues/564).
+dev bucket ([below](#1-clone-and-configure-environment)). Without that `.env`, uploads still buffer
+in a local directory, and with no `S3_BUCKET` they are parsed only: no original is stored and no
+media row written.
 
 - The **frontend** reads/writes most data **directly from Supabase** (scoped by RLS) and calls the
   **backend** only for work the browser can't do: EXIF parsing, storing uploaded originals, model
@@ -49,17 +50,16 @@ values among them), and then a block of local overrides the script writes
 of the same name (the script names each one it replaced):
 
 - Uploads buffer in a local directory (`OBJECT_STORE_BACKEND=local`), jobs run in the API process
-  (`WORKER_BACKEND=local`), and originals go to the dev bucket (`ARCHIVE_BACKEND=s3`,
-  `S3_BUCKET`, `S3_REGION`). The backend reaches that bucket with your AWS sign-in, so start it
+  (`WORKER_BACKEND=local`), and originals go to the dev bucket (`S3_BUCKET`, `S3_REGION`). The backend reaches that bucket with your AWS sign-in, so start it
   with `AWS_PROFILE=ww-dev` set in its shell (PowerShell: `$env:AWS_PROFILE = 'ww-dev'`); without
   it an upload's job fails.
 - The AI is off: every flag that starts a model run is `false` (the pipeline steps, model
   training). To test one, set it to `true` by hand; a `--force` rerun turns it off again. The
   Wildlife Brain has no flag: its embed skips a process without the ML stack or `HF_TOKEN`.
 
-The frontend needs no `VITE_*` lines, see below. Without `VITE_GOOGLE_CLIENT_ID` (only in the
-`.env` if `/ww/dev/` holds it), Google sign-in takes the redirect flow instead of Google's own
-button.
+The frontend needs no `VITE_*` lines, see below. Without `VITE_GOOGLE_CLIENT_ID`, which only the
+production build has, `/login` and `/signup` offer no Google sign-in, only the email forms. Google
+sign-in on a local run needs an OAuth client of its own, never the production one.
 
 ### Environment variables
 
@@ -83,8 +83,8 @@ Missing **required** values make the backend refuse to start.
 |----------|---------|-------------|
 | `VITE_API_BASE_URL` | `http://localhost:8000` | Backend URL the frontend calls |
 | `ALLOWED_ORIGINS` | `…,http://localhost:5173` | CORS origins (comma-separated) |
-| `GOOGLE_DRIVE_ENABLED` | `false` | Async upload of analysed images to Drive |
-| `AZURE_STORAGE_CONNECTION_STRING` | _(empty)_ | Required when Drive upload is enabled, and for the CamtrapDP export with the original photos |
+| `S3_BUCKET` | _(empty)_ | The bucket uploaded originals archive to; empty means uploads are parsed only |
+| `OBJECT_STORE_BACKEND` | `local` | Where uploads buffer and the CamtrapDP export ZIPs go: `local` (a directory) or `s3` (`S3_BUCKET`, as on AWS) |
 | `SENTRY_DSN` / `LOG_LEVEL` | _/ `info`_ | Error tracking / lowest log level printed (`debug`, `info`, `warning`, `error`) |
 
 Vite maps root vars into the frontend (`SUPABASE_URL` → `VITE_SUPABASE_URL`, etc.) — you do **not**

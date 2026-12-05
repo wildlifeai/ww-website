@@ -1,17 +1,14 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Job status store — Redis-backed with in-memory fallback.
+"""Job status store: per-process memory, mirrored to Supabase ``api_jobs``.
 
-Every job has a key ``job:{id}`` in Redis containing its current status,
-progress, summary, and configuration.  TTL is 24 hours.
+Every job has a key ``job:{id}`` in memory containing its current status,
+progress, summary, and configuration.
 
-Events are stored in a **separate** Redis list ``job:{id}:events`` to avoid
+Events are stored in a **separate** list ``job:{id}:events`` to avoid
 bloating the main job key (important for large batches with many events).
 Each event carries a monotonic ``seq`` number so the frontend can safely
 consume events even when the list is trimmed.
-
-When Redis is unavailable (e.g. local dev), falls back to simple
-in-memory dicts so endpoints don't crash.
 """
 
 import asyncio
@@ -46,11 +43,11 @@ _summary_locks: Dict[str, asyncio.Lock] = {}
 
 # Strong references to in-flight detached Supabase syncs, keyed by job_id. asyncio
 # holds only a WEAK reference to a bare create_task(), so a fire-and-forget sync
-# could be garbage-collected before it ran — which is how the ARQ worker left
-# completed jobs stuck at 'processing' (and pinned the GPU awake). Keep a reference
+# could be garbage-collected before it ran, which once left completed jobs stuck at
+# 'processing' (and the GPU awake). Keep a reference
 # until the task finishes. Keying by job_id lets a terminal write drain only ITS
 # own syncs (flush_pending_syncs(job_id)) so a slow sync on another job can't block
-# it; the worker teardown drains all (flush_pending_syncs()).
+# it; the Lambda middleware and the cpu-function dispatch drain all (flush_pending_syncs()).
 _pending_sync_tasks: dict[str, set[asyncio.Task]] = {}
 
 # Statuses after which no further work happens: their sync must be durable, and their rows are
@@ -63,8 +60,7 @@ _TERMINAL_STATUSES = (JobStatus.COMPLETED.value, JobStatus.COMPLETED_WITH_ERRORS
 FINISHED_JOB_RETENTION_DAYS = 90
 
 # How often job_heartbeat() refreshes api_jobs.updated_at during a long pipeline step.
-# Must stay well under the shortest consumer window: the KEDA scaler's query
-# (updated_at > now() - interval '15 minutes' on dev) and the 60-min stale-job reaper.
+# Must stay well under the stale-job reaper's 60-min window.
 _HEARTBEAT_INTERVAL_SECONDS = 60
 
 MAX_EVENTS_RETURNED = 50
@@ -102,10 +98,10 @@ def _read_job_data(job_id: str, what: str) -> Optional[dict]:
 def _hydrate_from_supabase(job_id: str) -> Optional[str]:
     """Load a job from Supabase into this process's memory store; returns the raw JSON.
 
-    The memory store is **per-process**: jobs are created on the API process, but ARQ jobs
-    (e.g. the offloaded AI pipeline) run on the worker process. Without hydration, the
-    worker's ``update_job``/``emit_event`` calls found nothing in memory and silently
-    no-opped — so AI jobs stayed 'queued' in ``api_jobs`` forever and the frontend's
+    The memory store is **per-process**: jobs are created on the API process, but a job can
+    run in another one (the ``cpu`` function). Without hydration, that process's
+    ``update_job``/``emit_event`` calls found nothing in memory and silently
+    no-opped, so jobs stayed 'queued' in ``api_jobs`` forever and the frontend's
     "Processing" banner never cleared. Mirrors the lazy load in :func:`get_job`.
     """
     try:
@@ -162,7 +158,7 @@ async def _sync_to_supabase(job_id: str, *, flush: bool = False) -> None:
 
     ``flush=True`` **awaits** the write so it's durable before returning — used for
     terminal status writes: a detached task can be dropped when the coroutine
-    returns and the event loop settles (exactly what stranded ARQ-worker jobs at
+    returns and the event loop settles (what once stranded jobs at
     'processing'). Otherwise the write is detached for speed, but tracked in
     ``_pending_sync_tasks`` so it isn't garbage-collected mid-flight.
 
@@ -177,8 +173,8 @@ async def _sync_to_supabase(job_id: str, *, flush: bool = False) -> None:
         # Snapshot the LATEST memory state at *write* time, not when this sync was
         # scheduled. A detached sync queued mid-run (status 'processing') would
         # otherwise carry that stale snapshot and, if it lands after the awaited
-        # terminal write, clobber 'completed' back to 'processing' — exactly what
-        # stranded ARQ jobs and kept the GPU billing. Reading here means every sync
+        # terminal write, clobber 'completed' back to 'processing', what once
+        # stranded jobs and kept the GPU billing. Reading here means every sync
         # (however late) writes the current state.
         raw = _memory_store.get(key)
         if not raw:
@@ -225,8 +221,9 @@ async def flush_pending_syncs(job_id: Optional[str] = None) -> None:
 
     With ``job_id``, drains only that job's syncs — used before a terminal write so
     a slow/hung sync on a DIFFERENT job can't block it. Without it, drains every
-    job's syncs: the ARQ adapter's ``finally`` teardown net, so a job's last writes
-    reach ``api_jobs`` before the worker goes idle / scales to zero.
+    job's syncs: the Lambda middleware's net, so a job's last writes reach ``api_jobs`` before
+    the environment freezes, and the dispatch to the ``cpu`` function's, so the job's row is
+    there when the function starts.
     """
     if job_id is not None:
         pending = [t for t in _pending_sync_tasks.get(job_id, set()) if not t.done()]
@@ -786,7 +783,7 @@ async def get_job(job_id: str) -> Optional[JobInfo]:
         return None
 
     data = json.loads(raw)
-    # A non-terminal job may be executing on another process (the ARQ worker) — pick up
+    # A non-terminal job may be executing on another process (a Lambda function): pick up
     # its Supabase writes when they're newer than our memory copy.
     if data.get("status") in (JobStatus.QUEUED.value, JobStatus.PROCESSING.value):
         fresh = await asyncio.to_thread(_refresh_if_newer, job_id, data.get("updated_at"))
@@ -917,16 +914,11 @@ async def job_heartbeat(job_id: str | None, interval: float = _HEARTBEAT_INTERVA
 
     Progress is normally written only *between* steps (the ``on_step`` callback), so
     one long step — e.g. SpeciesNet over thousands of images at ~1–2 s/image — writes
-    nothing for many minutes. Two consumers watch ``updated_at`` and would act on that
-    silence:
-      * the **KEDA** Postgres scaler holds the GPU worker on
-        ``updated_at > now() - <window>`` (15 min on dev). Past the window it scales the
-        worker to 0 **mid-inference, killing the job**.
-      * the **stale-job reaper** fails jobs idle for 60 min.
+    nothing for many minutes, and the **stale-job reaper** fails jobs idle for 60 min.
 
     This runs a background task that bumps ``updated_at`` every ``interval`` seconds
     (``update_job`` with no field changes still refreshes it and syncs, and the
-    ``BEFORE UPDATE`` trigger on ``api_jobs`` advances the top-level column KEDA reads).
+    ``BEFORE UPDATE`` trigger on ``api_jobs`` advances the top-level column the reaper reads).
     The task is cancelled on exit — before the caller returns and any terminal write
     lands — so it can never resurrect a finished job.
 
@@ -1023,13 +1015,13 @@ async def update_summary(
 
 _PHASE_START_MSG = {
     ProgressPhase.DOWNLOAD: "📥 Downloading images from temporary storage...",
-    ProgressPhase.DRIVE_UPLOAD: "☁️ Saving images to storage...",
+    ProgressPhase.ARCHIVE: "☁️ Saving images to storage...",
     ProgressPhase.CLEANUP: "🧹 Cleaning up temporary files...",
 }
 
 _PHASE_COMPLETE_MSG = {
     ProgressPhase.DOWNLOAD: "📥 All images downloaded from temporary storage ✓",
-    ProgressPhase.DRIVE_UPLOAD: "☁️ All images saved to storage ✓",
+    ProgressPhase.ARCHIVE: "☁️ All images saved to storage ✓",
     ProgressPhase.CLEANUP: "🧹 Temporary files cleaned up ✓",
 }
 

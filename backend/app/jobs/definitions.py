@@ -1,9 +1,9 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""ARQ job function definitions.
+"""Job function definitions.
 
-Each function here is executed by the worker process, not the API server.
-They delegate to domain layer classes for actual business logic.
+``jobs/dispatch.py`` runs each one in this process, on the ``cpu`` function or on the REANNZ
+batch. They delegate to domain layer classes for actual business logic.
 """
 
 import asyncio
@@ -15,82 +15,31 @@ from typing import Any
 
 import structlog
 
-from app.jobs.drive_archive import migrate_archive_job
 from app.jobs.inat_sync import sync_inat_job
 from app.jobs.store import (
     batch_wait_phrase,
-    complete_phase,
     create_job,
-    emit_event,
-    find_active_ai_jobs,
     flush_pending_syncs,
     get_job,
     job_heartbeat,
-    set_job_deployments,
-    start_phase,
     update_job,
-    update_summary,
 )
-from app.schemas.job import EventType, JobStatus, ProgressEvent, ProgressPhase
+from app.schemas.job import JobStatus, ProgressPhase
 from app.services.db_utils import rows_of
 from app.services.notifications_service import emit_detection_notifications
-from app.services.object_store import archived_path
 
 logger = structlog.get_logger()
-
-# Delay before an offloaded AI job runs, so the many per-chunk uploads of one upload collapse
-# into a single run (the job stays 'queued' during this window, letting later chunks coalesce
-# onto it, and every image is registered before it starts). See upload_drive_images_job.
-ANNOTATE_DEBOUNCE_SECONDS = 60
-
-# Human-readable labels for AI pipeline steps, surfaced in the upload progress log.
-_STEP_LABEL = {
-    "media_prep": "Generating thumbnails",
-    "gemini_presence": "Checking frames for animals (Gemini)",
-    "speciesnet": "Detecting & classifying species",
-    "animal_crop": "Cropping animals",
-    "bioclip": "Running BioCLIP classifier",
-    "evidence_fusion": "Combining the evidence per frame",
-}
-_STEP_EMOJI = {
-    "media_prep": "🖼️",
-    "gemini_presence": "👁️",
-    "speciesnet": "🦊",
-    "animal_crop": "✂️",
-    "bioclip": "🧬",
-    "evidence_fusion": "⚖️",
-}
-
-
-def _normalize_exif_timestamp(ts):
-    """Convert an EXIF datetime (``YYYY:MM:DD HH:MM:SS``, colons in the date) to ISO.
-
-    Postgres rejects the raw EXIF form ("date/time field value out of range", 22008),
-    which silently fails the whole media insert. Returns the value unchanged if it's
-    None or already ISO/parseable by the DB.
-    """
-    if not isinstance(ts, str):
-        return ts
-    ts = ts.strip()
-    if not ts:
-        return None
-    for fmt in ("%Y:%m:%d %H:%M:%S", "%Y:%m:%d %H:%M:%S%z"):
-        try:
-            return datetime.strptime(ts, fmt).isoformat()
-        except ValueError:
-            continue
-    return ts  # already ISO (or unknown) — let the DB validate
 
 
 async def convert_model_job(job_id: str, user_id: str, model_id: str):
     """Long-running model conversion. Executed by passing into runner.py.
 
-    Retrieves the uploaded file from Redis blob store, normalizes/converts it
+    Retrieves the uploaded file from the blob store, normalizes/converts it
     to a .TFL binary, uploads to Supabase Storage, and updates the ai_models
     record to 'validated' (or 'failed' on error).
 
     Idempotency: If the model is already 'validated' or 'deployed', the job
-    exits immediately. This handles ARQ retries and worker restarts safely.
+    exits immediately, so a rerun is safe.
     """
     log_ctx: dict[str, Any] = {"job_type": "convert_model", "job_id": job_id, "model_id": model_id}
     logger.info("convert_job_start", **log_ctx)
@@ -116,11 +65,8 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
         await _append_model_status(client, model_id, job_id, "uploaded")
         logger.info("convert_job_processing", **log_ctx)
 
-        # The convert endpoint stores the upload via blob_store (local, in-process —
-        # jobs run in this same container via enqueue_local_job), so retrieve/delete
-        # from the same backend. (Previously imported from azure_storage, a leftover
-        # from the ARQ/Redis era → "file not found" because store and retrieve used
-        # different backends.)
+        # The convert endpoint stores the upload through blob_store, so read and delete it
+        # through blob_store too: store and retrieve on different backends is "file not found".
         from app.domain.model import convert_uploaded_model
         from app.services.blob_store import delete_blob, retrieve_blob
 
@@ -137,7 +83,7 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
         firmware_id = family.get("firmware_model_id", "UNKNOWN")
         log_ctx.update({"org_id": org_id, "family_id": model_row.get("model_family_id"), "version": version_num, "firmware_id": firmware_id})
 
-        # 1. Retrieve uploaded file from Redis
+        # 1. Retrieve the uploaded file from the blob store
         file_content, metadata = await retrieve_blob(job_id)
         if not file_content:
             raise RuntimeError("Uploaded file not found in blob store (expired?)")
@@ -217,7 +163,7 @@ async def convert_model_job(job_id: str, user_id: str, model_id: str):
             progress=1.0,
         )
 
-        # 6. Clean up blob from Redis
+        # 6. Clean up the blob
         await delete_blob(job_id)
 
         logger.info("convert_job_complete", file_hash=file_hash, **log_ctx)
@@ -246,8 +192,7 @@ async def _append_model_status(
 
     A read then a write, not an atomic append, and no entry is lost: a model's log is written
     only by the one job its route enqueued (convert or train), one awaited call at a time, and
-    no path runs a job twice (the ``cpu`` function's ``MaximumRetryAttempts: 0``, ARQ's
-    ``max_tries = 1``).
+    no path runs a job twice (the ``cpu`` function's ``MaximumRetryAttempts: 0``).
     """
     payload = {"status": status, **fields}
     if error_message:
@@ -274,7 +219,7 @@ async def train_species_brain_job(job_id: str, user_id: str, model_id: str | Non
     ``ai_models`` row validated with ``label_map`` filled from the classes the user
     chose. When no trainer is configured (or no model row was created) the dataset
     is packaged as an Edge-Impulse-ready ZIP instead and offered for download.
-    Runs on the GPU worker when Redis is configured, in-process otherwise.
+    Runs on the ``cpu`` function under ``WORKER_BACKEND=lambda``, in-process otherwise.
     """
     from app.config import settings
     from app.domain.training import (
@@ -531,8 +476,7 @@ async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: d
     token for the Download buttons, or an organisation id for an API key (#327). ``link_base`` is
     the address the export was started on, for the API's signed download route (#462). The work is in
     ``domain/camtrapdp_export.py``. The ZIP is built in a temporary directory removed at the end,
-    after it is uploaded to the object store (``OBJECT_STORE_BACKEND``: the Azure Blob container
-    ``CAMTRAPDP_EXPORT_CONTAINER`` today, or ``exports/`` in S3).
+    after it is uploaded to the object store's ``exports/`` (``OBJECT_STORE_BACKEND``).
     """
     import tempfile
     from pathlib import Path
@@ -542,7 +486,7 @@ async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: d
 
     logger.info("job_start", job_type="export_camtrapdp_originals", job_id=job_id)
     if not settings.object_store_configured:
-        # Refuse before reading every original from Drive, not at the end.
+        # Refuse before reading every original from the archive, not at the end.
         await update_job(job_id, status=JobStatus.FAILED, error="This server has no storage for exports. Try again later.")
         logger.error(
             "job_failed",
@@ -579,7 +523,7 @@ async def export_camtrapdp_originals_job(job_id: str, selection: dict, caller: d
                 )
                 await update_job(job_id, progress=0.92, message="Saving the export…")
                 filename = export.export_filename(sel.project_id)
-                url = await export.store_export(zip_path, job_id, filename, settings.CAMTRAPDP_EXPORT_CONTAINER, link_base)
+                url = await export.store_export(zip_path, job_id, filename, link_base)
     except export.ExportError as e:
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
         logger.warning("job_failed", job_type="export_camtrapdp_originals", job_id=job_id, error=str(e))
@@ -721,118 +665,6 @@ def _is_uuid(value: object) -> bool:
         return False
 
 
-# Keys per `.in_()` lookup. 50 hashes of 64 hex chars keep the URL near 3.5 KB, the size of
-# the 100-UUID chunks used elsewhere, well under the proxy's request-line limit.
-_DEDUP_CHUNK = 50
-
-
-def unregistered_uploads(svc, candidates: list[dict]) -> list[dict]:
-    """The uploaded files with no media row yet in their deployment, by file_hash or gdrive:// path.
-
-    A photo that appears twice in the batch is kept once, at its first occurrence.
-    """
-    keys = existing_media_keys(svc, candidates)
-    seen: set[tuple[str, str, str]] = set()
-    fresh: list[dict] = []
-    for uf in candidates:
-        own = [("path", archived_path(uf))]
-        if uf.get("file_hash"):
-            own.append(("hash", uf["file_hash"]))
-        batch_keys = [(uf["deployment_id"], *k) for k in own]
-        if any(k in keys for k in own) or any(k in seen for k in batch_keys):
-            continue
-        seen.update(batch_keys)
-        fresh.append(uf)
-    return fresh
-
-
-def existing_media_keys(svc, candidates: list[dict]) -> set[tuple[str, str]]:
-    """Return the ("hash", file_hash) and ("path", file_path) keys the candidates already have.
-
-    Looks up only the candidates' own hashes and gdrive:// paths, per deployment and in chunks,
-    so the read stays small however many photos the deployment holds. A full read of the
-    deployment stopped at PostgREST's 1,000-row cap and let re-uploads duplicate (#317).
-    Soft-deleted rows count, as they always have. A failed lookup skips that chunk's dedup.
-    """
-    by_dep: dict[str, tuple[set[str], set[str]]] = {}
-    for uf in candidates:
-        hashes, paths = by_dep.setdefault(uf["deployment_id"], (set(), set()))
-        if uf.get("file_hash"):
-            hashes.add(uf["file_hash"])
-        paths.add(archived_path(uf))
-
-    keys: set[tuple[str, str]] = set()
-    for dep in sorted(by_dep):
-        for column, values in zip(("file_hash", "file_path"), by_dep[dep]):
-            ordered = sorted(values)
-            for i in range(0, len(ordered), _DEDUP_CHUNK):
-                try:
-                    rows = (
-                        svc.table("media")
-                        .select("file_hash, file_path")
-                        .eq("deployment_id", dep)
-                        .in_(column, ordered[i : i + _DEDUP_CHUNK])
-                        .execute()
-                        .data
-                        or []
-                    )
-                except Exception as exc:
-                    logger.warning("media_dedup_lookup_failed", deployment_id=dep, column=column, error=str(exc))
-                    rows = []
-                for r in rows:
-                    if r.get("file_hash"):
-                        keys.add(("hash", r["file_hash"]))
-                    if r.get("file_path"):
-                        keys.add(("path", r["file_path"]))
-    return keys
-
-
-def plan_ai_coalescing(dep_ids: list[str], active_jobs: list[dict]) -> tuple[list[str], dict[str, str], dict[str, str]]:
-    """Split an upload's deployments by the AI jobs already on them (#284).
-
-    ``active_jobs`` is :func:`app.jobs.store.find_active_ai_jobs`. Returns the deployments
-    that need a new job, ``{deployment: queued job it joins}``, and ``{deployment:
-    processing job}`` for the new job's deployments that one is already running on, so
-    the new job is that run's follow-up. A processing job may already have read its media,
-    so it never covers a deployment on its own; a queued one has not.
-    """
-    queued: dict[str, str] = {}
-    processing: dict[str, str] = {}
-    for job in active_jobs:
-        into = queued if job.get("status") == JobStatus.QUEUED.value else processing
-        for d in job.get("deployment_ids") or []:
-            into.setdefault(d, job["job_id"])
-    new = [d for d in dep_ids if d not in queued]
-    covered = {d: queued[d] for d in dep_ids if d in queued}
-    following = {d: processing[d] for d in new if d in processing}
-    return new, covered, following
-
-
-async def reserve_ai_job(dep_ids: list[str], user_id: str | None) -> tuple[str | None, list[str], dict[str, str], dict[str, str]]:
-    """Create the ``ai_pipeline`` job an upload chunk needs, or find the queued one it joins.
-
-    Returns ``(new job id or None, its deployments, covered, following)`` as in
-    :func:`plan_ai_coalescing`. The check and the create run under one lock
-    (``services.locks``, across processes through Redis or the database), and the new row is written
-    through to Supabase before the lock is let go, so two chunks that arrive together
-    cannot both create a job for one deployment (#284).
-    """
-    from app.services.locks import exclusive  # noqa: PLC0415
-
-    async with exclusive("ai-coalesce", ttl_seconds=60):
-        new_dep_ids, covered, following = plan_ai_coalescing(dep_ids, await find_active_ai_jobs())
-        if not new_dep_ids:
-            return None, new_dep_ids, covered, following
-        ai_job_id = await create_job(
-            user_id=user_id,
-            kind="ai_pipeline",
-            label=f"AI analysis — {len(new_dep_ids)} deployment(s)",
-            deployment_ids=new_dep_ids,
-        )
-        await flush_pending_syncs(ai_job_id)
-        return ai_job_id, new_dep_ids, covered, following
-
-
 def build_pipeline_steps() -> list:
     """Build the ordered pipeline step list from the enabled feature flags.
 
@@ -925,8 +757,7 @@ async def auto_annotate_deployments(
 
     # Heartbeat api_jobs.updated_at across the whole run: a single long step (e.g.
     # SpeciesNet over thousands of images) writes no progress between on_step calls,
-    # so without this the KEDA window could elapse mid-inference and scale the GPU
-    # worker to 0, killing the job (and the 60-min reaper could fail it). No-op when
+    # so without this the 60-min stale-job reaper could fail it mid-inference. No-op when
     # job_id is None. See app.jobs.store.job_heartbeat.
     async with job_heartbeat(job_id):
         for i, dep_id in enumerate(deployment_ids):
@@ -1019,12 +850,12 @@ async def annotate_deployments_job(
     media_ids: list[str] | None = None,
     pipeline: dict | None = None,
 ) -> None:
-    """Registered (ARQ-routable) AI job: annotate + embed a set of deployments.
+    """AI job: annotate + embed a set of deployments.
 
-    This is the offload target for the upload flow's AI phase. When ``REDIS_URL`` is
-    set the upload job enqueues this and it runs on the GPU ``embedding-worker`` (the
-    heavy ML image); with no Redis it falls back to running in-process. Either way it
-    reports status to ``job_id`` so it appears in the user's Processing history.
+    This is the offload target for the upload flow's AI phase. Under ``WORKER_BACKEND=lambda``
+    the upload job enqueues this and it waits in ``api_jobs`` for the REANNZ batch; otherwise the
+    upload runs its AI inline. Either way it reports status to ``job_id`` so it appears in the
+    user's Processing history.
     ``POST /api/pipeline/run`` enqueues it too, with its own steps and settings as the
     ``pipeline`` keyword (``jobs/pipeline_run.py``).
 
@@ -1051,696 +882,11 @@ async def annotate_deployments_job(
         await update_job(job_id, status=JobStatus.FAILED, error=str(exc))
 
 
-async def upload_drive_images_job(job_id: str, payload: dict):
-    """Archive the uploaded originals: to S3 on AWS, to Google Drive on a local backend or the Azure rollback.
-
-    Emits structured ``ProgressEvent``\\s throughout so the frontend can
-    render deterministic progress (no string parsing).  Runs through
-    three phases: DOWNLOAD → DRIVE_UPLOAD → CLEANUP.  Cleanup must
-    finish before the job is marked complete.
-
-    Payload shape::
-
-        {
-            "files": [
-                {"blob_id": "...", "filename": "...", "timestamp": "..."}
-            ],
-            "project": {"id": "...", "name": "..."} | None,
-            "deployment": {"id": "...", "date": "YYYY-MM-DD"} | None
-        }
-    """
-    import asyncio
-
-    logger.info("job_start", job_type="upload_drive_images", job_id=job_id)
-
-    file_entries = payload.get("files", [])
-    total_files = len(file_entries)
-
-    if not file_entries:
-        await update_job(
-            job_id,
-            status=JobStatus.COMPLETED,
-            progress=1.0,
-            message="No files to process.",
-        )
-        return
-
-    await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05)
-    await update_summary(
-        job_id,
-        total=total_files,
-        started_at=datetime.now(timezone.utc),
-        test_photos_skipped=int(payload.get("test_photos_skipped") or 0),
-    )
-    await emit_event(
-        job_id,
-        ProgressEvent(
-            type=EventType.JOB_STARTED,
-            phase=ProgressPhase.DOWNLOAD,
-            total=total_files,
-            message=f"🚀 Starting pipeline for {total_files} images",
-        ),
-    )
-
-    try:
-        from app.services.object_store import archive_service, delete_blob, retrieve_blob
-
-        # Shared mutable state for heartbeat visibility
-        last_event_ts = time.monotonic()
-
-        # ── Heartbeat helper (separate async task) ───────────
-        async def _heartbeat_loop(phase, get_progress, stop_event):
-            """Fires if no event for 10 s — guarantees the UI never stalls."""
-            while not stop_event.is_set():
-                try:
-                    await asyncio.wait_for(stop_event.wait(), timeout=10)
-                    break  # stop was set
-                except asyncio.TimeoutError:
-                    nonlocal last_event_ts
-                    if time.monotonic() - last_event_ts >= 10:
-                        c, t = get_progress()
-                        await emit_event(
-                            job_id,
-                            ProgressEvent(
-                                type=EventType.HEARTBEAT,
-                                phase=phase,
-                                current=c,
-                                total=t,
-                                message=f"Still working… ({c}/{t})",
-                            ),
-                        )
-                        last_event_ts = time.monotonic()
-
-        # ── Phase 1: DOWNLOAD from temporary storage ─────────────
-        await start_phase(job_id, ProgressPhase.DOWNLOAD)
-
-        files_with_bytes = []
-        download_completed = 0
-        sem = asyncio.Semaphore(5)
-
-        async def fetch(idx, entry):
-            nonlocal download_completed, last_event_ts
-            async with sem:
-                content, _ = await retrieve_blob(entry["blob_id"])
-
-                download_completed += 1
-                # Budget: download 0.05→0.20, drive-upload 0.20→0.45, register/cleanup
-                # →0.50, AI pipeline 0.50→1.0 (the AI phase is the longest, so it owns
-                # the bulk of the bar instead of the bar freezing at ~99%).
-                progress = 0.05 + (0.15 * (download_completed / total_files))
-                await update_job(job_id, progress=min(progress, 0.20))
-
-                if content:
-                    await update_summary(job_id, downloaded_inc=1)
-                    await emit_event(
-                        job_id,
-                        ProgressEvent(
-                            type=EventType.FILE_SUCCESS,
-                            phase=ProgressPhase.DOWNLOAD,
-                            current=download_completed,
-                            total=total_files,
-                            file_index=idx + 1,
-                            filename=entry["filename"],
-                            message=f"📥 Loaded image {download_completed}/{total_files} from temporary storage ✓",
-                        ),
-                    )
-                else:
-                    await update_summary(job_id, failed_inc=1)
-                    await emit_event(
-                        job_id,
-                        ProgressEvent(
-                            type=EventType.FILE_FAILURE,
-                            phase=ProgressPhase.DOWNLOAD,
-                            current=download_completed,
-                            total=total_files,
-                            file_index=idx + 1,
-                            filename=entry["filename"],
-                            message=f"⚠️ Image {download_completed}/{total_files} ({entry['filename']}) failed to download",
-                        ),
-                    )
-
-                last_event_ts = time.monotonic()
-                return entry, content
-
-        hb_stop = asyncio.Event()
-        hb_task = asyncio.create_task(
-            _heartbeat_loop(
-                ProgressPhase.DOWNLOAD,
-                lambda: (download_completed, total_files),
-                hb_stop,
-            )
-        )
-
-        results = await asyncio.gather(*[fetch(i, e) for i, e in enumerate(file_entries)])
-
-        hb_stop.set()
-        try:
-            await hb_task
-        except asyncio.CancelledError:
-            pass
-
-        for entry, content in results:
-            if content:
-                files_with_bytes.append(
-                    {
-                        "file_bytes": content,
-                        "filename": entry["filename"],
-                        "timestamp": entry.get("timestamp"),
-                        "project": entry.get("project"),
-                        "deployment": entry.get("deployment"),
-                        # Parsed EXIF from the upload request — must be forwarded
-                        # through this hop or media.exif_metadata ends up None.
-                        "exif": entry.get("exif"),
-                    }
-                )
-
-        await complete_phase(job_id, ProgressPhase.DOWNLOAD)
-
-        if not files_with_bytes:
-            logger.warning("drive_upload_no_files_downloaded", job_id=job_id)
-            await update_job(
-                job_id,
-                status=JobStatus.FAILED,
-                error="No files could be downloaded from storage",
-                message="Failed: could not download any files from temporary storage.",
-            )
-            return
-
-        # ── Phase 1.5: PREPROCESS (rename files, build folder names) ──
-        try:
-            from app.domain.photo_preprocessing import preprocess_file_batch
-
-            # Group files by deployment ID
-            dep_groups: dict[str, list] = {}
-            for f in files_with_bytes:
-                dep_id = f.get("deployment", {}).get("id", "unknown")
-                dep_groups.setdefault(dep_id, []).append(f)
-
-            # Preprocess each deployment group
-            preprocessed_files = []
-            for dep_id, group in dep_groups.items():
-                deployment = group[0].get("deployment", {})
-                project = group[0].get("project", {})
-                if project and deployment:
-                    dep_folder, proj_folder, group = preprocess_file_batch(group, deployment, project)
-                    # Stamp folder names onto every file in this group
-                    for f in group:
-                        f["_deployment_folder"] = dep_folder
-                        f["_project_folder"] = proj_folder
-                preprocessed_files.extend(group)
-
-            files_with_bytes = preprocessed_files
-
-            await emit_event(
-                job_id,
-                ProgressEvent(
-                    type=EventType.PROGRESS,
-                    phase=ProgressPhase.DOWNLOAD,
-                    message=f"📝 Preprocessed {len(files_with_bytes)} images (renamed & sorted)",
-                ),
-            )
-        except Exception as preprocess_err:
-            # Non-fatal: if preprocessing fails, continue with original names
-            logger.warning(
-                "photo_preprocessing_failed",
-                error=str(preprocess_err),
-                job_id=job_id,
-            )
-            await emit_event(
-                job_id,
-                ProgressEvent(
-                    type=EventType.PROGRESS,
-                    phase=ProgressPhase.DOWNLOAD,
-                    message=f"⚠️ Photo preprocessing skipped: {preprocess_err}",
-                ),
-            )
-
-        # ── Phase 2: DRIVE UPLOAD ────────────────────────────
-        await start_phase(job_id, ProgressPhase.DRIVE_UPLOAD)
-
-        drive = archive_service()
-        drive_total = len(files_with_bytes)
-        drive_completed = 0
-        last_event_ts = time.monotonic()
-
-        async def on_drive_file_event(
-            action,
-            *,
-            filename="",
-            folder_name="",
-            index=0,
-            total=0,
-            error="",
-        ):
-            nonlocal drive_completed, last_event_ts
-            last_event_ts = time.monotonic()
-
-            if action == "folder_created":
-                await emit_event(
-                    job_id,
-                    ProgressEvent(
-                        type=EventType.FOLDER_CREATED,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
-                        message=f'📁 Created folder "{folder_name}" in Google Drive',
-                    ),
-                )
-            elif action == "uploaded":
-                drive_completed = index
-                await update_summary(job_id, uploaded_inc=1)
-                progress = 0.20 + (0.25 * (index / total))
-                await update_job(job_id, progress=min(progress, 0.45))
-                await emit_event(
-                    job_id,
-                    ProgressEvent(
-                        type=EventType.FILE_SUCCESS,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
-                        current=index,
-                        total=total,
-                        filename=filename,
-                        message=f"☁️ Uploaded {filename} ({index}/{total}) ✓",
-                    ),
-                )
-            elif action == "skipped":
-                drive_completed = index
-                await update_summary(job_id, skipped_inc=1)
-                progress = 0.20 + (0.25 * (index / total))
-                await update_job(job_id, progress=min(progress, 0.45))
-                await emit_event(
-                    job_id,
-                    ProgressEvent(
-                        type=EventType.FILE_SKIP,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
-                        current=index,
-                        total=total,
-                        filename=filename,
-                        message=f"⏭️ {filename} ({index}/{total}) already exists (skipped)",
-                    ),
-                )
-            elif action == "failed":
-                drive_completed = index
-                await update_summary(job_id, failed_inc=1)
-                await emit_event(
-                    job_id,
-                    ProgressEvent(
-                        type=EventType.FILE_FAILURE,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
-                        current=index,
-                        total=total,
-                        filename=filename,
-                        message=f"⚠️ Failed to upload {filename} ({index}/{total}): {error}",
-                    ),
-                )
-
-        hb_stop2 = asyncio.Event()
-        hb_task2 = asyncio.create_task(
-            _heartbeat_loop(
-                ProgressPhase.DRIVE_UPLOAD,
-                lambda: (drive_completed, drive_total),
-                hb_stop2,
-            )
-        )
-
-        stats = await drive.upload_analysis_images(
-            files=files_with_bytes,
-            file_callback=on_drive_file_event,
-        )
-
-        hb_stop2.set()
-        try:
-            await hb_task2
-        except asyncio.CancelledError:
-            pass
-
-        await complete_phase(job_id, ProgressPhase.DRIVE_UPLOAD)
-
-        # ── Register uploaded images as media rows ───────────
-        # Without this the images live in Google Drive but never appear in the
-        # Annotations grid (which queries the `media` table) and the AI pipeline
-        # has nothing to run on. One row per newly-uploaded file, pointing at the
-        # Drive object via gdrive:// so the media resolver can serve thumbnails.
-        import uuid as _uuid
-
-        from app.services.supabase_client import create_service_client
-
-        uploaded = stats.get("files", []) or []
-        # The exif-upload path (no media_id) registers media; CamtrapDP (media_id) patches.
-        candidates = [uf for uf in uploaded if uf.get("deployment_id") and uf.get("file_id") and not uf.get("media_id")]
-        svc = create_service_client()
-
-        # ── Guard 1: dedup. Skip files that already have a media row, by file_hash
-        # (the schema's dedup key) OR by gdrive:// path (covers rows lacking a hash,
-        # e.g. back-filled). Because upload_file now returns Drive-skipped duplicates
-        # too, this also *back-fills* a media row for an image that's in Drive but has
-        # no DB row yet — so re-upload is self-healing instead of stranding images.
-        media_rows = [
-            {
-                "id": str(_uuid.uuid4()),
-                "deployment_id": uf["deployment_id"],
-                "file_path": archived_path(uf),
-                "file_name": uf.get("filename") or "image.jpg",
-                "file_mediatype": "image/jpeg",
-                "timestamp": _normalize_exif_timestamp(uf.get("timestamp")),
-                "file_public": False,
-                "file_hash": uf.get("file_hash"),
-                # Full parsed EXIF from upload time (camera variant, capture
-                # settings, NN scores) — None is dropped by the chunk filter below.
-                "exif_metadata": uf.get("exif"),
-            }
-            for uf in unregistered_uploads(svc, candidates)
-        ]
-        # The rows that landed: this batch's thumbnails are made from them below (#620).
-        registered: list[dict] = []
-        if media_rows:
-            for i in range(0, len(media_rows), 100):
-                chunk = [{k: v for k, v in r.items() if v is not None} for r in media_rows[i : i + 100]]
-                try:
-                    svc.table("media").insert(chunk).execute()
-                    registered.extend(chunk)
-                except Exception as exc:
-                    # A batch insert is all-or-nothing, so one bad row strands the whole
-                    # chunk (and silently leaves images with no media → empty Annotations).
-                    # Fall back to per-row inserts so good rows still land and the
-                    # offending row is identified.
-                    logger.warning("media_register_chunk_failed", error=str(exc), job_id=job_id)
-                    for row in chunk:
-                        try:
-                            svc.table("media").insert(row).execute()
-                            registered.append(row)
-                        except Exception as row_exc:
-                            logger.warning(
-                                "media_register_failed",
-                                error=str(row_exc),
-                                file_name=row.get("file_name"),
-                                timestamp=row.get("timestamp"),
-                                job_id=job_id,
-                            )
-            media_created = len(registered)
-            logger.info("media_registered", count=media_created, job_id=job_id)
-            await emit_event(
-                job_id,
-                ProgressEvent(
-                    type=EventType.PROGRESS,
-                    phase=ProgressPhase.DRIVE_UPLOAD,
-                    message=f"🗂️ Registered {media_created} image(s) — view them in Annotations",
-                ),
-            )
-
-            # Reflect the camera's own verdict (the EXIF UserComment scores) as Camera AI
-            # observations now that the rows exist: the camera decided in the field, so
-            # its result should not wait for the cloud pipeline (minutes on CPU) and must
-            # not depend on the run_ai opt-out. Idempotent, so the call in
-            # auto_annotate_deployments stays harmless. Best-effort (never raises).
-            from app.domain.edge_reflection import reflect_edge_deployment  # noqa: PLC0415
-
-            reflected = 0
-            for dep_id in sorted(
-                {
-                    entry["deployment"]["id"]
-                    for entry in file_entries
-                    if isinstance(entry.get("deployment"), dict) and _is_uuid(entry["deployment"].get("id"))
-                }
-            ):
-                reflected += await reflect_edge_deployment(dep_id)
-            if reflected:
-                await emit_event(
-                    job_id,
-                    ProgressEvent(
-                        type=EventType.PROGRESS,
-                        phase=ProgressPhase.DRIVE_UPLOAD,
-                        message=f"📟 Camera AI results recorded for {reflected} image(s)",
-                    ),
-                )
-
-            # NOTE: the AI pipeline is NOT triggered here. It runs once, inline, in the
-            # dedicated AI_PIPELINE phase below (after cleanup) so it has proper progress
-            # events and the job's final status reflects it. Triggering it here as well
-            # caused two concurrent pipelines per deployment (the torch.fx detector race).
-
-        # ── Phase 3: CLEANUP ─────────────────────────────────
-        await start_phase(job_id, ProgressPhase.CLEANUP)
-        await update_job(job_id, progress=0.47)
-
-        blob_ids = [entry["blob_id"] for entry in file_entries]
-
-        async def _cleanup_blobs():
-            nonlocal last_event_ts
-            completed = 0
-            for bid in blob_ids:
-                try:
-                    await delete_blob(bid)
-                except Exception:
-                    pass
-                completed += 1
-
-                last_event_ts = time.monotonic()  # keep the stall heartbeat fresh
-            return completed
-
-        deleted = await _cleanup_blobs()
-        if deleted:
-            logger.info("drive_upload_intermediate_files_cleaned", count=deleted)
-            # One summary line instead of one event per buffer (which flooded the
-            # dock log on small batches, where total // 10 rounded to 0 → emit-every).
-            await emit_event(
-                job_id,
-                ProgressEvent(type=EventType.PROGRESS, phase=ProgressPhase.CLEANUP, message=f"🧹 Cleaned up {deleted} temporary buffer(s)"),
-            )
-        await update_job(job_id, progress=0.50)
-        await complete_phase(job_id, ProgressPhase.CLEANUP)
-
-        # ── Phase 4: AI PIPELINE (auto-run once per deployment after Drive sync) ─
-        # Imports deferred to keep the top-level module lightweight.
-        from app.config import settings  # noqa: PLC0415
-        from app.domain.pipeline import run_pipeline  # noqa: PLC0415
-
-        _user_id = payload.get("user_id")
-        # Unique, real (UUID) deployment IDs present in this upload batch. Unresolved
-        # folder prefixes like "00000000" (unconfigured camera) are dropped — they're
-        # not real deployments and would crash the pipeline's Postgres queries.
-        _dep_ids: list[str] = list(
-            {
-                entry["deployment"]["id"]
-                for entry in file_entries
-                if isinstance(entry.get("deployment"), dict) and _is_uuid(entry["deployment"].get("id"))
-            }
-        )
-
-        # Step set from the enabled flags (same source as auto_annotate_deployments),
-        # so this single inline run includes SpeciesNet/BioCLIP/etc. when enabled.
-        _steps = build_pipeline_steps()
-        # User opt-out from the upload UI (run_ai=false) → skip AI/Brain; the upload +
-        # Drive archival still complete. Default true preserves the auto-annotate behaviour.
-        _run_ai = payload.get("run_ai", True)
-        if _dep_ids and _steps and not _run_ai:
-            logger.info("ai_pipeline_skipped_by_request", job_id=job_id, deployments=len(_dep_ids))
-        pipeline_errors = 0
-        # (AI job id, enqueue_job's route) when another job runs the AI, for the final message.
-        ai_queued: tuple[str, str] | None = None
-        # Run the AI inline only on a single-container / dev image (no GPU offload).
-        # With REDIS_URL set (the ARQ GPU worker) or WORKER_BACKEND=lambda (the REANNZ
-        # batch), the heavy AI is offloaded (the `elif` branch below) so this CPU
-        # process never imports torch/SpeciesNet.
-        if _dep_ids and _steps and _run_ai and not settings.gpu_offload_configured:
-            await start_phase(job_id, ProgressPhase.AI_PIPELINE)
-            # Record the resolved deployments so the Annotations grid can show a
-            # "being processed" banner for them while this inline AI phase runs.
-            await set_job_deployments(job_id, _dep_ids)
-            # The AI phase owns the tail of the progress bar (0.50 → 1.0): it is by far
-            # the longest phase, so the bar keeps moving + logs a line per step instead
-            # of freezing at the end of the upload.
-            _ai_total = max(1, len(_dep_ids) * len(_steps))
-            _ai_done = 0
-
-            for _dep_id in _dep_ids:
-
-                async def _on_step(step_name: str, _i: int, _n: int, _dep=_dep_id) -> None:
-                    nonlocal _ai_done
-                    await emit_event(
-                        job_id,
-                        ProgressEvent(
-                            type=EventType.PROGRESS,
-                            phase=ProgressPhase.AI_PIPELINE,
-                            message=f"{_STEP_EMOJI.get(step_name, '🔬')} {_STEP_LABEL.get(step_name, step_name)} — {_dep[:8]}…",
-                        ),
-                    )
-                    await update_job(job_id, progress=min(0.50 + 0.48 * (_ai_done / _ai_total), 0.98))
-                    _ai_done += 1
-
-                try:
-                    _result = await run_pipeline(
-                        deployment_id=_dep_id,
-                        steps=_steps,
-                        confidence_threshold=0.2,
-                        user_id=_user_id,
-                        on_step=_on_step,
-                    )
-                    await emit_detection_notifications(_dep_id)
-                    await emit_event(
-                        job_id,
-                        ProgressEvent(
-                            type=EventType.FILE_SUCCESS,
-                            phase=ProgressPhase.AI_PIPELINE,
-                            message=(f"✅ AI analysis complete — deployment {_dep_id[:8]}: {_result.total_observations} observation(s) created"),
-                        ),
-                    )
-                    # Wildlife Brain: embed + cluster the new animal crops so the
-                    # Group → Cluster (embeddings) view populates. Best-effort (never
-                    # raises) so a missing GPU / vector store can't break the upload.
-                    await emit_event(
-                        job_id,
-                        ProgressEvent(
-                            type=EventType.PROGRESS,
-                            phase=ProgressPhase.AI_PIPELINE,
-                            message=f"🧠 Clustering similar images, {_dep_id[:8]}…",
-                        ),
-                    )
-                    await auto_embed_deployment(_dep_id, user_id=_user_id)
-                except Exception as _pipeline_err:
-                    pipeline_errors += 1
-                    logger.warning(
-                        "auto_pipeline_failed",
-                        deployment_id=_dep_id,
-                        error=str(_pipeline_err),
-                        job_id=job_id,
-                    )
-                    await emit_event(
-                        job_id,
-                        ProgressEvent(
-                            type=EventType.FILE_FAILURE,
-                            phase=ProgressPhase.AI_PIPELINE,
-                            message=f"⚠️ AI analysis failed for deployment {_dep_id[:8]}: {_pipeline_err}",
-                        ),
-                    )
-            await complete_phase(job_id, ProgressPhase.AI_PIPELINE)
-
-        # ── Phase 4 (offloaded): with a Redis-backed GPU worker configured, the
-        # heavy AI runs there (the two-container split) instead of in this CPU
-        # process. The upload itself is complete; AI is tracked as its own
-        # Processing-history job. enqueue_job falls back to in-process if Redis is
-        # unreachable, so this never silently drops the analysis. ──
-        elif _dep_ids and _steps and _run_ai and settings.gpu_offload_configured:
-            from datetime import timedelta  # noqa: PLC0415
-
-            from app.jobs.dispatch import enqueue_job  # noqa: PLC0415
-
-            await start_phase(job_id, ProgressPhase.AI_PIPELINE)
-
-            # Debounced coalescing. A chunked upload sends ~18 requests (10 images each), each
-            # firing its own AI job → a queue full of redundant runs. The fix is three parts:
-            #   1) Enqueue the AI job **deferred** by ANNOTATE_DEBOUNCE_SECONDS. The api_jobs row
-            #      stays 'queued' through that window AND while it waits for a run already on the
-            #      deployment (run_pipeline's per-deployment lock); it turns 'processing' only when
-            #      it reads its media. So all later chunks (2) find it and reuse it, and when it
-            #      runs every image is already registered.
-            #   2) Reuse any queued AI job covering the deployment instead of enqueuing again. A
-            #      deployment covered only by a 'processing' job gets one follow-up job, which
-            #      later chunks join through (2) (#284).
-            #   3) reserve_ai_job holds a lock across the check and the create, so concurrent
-            #      chunks cannot both create one.
-            # Net: one AI run per deployment per upload, plus at most one follow-up for the
-            # photos that arrive while it runs.
-            ai_job_id, new_dep_ids, covered, following = await reserve_ai_job(_dep_ids, _user_id)
-            if ai_job_id:
-                route = await enqueue_job(
-                    "annotate_deployments_job",
-                    ai_job_id,
-                    new_dep_ids,
-                    _user_id,
-                    _defer_by=timedelta(seconds=ANNOTATE_DEBOUNCE_SECONDS),
-                )
-                ai_queued = (ai_job_id, route)
-                follow_note = f", after the run already going (job {next(iter(following.values()))[:8]}) finishes" if following else ""
-                await emit_event(
-                    job_id,
-                    ProgressEvent(
-                        type=EventType.FILE_SUCCESS,
-                        phase=ProgressPhase.AI_PIPELINE,
-                        child_job_id=ai_job_id,
-                        message=(
-                            f"🛰️ Queued AI analysis for {len(new_dep_ids)} deployment(s) on the AI worker{follow_note} "
-                            f"— track it in Processing history (job {ai_job_id[:8]})"
-                        ),
-                    ),
-                )
-            else:
-                # Everything is already covered — chain the dock onto the existing job so it
-                # still tracks the analysis to completion instead of enqueuing a duplicate.
-                existing_id = covered[_dep_ids[0]]
-                # The job it joins went where enqueue_job sends this one.
-                ai_queued = (existing_id, "batch" if settings.WORKER_BACKEND == "lambda" else "arq")
-                await emit_event(
-                    job_id,
-                    ProgressEvent(
-                        type=EventType.FILE_SUCCESS,
-                        phase=ProgressPhase.AI_PIPELINE,
-                        child_job_id=existing_id,
-                        message=(
-                            f"🛰️ AI analysis already queued for {len(_dep_ids)} deployment(s) "
-                            f"(job {existing_id[:8]}) — new images will be included in that run"
-                        ),
-                    ),
-                )
-            # No complete_phase here: the AI has only been handed on, and an "ai_pipeline complete"
-            # line in the log read as if it had run (#432).
-
-        # What the AI did, for the final message and the job's result (#432). An upload that did not
-        # run it says why in its log as well, which is what Processing history shows.
-        ai_result, ai_words = upload_ai_outcome(_dep_ids, _steps, _run_ai, ai_queued)
-        if ai_result["ai"] == "not_run":
-            await emit_event(job_id, ProgressEvent(type=EventType.PROGRESS, phase=ProgressPhase.AI_PIPELINE, message=f"⏭️ {ai_words}"))
-
-        # ── Thumbnails when the AI does not run soon: they are its first step, so make them here ──
-        if registered and upload_makes_thumbnails(_dep_ids, _steps, _run_ai, ai_queued[1] if ai_queued else None):
-            await make_batch_thumbnails(job_id, registered)
-
-        # ── Final status (Drive sync + AI pipeline done) ──────────────────
-        job_data = await get_job(job_id)
-        summary = job_data.summary if job_data else None
-        failed_count = summary.failed if summary else 0
-        uploaded_count = summary.uploaded if summary else 0
-        skipped_count = summary.skipped if summary else 0
-
-        final_status = JobStatus.COMPLETED_WITH_ERRORS if (failed_count > 0 or pipeline_errors > 0) else JobStatus.COMPLETED
-
-        if final_status == JobStatus.COMPLETED_WITH_ERRORS:
-            issue_parts = []
-            if failed_count > 0:
-                issue_parts.append(f"{failed_count} Drive error(s)")
-            if pipeline_errors > 0:
-                issue_parts.append(f"{pipeline_errors} AI error(s)")
-            final_msg = f"⚠️ Done with issues — {uploaded_count} uploaded, {skipped_count} skipped, {', '.join(issue_parts)}"
-        else:
-            final_msg = f"✅ Done: {drive_total} images synced to Drive, {ai_words}"
-
-        await update_job(
-            job_id,
-            status=final_status,
-            progress=1.0,
-            message=final_msg,
-            result=ai_result,
-        )
-
-        logger.info(
-            "job_complete",
-            job_type="upload_drive_images",
-            job_id=job_id,
-            **stats,
-        )
-
-    except Exception as e:
-        await update_job(
-            job_id,
-            status=JobStatus.FAILED,
-            error=str(e),
-            message=f"❌ Failed to save the images to storage: {str(e)}",
-        )
-        logger.error(
-            "job_failed",
-            job_type="upload_drive_images",
-            job_id=job_id,
-            error=str(e),
-        )
-        # Without ARQ, we don't auto-retry.
-        return
+async def upload_images_job(job_id: str, payload: dict):
+    """Archive an upload's photos to S3 and register their media rows: ``jobs/upload.py``."""
+    from app.jobs.upload import run_upload
+
+    await run_upload(job_id, payload)
 
 
 async def backfill_thumbnails_job(job_id: str, deployment_id: str):
@@ -1759,68 +905,6 @@ async def backfill_thumbnails_job(job_id: str, deployment_id: str):
     except Exception as e:
         logger.error("job_failed", job_type="backfill_thumbnails", job_id=job_id, error=str(e))
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
-
-
-def upload_makes_thumbnails(deployment_ids: list[str], steps: list, run_ai: bool, ai_route: str | None = None) -> bool:
-    """Whether an upload job makes its photos' thumbnails itself instead of leaving them to the AI run.
-
-    They are the AI pipeline's first step (media_prep). An upload whose AI does not run (run_ai
-    off, or no AI configured) has nothing else to make them, and one whose AI waits for the next
-    GPU run (``ai_route == "batch"``, AWS) would have them hours later. Either way the review grid
-    would say "Processing…" with nothing running.
-    """
-    ai_runs_soon = bool(steps and run_ai) and ai_route != "batch"
-    return bool(deployment_ids) and not ai_runs_soon
-
-
-async def make_batch_thumbnails(job_id: str, rows: list[dict]) -> int:
-    """Make the thumbnails of the photos one upload job registered, newest first; returns how many.
-
-    Only this batch's photos, in the review grid's order, in the job that registered them: the
-    browser sends an upload's photos newest first in batches of about 10, so the top of the grid
-    fills first, with no wait for later batches to join a deployment-wide job (#620). A photo
-    whose thumbnail fails here is left to the grid's Retry and automatic retry, which run the
-    deployment-wide backfill (``start_thumbnail_backfill``).
-    """
-    from app.domain.pipeline import MediaPreparationStep  # noqa: PLC0415
-
-    deployments = ",".join(sorted({r["deployment_id"] for r in rows}))
-    result = await MediaPreparationStep().run(rows, deployments, {})
-    made = result.media_processed - result.errors
-    logger.info("thumbnails_made_by_upload", job_id=job_id, made=made, failed=result.errors, deployments=deployments)
-    note = f", {result.errors} failed (Retry on the grid makes them)" if result.errors else ""
-    await emit_event(
-        job_id,
-        ProgressEvent(type=EventType.PROGRESS, phase=ProgressPhase.AI_PIPELINE, message=f"🖼️ Thumbnails made for {made} image(s){note}"),
-    )
-    return made
-
-
-def upload_ai_outcome(deployment_ids: list[str], steps: list, run_ai: bool, queued: tuple[str, str] | None = None) -> tuple[dict[str, str], str]:
-    """What an upload's AI did (#432): the job's ``result``, and the words its final message ends with.
-
-    ``queued`` is ``(AI job id, enqueue_job's route)`` when another job runs the AI; without it
-    the AI ran in the upload job, unless one of the conditions for running it failed. The
-    ``result`` is ``{"ai": "ran"}``, ``{"ai": "queued", "ai_job_id": ...}`` or ``{"ai": "not_run",
-    "ai_reason": ...}``; the upload dock reads ``ai_reason``. A job on the GPU batch states the wait
-    as the dock does ("Waiting for the next GPU run, in about 4 hours").
-    """
-    if not run_ai:
-        reason = "turned off for this upload"
-    elif not deployment_ids:
-        reason = "no photo matched a deployment"
-    elif not steps:
-        reason = "no AI step enabled"
-    elif queued:
-        ai_job_id, route = queued
-        wait = ""
-        if route == "batch":
-            phrase = batch_wait_phrase()
-            wait = f" for the next GPU run, {phrase}" if phrase else " for the next GPU run"
-        return {"ai": "queued", "ai_job_id": ai_job_id}, f"AI analysis queued{wait} (job {ai_job_id[:8]})"
-    else:
-        return {"ai": "ran"}, "AI analysis complete"
-    return {"ai": "not_run", "ai_reason": reason}, f"AI not run ({reason})"
 
 
 async def start_thumbnail_backfill(deployment_id: str, user_id: str | None) -> str:
@@ -2081,6 +1165,23 @@ async def nightly_label_checks_job(job_id: str, since: str):
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
+async def grouping_fill_in_job(job_id: str):
+    """Queue a grouping for the deployments with animal crops and no groups (#652, ``jobs/grouping_fill_in.py``)."""
+    from app.jobs.grouping_fill_in import queue_groupings
+
+    logger.info("job_start", job_type="grouping_fill_in", job_id=job_id)
+    await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05, message="Finding deployments with no groups…")
+    try:
+        chosen = await queue_groupings()
+        crops = sum(n for _dep, n in chosen)
+        logger.info("grouping_fill_in_queued", job_id=job_id, deployments=[dep for dep, _n in chosen], crops=crops)
+        message = f"Grouping queued for {len(chosen)} deployment(s), {crops} crops"
+        await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=message, result={"deployments": len(chosen)})
+    except Exception as e:
+        logger.error("job_failed", job_type="grouping_fill_in", job_id=job_id, error=str(e))
+        await update_job(job_id, status=JobStatus.FAILED, error=str(e))
+
+
 JOBS = [
     convert_model_job,
     train_species_brain_job,
@@ -2089,7 +1190,7 @@ JOBS = [
     import_camtrapdp_job,
     download_pretrained_job,
     download_github_pretrained_job,
-    upload_drive_images_job,
+    upload_images_job,
     annotate_deployments_job,
     backfill_thumbnails_job,
     embed_deployment_job,
@@ -2103,5 +1204,9 @@ JOBS = [
     sync_inat_job,
     label_checks_job,
     nightly_label_checks_job,
-    migrate_archive_job,
+    grouping_fill_in_job,
 ]
+
+# The upload job's old name: an invoke sent by an api function still on the previous release, or
+# queued before the deploy, still finds it (lambda_events.run_job_event). Remove in #564's Docs step.
+upload_drive_images_job = upload_images_job

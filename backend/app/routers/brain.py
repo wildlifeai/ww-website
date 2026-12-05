@@ -11,11 +11,11 @@ routes are behind ``FF_ACTIVE_LEARNING_ENABLED``; the rest have no flag (#563).
 from __future__ import annotations
 
 import asyncio
+import uuid
 from dataclasses import asdict
 
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from postgrest import CountMethod
 
 from app.authz import (
     WRITE_REFUSED,
@@ -33,7 +33,9 @@ from app.authz import (
 )
 from app.config import settings
 from app.dependencies import get_current_user, get_verified_user, require_not_demo
-from app.domain import cluster_labels, human_verdicts
+from app.domain import cluster_labels, embedding_lifecycle, human_verdicts
+from app.domain.pipeline import read_by_media
+from app.domain.project_archive import refuse_if_archived
 from app.middleware.rate_limit import limiter
 from app.schemas.brain import (
     ConfirmClusterRequest,
@@ -52,22 +54,16 @@ logger = structlog.get_logger()
 
 router = APIRouter(prefix="/api/brain", tags=["brain"])
 
-# On Lambda an answer must stay under 6 MB and finish within 30 s. A photo costs about 45 bytes
-# of the clusters/multi answer (70 in #457's reckoning, which reaches 6 MB near 90,000), so
-# 50,000 stays under 3.5 MB either way and takes 50 reads of 1,000 rows. The cap goes once the
-# grid asks only for its page's clusters (#474).
-MULTI_CLUSTER_MAX_PHOTOS = 50_000
-
-
 ACTIVE_LEARNING_OFF = "Active learning is disabled (FF_ACTIVE_LEARNING_ENABLED)."
 
 
 @router.post("/embed/{deployment_id}", dependencies=[Depends(require_deployment_write)])
 @limiter.limit("10/minute")
 async def embed_deployment(request: Request, deployment_id: str, body: EmbedRequest | None = None, user=Depends(get_verified_user)):
-    """Embed + cluster a deployment: enqueues a GPU job."""
+    """Embed + cluster a deployment: enqueues a GPU job. ``409 PROJECT_ARCHIVED`` in an archived project."""
     req_id = getattr(request.state, "request_id", None)
     body = body or EmbedRequest()
+    await refuse_if_archived(deployment_ids=[deployment_id])
 
     from app.jobs.dispatch import enqueue_job
     from app.jobs.store import create_job
@@ -82,7 +78,11 @@ async def embed_deployment(request: Request, deployment_id: str, body: EmbedRequ
 
 @router.get("/clusters/{deployment_id}", dependencies=[Depends(require_deployment_access)])
 async def list_clusters(request: Request, deployment_id: str, user=Depends(get_current_user)):
-    """List HDBSCAN clusters for the deployment's latest embedding run."""
+    """List HDBSCAN clusters for the deployment's latest embedding run.
+
+    With no run yet, ``photos`` and ``crops`` count the deployment's live photos and those with an
+    animal crop, so the Clusters page can say why there are no groups (#652); both are null once
+    it has a run."""
     req_id = getattr(request.state, "request_id", None)
 
     svc = create_service_client()
@@ -100,18 +100,21 @@ async def list_clusters(request: Request, deployment_id: str, user=Depends(get_c
         if not latest.data:
             return None, []
         run_id = rows_of(latest)[0]["id"]
-        clusters = (
-            svc.table("cluster_assignments")
-            .select("*")
-            .eq("deployment_id", deployment_id)
-            .eq("embedding_run_id", run_id)
-            .order("image_count", desc=True)
-            .execute()
+        clusters = read_all(
+            lambda: (
+                svc.table("cluster_assignments")
+                .select("*")
+                .eq("deployment_id", deployment_id)
+                .eq("embedding_run_id", run_id)
+                .order("image_count", desc=True)
+                .order("id")
+            )
         )
-        return run_id, rows_of(clusters)
+        return run_id, clusters
 
     run_id, clusters = await asyncio.to_thread(_fetch)
-    return ApiResponse(data={"embedding_run_id": run_id, "clusters": clusters}, meta=ApiMeta(request_id=req_id))
+    photos, crops = (None, None) if run_id else await asyncio.to_thread(embedding_lifecycle.photos_and_crops, svc, deployment_id)
+    return ApiResponse(data={"embedding_run_id": run_id, "clusters": clusters, "photos": photos, "crops": crops}, meta=ApiMeta(request_id=req_id))
 
 
 @router.get("/clusters/{deployment_id}/labels", dependencies=[Depends(require_deployment_access)])
@@ -132,9 +135,10 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
     """Aggregate clusters across multiple deployments.
 
     Returns clusters from each deployment's latest completed embedding run,
-    grouped by model variant (ViT-H vs ViT-S are separate vector spaces).
-    Optionally filters member media by cluster_confidence >= min_confidence.
-    On Lambda, a selection over ``MULTI_CLUSTER_MAX_PHOTOS`` photos answers ``TOO_MANY_PHOTOS``.
+    grouped by model variant (ViT-H vs ViT-S are separate vector spaces), and where each of
+    ``media_ids``, the grid's page, sits: its cluster, or among the outliers. The answer grows
+    with the page, not with the deployments (#474). Optionally filters member media by
+    cluster_confidence >= min_confidence.
     """
     req_id = getattr(request.state, "request_id", None)
 
@@ -149,46 +153,51 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
 
     svc = create_service_client()
 
-    def _members_query(columns: str, count: CountMethod | None = None):
-        query = svc.table("media_embeddings").select(columns, count=count).in_("deployment_id", body.deployment_ids)
+    # Only well-formed ids reach the uuid column: an uploading placeholder's id would fail the read.
+    page = [m for m in dict.fromkeys(body.media_ids) if _is_uuid(m)]
+
+    def _members_query(ids: list[str]):
+        query = (
+            svc.table("media_embeddings")
+            .select("media_id, cluster_id, deployment_id, cluster_confidence, is_outlier")
+            .in_("deployment_id", body.deployment_ids)
+            .in_("media_id", ids)
+        )
         if body.min_confidence > 0:
             query = query.gte("cluster_confidence", body.min_confidence)
-        return query
-
-    if settings.WW_LAMBDA_ROLE:
-        photos = await asyncio.to_thread(lambda: _members_query("media_id", CountMethod.exact).limit(1).execute().count or 0)
-        if photos > MULTI_CLUSTER_MAX_PHOTOS:
-            message = f"Grouping by cluster covers up to {MULTI_CLUSTER_MAX_PHOTOS:,} photos; this selection has {photos:,}."
-            message += " Choose fewer deployments."
-            return ApiResponse(error=ApiError(code="TOO_MANY_PHOTOS", message=message), meta=ApiMeta(request_id=req_id))
+        return query.order("media_id")
 
     def _fetch():
-        # 1. Get the latest completed embedding run per deployment.
-        runs_resp = (
-            svc.table("embedding_runs")
-            .select("id, deployment_id, model_name")
-            .in_("deployment_id", body.deployment_ids)
-            .eq("status", "complete")
-            .order("created_at", desc=True)
-            .execute()
+        # 1. Get the latest completed embedding run per deployment, from every page: a
+        # deployment whose latest run fell past row 1,000 would drop out (#599).
+        runs = read_all(
+            lambda: (
+                svc.table("embedding_runs")
+                .select("id, deployment_id, model_name")
+                .in_("deployment_id", body.deployment_ids)
+                .eq("status", "complete")
+                .order("created_at", desc=True)
+                .order("id")
+            )
         )
-        if not runs_resp.data:
+        if not runs:
             return [], {}, [], []
 
         # Keep only the latest run per deployment.
         seen: dict[str, dict] = {}
-        for r in rows_of(runs_resp):
+        for r in runs:
             if r["deployment_id"] not in seen:
                 seen[r["deployment_id"]] = r
         latest_runs = list(seen.values())
         run_ids = [r["id"] for r in latest_runs]
 
-        # 2. Fetch cluster assignments for all runs.
-        clusters_resp = svc.table("cluster_assignments").select("*").in_("embedding_run_id", run_ids).order("image_count", desc=True).execute()
-        clusters = rows_of(clusters_resp)
+        # 2. Fetch cluster assignments for all runs, every page.
+        clusters = read_all(
+            lambda: svc.table("cluster_assignments").select("*").in_("embedding_run_id", run_ids).order("image_count", desc=True).order("id")
+        )
 
-        # 3. Fetch member media per cluster (with optional confidence filter), every page.
-        members = read_all(lambda: _members_query("media_id, cluster_id, deployment_id, cluster_confidence, is_outlier").order("media_id"))
+        # 3. The page's photos in those clusters (with the optional confidence filter).
+        members = read_by_media(page, _members_query)
 
         # 4. Group by model variant (cross-variant is not meaningful).
         run_model = {r["id"]: r.get("model_name", "unknown") for r in latest_runs}
@@ -213,6 +222,14 @@ async def multi_clusters(request: Request, body: MultiClusterRequest, user=Depen
         data={"clusters": clusters, "media_clusters": media_clusters, "outlier_media_ids": outlier_ids, "model_groups": model_groups},
         meta=ApiMeta(request_id=req_id),
     )
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
 
 
 @router.get("/umap/{deployment_id}", dependencies=[Depends(require_deployment_access)])
@@ -331,9 +348,10 @@ async def embedding_runs(request: Request, deployment_id: str, user=Depends(get_
 
 @router.post("/reprocess/deployment/{deployment_id}", dependencies=[Depends(require_deployment_write)])
 async def reprocess_deployment_endpoint(request: Request, deployment_id: str, body: ReprocessRequest | None = None, user=Depends(get_verified_user)):
-    """Supersede current runs and re-embed a deployment (new embedding_run)."""
+    """Supersede current runs and re-embed a deployment (new embedding_run). ``409 PROJECT_ARCHIVED`` in an archived project."""
     req_id = getattr(request.state, "request_id", None)
     body = body or ReprocessRequest()
+    await refuse_if_archived(deployment_ids=[deployment_id])
 
     from app.jobs.dispatch import enqueue_job
     from app.jobs.store import create_job
@@ -345,9 +363,10 @@ async def reprocess_deployment_endpoint(request: Request, deployment_id: str, bo
 
 @router.post("/reprocess/project/{project_id}", dependencies=[Depends(require_project_write)])
 async def reprocess_project_endpoint(request: Request, project_id: str, body: ReprocessRequest | None = None, user=Depends(get_verified_user)):
-    """Reprocess all deployments in a project."""
+    """Reprocess all deployments in a project. ``409 PROJECT_ARCHIVED`` when it is archived."""
     req_id = getattr(request.state, "request_id", None)
     body = body or ReprocessRequest()
+    await refuse_if_archived(project_ids=[project_id])
 
     from app.jobs.dispatch import enqueue_job
     from app.jobs.store import create_job

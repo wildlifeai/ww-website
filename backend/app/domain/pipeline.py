@@ -101,7 +101,7 @@ class PipelineStep(ABC):
 
 # ── Media Preparation Step (thumbnails + previews) ───────────────────
 
-# Photos prepared at once: each is a Drive download, a resize and two uploads, mostly waiting
+# Photos prepared at once: each is a download of the original, a resize and two uploads, mostly waiting
 # on the network, and a few at a time stays well inside the container's 2 GiB.
 PREP_CONCURRENCY = 4
 
@@ -116,7 +116,7 @@ class MediaPreparationStep(PipelineStep):
     """Generate thumbnail + preview renditions into media_assets (Supabase Storage CDN).
 
     Runs before SpeciesNet so the UI grid and (later) crops have CDN URLs and
-    never hit Google Drive on the hot path. Creates no observations.
+    never read the originals on the hot path. Creates no observations.
 
     Photos are prepared newest first, the Review grid's default order, so the top of its
     first page fills first, and up to ``PREP_CONCURRENCY`` at a time (#286).
@@ -352,7 +352,7 @@ class GeminiPresenceStep(PipelineStep):
     SpeciesNet's rows: for now the two run side by side so
     ``scripts/eval_presence.py`` can compare their recall on labelled frames.
     Gated on ``FF_GEMINI_PRESENCE_ENABLED`` and a non-empty ``GEMINI_API_KEY``
-    (both must be set on the ARQ worker). Idempotent: a media row that already
+    (both must be set wherever the pipeline runs). Idempotent: a media row that already
     has an observation for this model is skipped.
 
     The ``single`` and ``contact_sheet`` calls run ``GEMINI_PRESENCE_CONCURRENCY`` at a
@@ -405,10 +405,10 @@ class GeminiPresenceStep(PipelineStep):
         media_ids = [m["id"] for m in media]
 
         def _already_done() -> set[str]:
-            if not media_ids:
-                return set()
-            resp = svc.table("observations").select("media_id").in_("media_id", media_ids).eq("source_model_version", model).execute()
-            return {r["media_id"] for r in rows_of(resp)}
+            rows = read_by_media(
+                media_ids, lambda ids: svc.table("observations").select("media_id").in_("media_id", ids).eq("source_model_version", model).order("id")
+            )
+            return {r["media_id"] for r in rows}
 
         done = await asyncio.to_thread(_already_done)
         todo = [m for m in media if m["id"] not in done]
@@ -708,7 +708,7 @@ class EvidenceFusionStep(PipelineStep):
     ``source_model_version``); no other writer's rows are touched. The signals
     behind each score go to ``media_evidence`` when the table exists.
 
-    Gated on ``FF_EVIDENCE_FUSION_ENABLED`` (set on the ARQ worker). Config
+    Gated on ``FF_EVIDENCE_FUSION_ENABLED`` (set wherever the pipeline runs). Config
     overrides: ``evidence_threshold``, ``burst_gap_seconds``,
     ``confidence_threshold`` (the SpeciesNet cutoff used for near_threshold).
     The audit comment ends with the run's SpeciesNet cutoffs (``DetectionCutoffs``).
@@ -1061,6 +1061,17 @@ def cloud_annotated_media_ids(ai_rows: list[dict]) -> set[str]:
 # Review states that mean a person has ruled on the photo (the frontend's
 # HUMAN_REVIEWED_STATES; active_learning reads consensus_approved as human truth too).
 HUMAN_VERDICT_STATES = ("human_reviewed", "expert_reviewed", "consensus_approved")
+
+
+def read_by_media(media_ids: list[str], build: Callable[[list[str]], Any]) -> list[dict]:
+    """Every row of a read filtered on ``media_ids``: 100 ids a request, each paged past
+    PostgREST's 1,000-row cap (#599). ``build(ids)`` returns the query for those ids, ordered on a
+    unique key. A run in process can hand a step its whole photo list. Blocking."""
+    rows: list[dict] = []
+    for i in range(0, len(media_ids), 100):
+        chunk = media_ids[i : i + 100]
+        rows.extend(read_all(lambda: build(chunk)))
+    return rows
 
 
 def human_verdict_media_ids(svc, *, deployment_id: str | None = None, media_ids=None, model_version: str | None = None) -> set[str]:
@@ -1479,8 +1490,10 @@ class BioCLIPStep(PipelineStep):
         media_ids = [m["id"] for m in media]
 
         def _fetch_crops() -> dict[str, str]:
-            resp = svc.table("media_assets").select("media_id, animal_crop_url").in_("media_id", media_ids).execute()
-            return {r["media_id"]: r["animal_crop_url"] for r in rows_of(resp) if r.get("animal_crop_url")}
+            rows = read_by_media(
+                media_ids, lambda ids: svc.table("media_assets").select("media_id, animal_crop_url").in_("media_id", ids).order("media_id")
+            )
+            return {r["media_id"]: r["animal_crop_url"] for r in rows if r.get("animal_crop_url")}
 
         crop_map = await asyncio.to_thread(_fetch_crops)
 
@@ -1491,19 +1504,20 @@ class BioCLIPStep(PipelineStep):
         suppress_when_confident = not config.get("bioclip_always", False)
 
         def _fetch_confident_speciesnet() -> set[str]:
-            if not media_ids:
-                return set()
-            resp = (
-                svc.table("observations")
-                .select("media_id")
-                .in_("media_id", media_ids)
-                .eq("source_type", "ai")
-                .eq("observation_type", "animal")
-                .like("source_model_version", "speciesnet%")
-                .gte("confidence", SPECIES_CONFIDENCE)
-                .execute()
+            rows = read_by_media(
+                media_ids,
+                lambda ids: (
+                    svc.table("observations")
+                    .select("media_id")
+                    .in_("media_id", ids)
+                    .eq("source_type", "ai")
+                    .eq("observation_type", "animal")
+                    .like("source_model_version", "speciesnet%")
+                    .gte("confidence", SPECIES_CONFIDENCE)
+                    .order("id")
+                ),
             )
-            return {r["media_id"] for r in rows_of(resp)}
+            return {r["media_id"] for r in rows}
 
         confident_ids = await asyncio.to_thread(_fetch_confident_speciesnet) if suppress_when_confident else set()
 
@@ -1624,18 +1638,19 @@ class BioCLIPStep(PipelineStep):
         observations_created = 0
 
         def _fetch_animal_crops() -> list[dict]:
-            if not media_ids:
-                return []
-            resp = (
-                svc.table("observations")
-                .select("id, media_id, crop_url, confidence, bbox_x, bbox_y, bbox_w, bbox_h")
-                .in_("media_id", media_ids)
-                .eq("source_type", "ai")
-                .eq("observation_type", "animal")
-                .like("source_model_version", "speciesnet%")
-                .execute()
+            rows = read_by_media(
+                media_ids,
+                lambda ids: (
+                    svc.table("observations")
+                    .select("id, media_id, crop_url, confidence, bbox_x, bbox_y, bbox_w, bbox_h")
+                    .in_("media_id", ids)
+                    .eq("source_type", "ai")
+                    .eq("observation_type", "animal")
+                    .like("source_model_version", "speciesnet%")
+                    .order("id")
+                ),
             )
-            return [r for r in rows_of(resp) if r.get("crop_url")]
+            return [r for r in rows if r.get("crop_url")]
 
         obs_rows = await asyncio.to_thread(_fetch_animal_crops)
 
@@ -1900,8 +1915,8 @@ async def run_pipeline(
         resume: Finish ``media_ids`` for a run whose earlier try stopped part way: only the
             human-verdict guard applies (:func:`fetch_pipeline_media`).
 
-    The lock (``services.locks.exclusive``) spans every process that shares Redis or, with
-    no Redis, the database; its docstring has the exact guarantee.
+    The lock (``services.locks.exclusive``) spans every process that shares the database; its
+    docstring has the exact guarantee.
 
     Returns:
         PipelineRunResult with per-step and aggregate metrics.

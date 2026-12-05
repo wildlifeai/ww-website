@@ -324,7 +324,7 @@ export function UploadFlow() {
     // The button is disabled until the list has settled; this guards every other way in.
     if (!sessionAssignments && !listSettled) return
 
-    // Photos with no resolvable deployment are dropped server-side (the drive
+    // Photos with no resolvable deployment are dropped server-side (the upload
     // job only stores files that have one), so resolve them before uploading.
     // Triage covers every such photo, grouped into capture sessions.
     if (!sessionAssignments && triageSessions.length > 0) {
@@ -355,7 +355,7 @@ export function UploadFlow() {
     }
     const resolvedDeploymentIds = [...new Set(allPending.map((p) => p.deploymentId))]
 
-    // Images always go to long-term storage (Google Drive on Azure, the S3 bucket on AWS).
+    // Images always go to long-term storage (the S3 bucket).
     // startUpload copies what it needs before its first await, so the page can
     // drop its staged selection straight away; UploadProvider guards the tab
     // while the batches are still sending.

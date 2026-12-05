@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.domain import upload_intake
 from app.domain.exif import ZERO_DEPLOYMENT_ID, is_test_photo, parse_exif_from_bytes
 from app.jobs import store
 from app.routers import exif as exif_router
@@ -64,8 +65,8 @@ class TestIsTestPhoto:
 
 
 @pytest.fixture
-def drive_upload(monkeypatch):
-    """Drive enabled, a confirmed user, and the enqueue step captured instead of run."""
+def upload_job(monkeypatch):
+    """An archive (S3_BUCKET), a confirmed user, and the enqueue step captured instead of run."""
     captured: dict = {}
 
     async def user(_authorization):
@@ -75,13 +76,13 @@ def drive_upload(monkeypatch):
         captured.update(kwargs)
         return {"enabled": True, "status": "queued", "job_id": "job-1"}
 
-    monkeypatch.setattr(exif_router.settings, "GOOGLE_DRIVE_ENABLED", True)
+    monkeypatch.setattr(upload_intake.settings, "S3_BUCKET", "bucket")
     monkeypatch.setattr(exif_router, "get_optional_user", user)
-    monkeypatch.setattr(exif_router, "_enqueue_drive_upload_with_retry", enqueue)
+    monkeypatch.setattr(upload_intake, "_enqueue_upload_job_with_retry", enqueue)
     return captured
 
 
-def test_parse_endpoint_drops_test_photos_and_counts_them(client, drive_upload):
+def test_parse_endpoint_drops_test_photos_and_counts_them(client, upload_job):
     frames = [
         ("MEDIA/00000000/IMAGES.000/A0000010.JPG", _jpeg("Wildlife.ai")),  # no tag
         ("MEDIA/16BED409/IMAGES.000/A0000020.JPG", _jpeg("Wildlife.ai", ZERO_DEPLOYMENT_ID)),  # zero id
@@ -92,11 +93,12 @@ def test_parse_endpoint_drops_test_photos_and_counts_them(client, drive_upload):
     resp = client.post(
         "/api/exif/parse",
         files=[("files", (path.rsplit("/", 1)[1], body, "image/jpeg")) for path, body in frames],
-        data={"paths": [path for path, _ in frames], "upload_to_drive": "true"},
+        data={"paths": [path for path, _ in frames], "archive": "true"},
     )
     assert resp.status_code == 200, resp.text
     body = resp.json()["data"]
     assert body["test_photos_skipped"] == 2
+    assert body["upload_job"] == {"enabled": True, "status": "queued", "job_id": "job-1"}
 
     exif = [img["exif"] for img in body["images"]]
     assert [e.get("test_photo", False) for e in exif] == [True, True, False, False, False]
@@ -105,9 +107,32 @@ def test_parse_endpoint_drops_test_photos_and_counts_them(client, drive_upload):
     assert [e.get("original_file_name") for e in exif] == [None, None, "A0000030.JPG", "IMG_0001.JPG", "A0000040.JPG"]
 
     # The zero id never reaches the deployment lookup or auto-create, and the count rides to the job.
-    assert drive_upload["deployment_ids"] == [REAL]
-    assert drive_upload["folder_prefixes"] == ["7785fabb"]
-    assert drive_upload["test_photos_skipped"] == 2
+    assert upload_job["deployment_ids"] == [REAL]
+    assert upload_job["folder_prefixes"] == ["7785fabb"]
+    assert upload_job["test_photos_skipped"] == 2
+
+
+def test_parse_endpoint_still_takes_the_old_name_of_archive(client, upload_job):
+    """A page on the previous release sends upload_to_drive (remove in #564's Docs step)."""
+    resp = client.post(
+        "/api/exif/parse",
+        files=[("files", ("A0000040.JPG", _jpeg(), "image/jpeg"))],
+        data={"paths": ["MEDIA/7785FABB/IMAGES.000/A0000040.JPG"], "upload_to_drive": "true"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["upload_job"]["job_id"] == "job-1"
+    assert upload_job["folder_prefixes"] == ["7785fabb"]
+
+
+def test_parse_endpoint_without_archive_stores_nothing(client, upload_job):
+    resp = client.post(
+        "/api/exif/parse",
+        files=[("files", ("A0000040.JPG", _jpeg(), "image/jpeg"))],
+        data={"paths": ["MEDIA/7785FABB/IMAGES.000/A0000040.JPG"]},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["data"]["upload_job"] == {"enabled": False, "reason": "not_requested"}
+    assert upload_job == {}
 
 
 async def test_an_assigned_deployment_never_picks_up_a_test_photo(monkeypatch):
@@ -134,20 +159,18 @@ async def test_an_assigned_deployment_never_picks_up_a_test_photo(monkeypatch):
     async def create_job(**kwargs):
         return "job-1"
 
-    monkeypatch.setattr(exif_router, "create_service_client", lambda: SimpleNamespace(table=lambda _n: _Table()))
-    monkeypatch.setattr(exif_router, "classify_deployment_access", classify)
-    monkeypatch.setattr(exif_router, "store_blob", store_blob)
-    monkeypatch.setattr(exif_router, "create_job", create_job)
+    monkeypatch.setattr(upload_intake, "create_service_client", lambda: SimpleNamespace(table=lambda _n: _Table()))
+    monkeypatch.setattr(upload_intake, "store_blob", store_blob)
+    monkeypatch.setattr(upload_intake, "create_job", create_job)
 
     async def enqueue_job(name, job_id, payload):
-        assert name == "upload_drive_images_job"
+        assert name == "upload_images_job"
         jobs.append(payload)
 
-    monkeypatch.setattr(exif_router, "enqueue_job", enqueue_job)
+    monkeypatch.setattr(upload_intake, "enqueue_job", enqueue_job)
 
     files = [SimpleNamespace(filename="test.jpg"), SimpleNamespace(filename="loose.jpg")]
-    out = await exif_router._enqueue_drive_upload(
-        request=None,
+    out = await upload_intake._enqueue_upload_job(
         files=files,
         file_contents=[b"test", b"loose"],
         results=[
@@ -158,6 +181,7 @@ async def test_an_assigned_deployment_never_picks_up_a_test_photo(monkeypatch):
         user_id="user-1",
         assigned_deployment_id=assigned,
         test_photos_skipped=1,
+        classify_access=classify,
     )
     assert out["file_count"] == 1
     assert stored == [b"loose"]

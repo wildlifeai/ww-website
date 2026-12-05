@@ -284,8 +284,8 @@ def unavailable_reason() -> Optional[str]:
 
     For the runs people ask for (``jobs/pipeline_run.start_ai_run``), after its check of
     ``FF_SPECIESNET_ENABLED``: a developer can turn the flag on in a venv without the package. A
-    process that hands the heavy AI on (``settings.gpu_offload_configured``: to the ARQ worker or
-    the REANNZ batch, as the Lambda functions do) needs nothing more. Any other process runs the
+    process that hands the heavy AI on (``settings.gpu_offload_configured``: to the REANNZ
+    batch, as the Lambda functions do) needs nothing more. Any other process runs the
     model itself, which needs the ``speciesnet`` package from requirements-ml.txt (the dev, worker
     and gpu images; not the venv from requirements.txt or CI), so without it the run is refused
     rather than downloading every photo and then failing.

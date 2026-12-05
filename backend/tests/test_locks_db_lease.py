@@ -1,6 +1,6 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The database lease behind ``services.locks`` when no Redis is configured (#323).
+"""The database lease behind ``services.locks`` (#323).
 
 The fake below models what the lease relies on in Postgres: the ``api_jobs`` primary key
 admits one row per id, and each PostgREST request is one statement that checks its filters
@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from unittest.mock import MagicMock
 
 import pytest
 from postgrest.exceptions import APIError
@@ -53,6 +52,10 @@ class _Statement:
         self.op = "delete"
         return self
 
+    def select(self, columns):
+        self.op = "select"
+        return self
+
     def eq(self, column, value):
         self.preds.append(lambda r: _field(r, column) == value)
         return self
@@ -71,8 +74,12 @@ class _Statement:
                 if self.payload["id"] in rows:
                     raise APIError({"code": "23505", "message": "duplicate key value violates unique constraint"})
                 rows[self.payload["id"]] = dict(self.payload)
+                if self.db.reply_lost:
+                    raise ConnectionError("the INSERT landed, its reply was lost")
                 return _R([dict(self.payload)])
             hit = [r for r in rows.values() if all(p(r) for p in self.preds)]
+            if self.op == "select":
+                return _R([dict(r) for r in hit])
             for r in hit:
                 if self.op == "update":
                     r.update(self.payload)
@@ -89,6 +96,7 @@ class _LeaseDb:
         self.mutex = threading.Lock()
         self.statements: list[str] = []
         self.fail = False
+        self.reply_lost = False
 
     def table(self, name):
         assert name == "api_jobs"
@@ -155,6 +163,19 @@ async def test_an_expired_lease_is_taken_over(db):
         holder = db.lease("x")["job_data"]["holder"]
         assert holder != "a crashed execution"
     assert db.rows == {}
+
+
+async def test_is_held_reads_this_process_and_the_database(db):
+    name = deployment_lock_name(DEP)
+    assert not await locks.is_held(name)
+    async with locks.exclusive(name):
+        assert await locks.is_held(name)
+    assert not await locks.is_held(name)
+
+    db.hold(name, "another execution", expires_in=600)
+    assert await locks.is_held(name)
+    db.hold(name, "a crashed execution", expires_in=-1)
+    assert not await locks.is_held(name)  # expired: the next taker gets it
 
 
 async def test_the_lease_is_released_when_the_body_fails(db):
@@ -238,23 +259,14 @@ async def test_the_database_down_falls_back_to_the_in_process_lock(db):
     assert any(e["event"] == "db_lock_unavailable" for e in logs)
 
 
-async def test_redis_stays_first_when_configured(db, monkeypatch):
-    client = MagicMock()
-    lock = MagicMock()
-    client.lock.return_value = lock
-
-    async def acquire():
-        return True
-
-    async def done(*_a):
-        return None
-
-    lock.acquire, lock.release, lock.reacquire, client.aclose = acquire, done, done, done
-    monkeypatch.setattr(locks, "_redis_client", lambda: client)
-
-    async with locks.exclusive("x"):
-        pass
-    assert client.lock.called and db.statements == []
+async def test_a_row_its_insert_wrote_before_raising_is_deleted_at_the_end(db):
+    db.reply_lost = True
+    with capture_logs() as logs:
+        async with locks.exclusive("x"):
+            assert db.lease("x") is not None  # the row stands while the body runs, as a holder's would
+            db.reply_lost = False
+    assert db.rows == {}  # not left to hold the name for the TTL (#684)
+    assert any(e["event"] == "db_lock_unavailable" for e in logs)
 
 
 def test_lease_ids_are_stable_and_never_a_job_id():

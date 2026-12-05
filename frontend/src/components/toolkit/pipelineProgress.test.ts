@@ -1,23 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import type { PipelineJob, PipelineState } from './PipelineStatusBox'
-import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAiStep, dockLabel, jobChanged, notSentText, photosNotSent, serverDone, uploadsStored } from './pipelineProgress'
+import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAiStep, dockLabel, dockNextStep, jobChanged, notSentText, photosNotSent, serverDone, uploadsStored } from './pipelineProgress'
 
 const WAIT = { queued_at: '2026-11-22T01:00:00+00:00', usual_wait_minutes: 300 }
 
-const drive = (status: string): PipelineJob => ({ id: `drive-${status}`, status, progress: 1, fileCount: 10 })
+const upload = (status: string): PipelineJob => ({ id: `upload-${status}`, status, progress: 1, fileCount: 10 })
 const ai = (status: string, batchWait: PipelineJob['batchWait'] = null): PipelineJob => ({ id: `ai-${status}`, status, progress: 0, fileCount: 0, batchWait })
 const state = (jobs: PipelineJob[]): PipelineState => ({ totalFiles: 10, uploadedFiles: 10, jobs, logs: [], lastUpdateTs: 0 })
 
 describe('aiBatchWait', () => {
   it('is the wait while the AI job waits for the GPU batch', () => {
-    expect(aiBatchWait(state([drive('completed'), ai('queued', WAIT)]))).toEqual(WAIT)
+    expect(aiBatchWait(state([upload('completed'), ai('queued', WAIT)]))).toEqual(WAIT)
   })
 
-  it('is null on Azure, once the run starts, and while another AI job runs', () => {
-    expect(aiBatchWait(state([drive('completed'), ai('queued')]))).toBeNull()
+  it('is null for a job with no wait, once the run starts, and while another AI job runs', () => {
+    expect(aiBatchWait(state([upload('completed'), ai('queued')]))).toBeNull()
     expect(aiBatchWait(state([ai('processing')]))).toBeNull()
     expect(aiBatchWait(state([ai('queued', WAIT), ai('processing')]))).toBeNull()
-    expect(aiBatchWait(state([drive('processing')]))).toBeNull()
+    expect(aiBatchWait(state([upload('processing')]))).toBeNull()
   })
 })
 
@@ -37,20 +37,24 @@ describe('jobChanged', () => {
   })
 
   it('counts an upload job that reports the AI was not run', () => {
-    expect(jobChanged(drive('completed'), { ...drive('completed'), aiNotRun: 'turned off for this upload' })).toBe(true)
-    expect(jobChanged({ ...drive('completed'), aiNotRun: null }, drive('completed'))).toBe(false)
+    expect(jobChanged(upload('completed'), { ...upload('completed'), aiNotRun: 'turned off for this upload' })).toBe(true)
+    expect(jobChanged({ ...upload('completed'), aiNotRun: null }, upload('completed'))).toBe(false)
   })
 
   it('counts an upload job that reports the AI was queued', () => {
-    expect(jobChanged(drive('completed'), { ...drive('completed'), aiQueued: true })).toBe(true)
-    expect(jobChanged({ ...drive('completed'), aiQueued: false }, drive('completed'))).toBe(false)
+    expect(jobChanged(upload('completed'), { ...upload('completed'), aiQueued: true })).toBe(true)
+    expect(jobChanged({ ...upload('completed'), aiQueued: false }, upload('completed'))).toBe(false)
+  })
+
+  it("counts the AI's usual wait arriving in an upload job's result (#602)", () => {
+    expect(jobChanged(upload('completed'), { ...upload('completed'), aiWaitMinutes: 300 })).toBe(true)
   })
 })
 
 // An upload job by what its `result.ai` says (#432): ran, queued for another job, or not run.
-const ran = drive('completed')
-const queued: PipelineJob = { ...drive('completed'), aiQueued: true }
-const notRun: PipelineJob = { ...drive('completed'), aiNotRun: 'turned off for this upload' }
+const ran = upload('completed')
+const queued: PipelineJob = { ...upload('completed'), aiQueued: true }
+const notRun: PipelineJob = { ...upload('completed'), aiNotRun: 'turned off for this upload' }
 
 describe('aiQueued', () => {
   it('is true when an upload queued the AI and the dock follows no AI job (#573)', () => {
@@ -63,6 +67,22 @@ describe('aiQueued', () => {
     expect(aiQueued(state([notRun]))).toBe(false)
     expect(aiQueued(state([queued, ai('completed')]))).toBe(false)
     expect(aiQueued(state([]))).toBe(false)
+  })
+})
+
+describe('dockNextStep', () => {
+  it('offers the results after a clean run, and nothing while the AI still waits for the GPU run (#602)', () => {
+    expect(dockNextStep('completed', state([ran]), false)).toBe('results')
+    expect(dockNextStep('completed', state([notRun]), false)).toBe('results')
+    expect(dockNextStep('completed', state([queued]), false)).toBeNull()
+    expect(dockNextStep('completed', state([queued, ai('completed')]), false)).toBe('results')
+  })
+
+  it('offers the log after a failure, and nothing before the end', () => {
+    expect(dockNextStep('failed', state([upload('failed')]), true)).toBe('log')
+    expect(dockNextStep('completed', state([upload('completed_with_errors')]), true)).toBe('log')
+    expect(dockNextStep('failed', state([]), false)).toBeNull()
+    expect(dockNextStep('processing', state([ran]), false)).toBeNull()
   })
 })
 
@@ -92,6 +112,13 @@ describe('deriveAiStep', () => {
     expect(deriveAiStep(state([queued]), 'completed')).toEqual({ status: 'pending', detail: 'Waiting for the next GPU run' })
   })
 
+  it("states the upload's usual wait when it follows no AI job, as a followed one says it (#602)", () => {
+    expect(deriveAiStep(state([{ ...queued, aiWaitMinutes: 300 }]), 'completed'))
+      .toEqual({ status: 'pending', detail: 'Waiting for the next GPU run, usually within 5 hours' })
+    expect(deriveAiStep(state([{ ...queued, aiWaitMinutes: 0 }]), 'completed'))
+      .toEqual({ status: 'pending', detail: 'Waiting for the next GPU run' })
+  })
+
   it('states the usual wait while a followed AI job waits', () => {
     expect(deriveAiStep(state([ran, ai('queued', WAIT)]), 'processing'))
       .toEqual({ status: 'pending', detail: 'Waiting for the next GPU run, usually within 5 hours' })
@@ -116,39 +143,39 @@ describe('aiNotRunReason', () => {
 })
 
 describe('aiNotRun', () => {
-  const skipped = (reason: string): PipelineJob => ({ ...drive('completed'), aiNotRun: reason })
+  const skipped = (reason: string): PipelineJob => ({ ...upload('completed'), aiNotRun: reason })
 
   it('is the reason once every upload job finished without running the AI', () => {
     expect(aiNotRun(state([skipped('turned off for this upload'), skipped('turned off for this upload')]))).toBe('turned off for this upload')
   })
 
   it('is null while an upload job is still running, or when one ran or queued the AI', () => {
-    expect(aiNotRun(state([skipped('turned off for this upload'), drive('processing')]))).toBeNull()
-    expect(aiNotRun(state([skipped('no photo matched a deployment'), drive('completed')]))).toBeNull()
-    expect(aiNotRun(state([drive('completed'), ai('queued')]))).toBeNull()
+    expect(aiNotRun(state([skipped('turned off for this upload'), upload('processing')]))).toBeNull()
+    expect(aiNotRun(state([skipped('no photo matched a deployment'), upload('completed')]))).toBeNull()
+    expect(aiNotRun(state([upload('completed'), ai('queued')]))).toBeNull()
     expect(aiNotRun(state([]))).toBeNull()
   })
 })
 
 describe('serverDone', () => {
   it("waits for the server, not the dock's 99.9% shortcut", () => {
-    expect(serverDone({ ...drive('completed'), serverStatus: 'processing' })).toBe(false)
-    expect(serverDone({ ...drive('completed'), serverStatus: 'completed' })).toBe(true)
-    expect(serverDone(drive('completed'))).toBe(true)
+    expect(serverDone({ ...upload('completed'), serverStatus: 'processing' })).toBe(false)
+    expect(serverDone({ ...upload('completed'), serverStatus: 'completed' })).toBe(true)
+    expect(serverDone(upload('completed'))).toBe(true)
     expect(serverDone(ai('queued', WAIT))).toBe(false)
   })
 })
 
 describe("jobChanged, the server's end", () => {
   it('counts the server ending a job the dock already showed complete, and its summary', () => {
-    const shortcut = { ...drive('completed'), serverStatus: 'processing' }
+    const shortcut = { ...upload('completed'), serverStatus: 'processing' }
     expect(jobChanged(shortcut, { ...shortcut, serverStatus: 'completed' })).toBe(true)
     expect(jobChanged(shortcut, { ...shortcut, summary: { uploaded: 10, skipped: 0, failed: 0 } as PipelineJob['summary'] })).toBe(true)
   })
 })
 
 describe('uploadsStored', () => {
-  const stored = { ...drive('completed'), serverStatus: 'completed', summary: { uploaded: 10, skipped: 0, failed: 0 } as PipelineJob['summary'] }
+  const stored = { ...upload('completed'), serverStatus: 'completed', summary: { uploaded: 10, skipped: 0, failed: 0 } as PipelineJob['summary'] }
 
   it('is true once every upload job ended on the server, while the AI still waits for the GPU run', () => {
     expect(uploadsStored(state([stored, ai('queued', WAIT)]))).toBe(true)

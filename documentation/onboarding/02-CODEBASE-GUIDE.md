@@ -8,7 +8,7 @@ How the repository is organised, how the frontend is routed, and how the backend
 ww-website/
 ├── readme.md                  # entry point (setup + command reference)
 ├── docker-compose.yml         # full-stack run (lean API image)
-├── docker-compose.dev.yml     # dev overlay: ML image + Drive credential mount — always use BOTH files
+├── docker-compose.dev.yml     # dev overlay: ML image, always use BOTH files
 ├── documentation/             # all docs (onboarding / resources / development reports)
 ├── scripts/                   # dev utilities (seed-fixture generator, demo seeding, exports, …)
 ├── test-fixtures/             # camera-trap SD-card fixtures for upload testing (see its README)
@@ -69,11 +69,12 @@ chunk so they render without a "Loading…" first; every protected page is lazy-
 
 `/login` and `/signup` are one `LoginPage`, the site's own forms over supabase-js (#565): email
 sign-in and a forgotten-password form (`lib/signIn.ts`), an email sign-up form that sends
-`given_name` and `family_name` (`lib/signUp.ts`), and Google sign-in on both. With
-`VITE_GOOGLE_CLIENT_ID` set that is Google's own button (`lib/googleIdentity.ts`): the ID token
-comes back to the page and goes to `signInWithIdToken`, so Google's consent screen names this site,
-not `<ref>.supabase.co`; each site origin must be an Authorised JavaScript origin of that client.
-Without it, the redirect flow. Redirects and confirmation links return to the site's own origin,
+`given_name` and `family_name` (`lib/signUp.ts`), and Google sign-in on both where
+`VITE_GOOGLE_CLIENT_ID` is set, which is production. That is Google's own button
+(`lib/googleIdentity.ts`): the ID token comes back to the page and goes to `signInWithIdToken`, so
+Google's consent screen names this site, not `<ref>.supabase.co`; each site origin must be an
+Authorised JavaScript origin of that client. Without it there is no Google sign-in (#660).
+Confirmation and reset links return to the site's own origin,
 which must be on the Supabase project's redirect allow-list (#187). A new account lands in the General organisation via ww-backend's
 `handle_new_user`; a Google-only account has no password until it sets one in Settings (Change
 password) or uses Forgot password.
@@ -90,13 +91,13 @@ password) or uses Forgot password.
 | `/manifest` | `ManifestPage` | Firmware `MANIFEST.zip` builder |
 | `/live-view` | `LiveViewPage` | A bench tool for a WW500 on its USB cable through Web Serial (Chrome or Edge on a computer), no backend: the live picture with the motion grid and wake status, and Controls (run modes, Save frame, frame interval, motion ops, Keep awake), Console (commands, session log) and Device tabs. The console protocol is `lib/liveView.ts` and `lib/liveViewSession.ts`, ported from the firmware's `live_view.py` and `live_preview.md` (#400) |
 | `/upload-model` | `UploadModelPage` | Edge Impulse → Vela model upload (org managers) |
-| `/clusters/:id` | `ClusterReviewPage` | Bulk-confirm HDBSCAN clusters, unconfirmed and biggest first, ten per page; a confirm offers Undo; a cluster that mixes species is marked and its confirm warns first (#450) |
+| `/clusters/:id` | `ClusterReviewPage` | Bulk-confirm HDBSCAN clusters, unconfirmed and biggest first, ten per page; a confirm offers Undo; a cluster that mixes species is marked and its confirm warns first (#450); with no groups yet, says why (#652) |
 | `/review/:id` | `ReviewQueuePage` | Retired Review Queue: redirects to `/annotations?deployment=:id` |
 | `/umap/:id` | `UmapExplorerPage` | Embedding-space map of a deployment; a click opens that photo in the grid |
 | `/intelligence/:id` | `DatasetHealthPage` | Dataset health + QA agreement (per project), behind `FF_INTELLIGENCE_ENABLED`. Links to a flagged page show only when `useFeatureEnabled` says the feature answers |
 | `/processing` | `ProcessingHistoryPage` | Upload & pipeline job history, filtered by status in the read, 50 at a time ("Load more"), without the sign-in iNaturalist sync; `?job=<id>` opens that job's row |
 | `/notifications` | `NotificationsPage` | Notification inbox, read **direct from Supabase** via `useNotifications` (there is no `/api/notifications` router), filtered in the query and paged with "Load more"; the unread count (a server-side count) drives the nav badge. Delivery/email config (`EMAIL_PROVIDER`, `RESEND_API_KEY`, …): [deployment-guide](../resources/deployment-guide.md#full-pipeline-config-checklist-per-subsystem) |
-| `/settings` | `SettingsPage` | Projects (a row opens its settings in a slide-over), the account (change password) and integrations (iNaturalist, organisation API keys) |
+| `/settings` | `SettingsPage` | Projects (a row opens its settings in a slide-over; ticked rows archive or unarchive, #657), the account (change password) and integrations (iNaturalist, organisation API keys) |
 | `/admin/usage` | `AdminUsagePage` | Per-user usage limits (platform admin) |
 | `/admin/devices` | `AdminDevicesPage` | Every device with its latest deployment and that project's organisation; the platform admin sets or corrects a camera's LoRaWAN DevEUI there (`lib/deviceEui.ts`, #525) |
 
@@ -122,9 +123,9 @@ Layered so HTTP concerns never leak into business logic:
 ```
 routers/   → thin HTTP controllers: validate input, delegate, shape ApiResponse
 domain/    → pure business logic, NO FastAPI/HTTP imports (unit-testable)
-services/  → infrastructure adapters (Supabase, Azure, S3, Drive, Lambda, SSM, Vela, SpeciesNet, http)
+services/  → infrastructure adapters (Supabase, S3, Lambda, SSM, Vela, SpeciesNet, http)
 schemas/   → Pydantic request/response models
-jobs/      → async job system (definitions, dispatch, runner, store, ARQ worker, the REANNZ batch's ingest)
+jobs/      → async job system (definitions, dispatch, runner, store, the REANNZ batch's ingest)
 middleware/→ request id, structured logging, rate limiting, CORS
 registries/→ static config (camera configs, model + embedding registries)
 ```
@@ -146,17 +147,16 @@ label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp`
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
 `intelligence`, `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
 `public_api`, `gbf_report` + `gbif_dataset` (the GBF report and a project's GBIF dataset),
-`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits), `drive_archive` (the copy of the
-Drive originals to S3).
+`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits).
 
-**The AWS path** (behind settings whose defaults keep Azure,
+**The AWS path** (behind settings whose defaults are local: a directory, in-process jobs;
 [settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)): `app/aws_params.py` (SSM
-parameters into the environment) and `app/lambda_events.py`; `services/object_store.py` (Azure Blob,
-S3 or a local directory, and the archive), `services/incoming.py` (presigned uploads),
+parameters into the environment) and `app/lambda_events.py`; `services/object_store.py` (S3 or a
+local directory, and the archive), `services/incoming.py` (presigned uploads),
 `services/lambda_invoke.py` (jobs to the `cpu` function); `jobs/batch_infer.py` (the cluster's
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
-`jobs/pipeline_run.py` (*Run AI again*), `jobs/camtrapdp_import.py`, `jobs/inat_sync.py`,
-`jobs/drive_archive.py` (`migrate_archive_job`, migration step 7).
+`jobs/upload.py` (the upload job, one function per phase), `jobs/pipeline_run.py` (*Run AI again*),
+`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`.
 
 ### Adding a feature (backend)
 

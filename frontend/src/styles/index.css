@@ -15,6 +15,18 @@
   --error: #ef4444;
   --success: #10b981;
   --warning: #f59e0b;
+  /* Fills that carry text, each with its own text colour (#600). --error and --warning stay the
+     colours of error and warning text, icons and borders: white on them is 3.8:1 and 2.2:1, below
+     WCAG AA's 4.5:1. Danger is 6.5:1 here (5.6:1 at the 0.9 hover opacity), dark text on the
+     warning amber 8.7:1 in both themes. */
+  --danger: #b91c1c;
+  --on-danger: #ffffff;
+  --on-warning: #121212;
+  /* iNaturalist's brand green, only on its own panel and buttons. White on it is 2.8:1, dark text
+     6.8:1; as text it is 2.8:1 on white, so light mode writes it darker (5.0:1). */
+  --inat: #74ac00;
+  --on-inat: #121212;
+  --inat-text: #4a7c00;
   
   --radius: 8px;
   /* Inter is loaded in main.tsx (@fontsource/inter, latin, 400 to 700). */
@@ -30,6 +42,10 @@
   :root {
     --primary: rgb(76, 175, 80);
     --on-primary: #121212;
+    /* As --primary: a light fill with dark text, 6.8:1 (5.7:1 at hover). */
+    --danger: #f87171;
+    --on-danger: #121212;
+    --inat-text: #74ac00;
     --bg-color: #121212;
     --text-color: #f3f4f6;
     --surface: #1e1e1e;
@@ -230,6 +246,17 @@ body {
 .btn.btn-ghost:hover {
   background-color: var(--surface);
   opacity: 1;
+}
+
+/* A destructive action (Delete) and a caution action (Flag for expert): each fill with its own
+   text colour, so the label passes WCAG AA in both themes, hover included (#600). */
+.btn.btn-danger {
+  background-color: var(--danger);
+  color: var(--on-danger);
+}
+.btn.btn-warning {
+  background-color: var(--warning);
+  color: var(--on-warning);
 }
 
 /* ── Resources page (/resources) ──────────────────────────────────────

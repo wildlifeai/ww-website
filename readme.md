@@ -51,12 +51,12 @@ Two house rules an agent must follow here:
 ## Tech Stack
 
 - **Frontend**: React 19 + TypeScript + Vite 8, React Router 7, TanStack Query 5
-- **Backend**: FastAPI (Python 3.11+); async jobs on Lambda with REANNZ GPU batches on AWS, in-process locally, on an ARQ GPU worker on the Azure rollback
+- **Backend**: FastAPI (Python 3.11+); async jobs on Lambda with REANNZ GPU batches on AWS, in-process locally
 - **Database / Auth / Storage**: Supabase (PostgreSQL + RLS, Auth, Storage)
 - **AI**: SpeciesNet ensemble (detector + species classifier); DINOv3 "Wildlife Brain" embeddings → HDBSCAN clustering → active-learning review
 - **Charts / Maps**: Vega-Lite (`vega-embed`), Leaflet (`react-leaflet`)
-- **Hosting**: Cloudflare Pages (frontend) + AWS (backend: Lambda, S3, GPU batches on the REANNZ cluster), the dev site since 2026-11-26 and production since 2026-11-29; Azure Container Apps is production's rollback until step 8 ([cloud infrastructure](./documentation/resources/cloud-infrastructure.md#azure))
-- **External services**: Google Drive (originals uploaded before the move to AWS, read only), iNaturalist, Sentry (DINOv3 embedding vectors live in Supabase via **pgvector**)
+- **Hosting**: Cloudflare Pages (frontend) + AWS (backend: Lambda, S3, GPU batches on the REANNZ cluster), the dev site since 2026-11-26 and production since 2026-11-29
+- **External services**: iNaturalist, Sentry (DINOv3 embedding vectors live in Supabase via **pgvector**)
 - **Schema owner**: the database schema is owned by the [`ww-backend`](https://github.com/wildlifeai/ww-backend) repo (see [Database Migrations](#database-migrations))
 
 > For the complete dependency reference with versions and rationale, see the
@@ -84,16 +84,16 @@ production's since 2026-11-29 (see the
    │  • Storage:        │        │  → Lambda ww-<env>-cpu       │
    │    media-renditions│        │    (jobs, AI results ingest) │
    │    (public bucket) │        └──────────────────────────────┘
-   │  • api_jobs        │             │            │           ▲
-   │  • pgvector        │             │            │           │ lease work,
-   └────────────────────┘             ▼            ▼           │ send results (HTTPS)
-                          ┌───────────────┐ ┌─────────────┐ ┌──┴─────────────┐
-                          │ S3 bucket     │ │ Google      │ │ REANNZ cluster │
-                          │ • upload      │ │ Drive       │ │ GPU batches:   │
-                          │   buffer      │ │ (read only, │ │ SpeciesNet,    │
-                          │ • originals   │ │ pre-move    │ │ BioCLIP,       │
-                          │ • export ZIPs │ │ originals)  │ │ DINOv3         │
-                          └───────────────┘ └─────────────┘ └────────────────┘
+   │  • api_jobs        │             │        ▲
+   │  • pgvector        │             │        │ lease work,
+   └────────────────────┘             ▼        │ send results (HTTPS)
+                          ┌───────────────┐ ┌──┴─────────────┐
+                          │ S3 bucket     │ │ REANNZ cluster │
+                          │ • upload      │ │ GPU batches:   │
+                          │   buffer      │ │ SpeciesNet,    │
+                          │ • originals   │ │ BioCLIP,       │
+                          │ • export ZIPs │ │ DINOv3         │
+                          └───────────────┘ └────────────────┘
 
    iNaturalist ──▶ taxa autocomplete + lineage, observation publish + community-ID sync
    TTN ──▶ ww-backend lorawan-ingest edge function ──▶ Supabase (the website only reads)
@@ -107,14 +107,8 @@ production's since 2026-11-29 (see the
 3. The job **archives the originals in S3** (`originals/<project>/<deployment>/`, keyed by content hash) → **inserts `media` rows in Supabase** (`file_path = s3://…`) → deletes the buffered upload.
 4. Thumbnails/previews are generated and stored in the **public Supabase `media-renditions` bucket**, that's what the grid displays (originals are never on the hot path).
 5. The **AI run** waits in `api_jobs` for the next REANNZ batch: the cluster leases the photos over HTTPS and runs SpeciesNet → crop → classify, and the `cpu` function ingests the results as `observations`; DINOv3 embeddings go to **Supabase pgvector**.
-6. Photos uploaded before 2026-11-29 stay in **Google Drive** (`gdrive://…`) and are read from there.
 
 The browser reads observations **directly from Supabase** (RLS-scoped by the user's JWT) and only calls the **API** for privileged/heavy work. **iNaturalist** is contacted when reviewers publish observations or look up taxa.
-
-> **Azure:** production's rollback until step 8 runs the same flow with Azure Blob and Google Drive
-> in place of S3, and an ARQ GPU worker in place of Lambda and the REANNZ batch
-> ([cloud infrastructure](./documentation/resources/cloud-infrastructure.md#azure),
-> [settings](./documentation/resources/deployment-guide.md#aws-and-the-reannz-batch)).
 
 ## Prerequisites
 
@@ -183,7 +177,8 @@ bash scripts/fetch-env.sh     # PowerShell: .\scripts\fetch-env.ps1
 It needs Python 3.9 or later and writes the `.env` readable by you only. `--names-only`
 (`-NamesOnly`) lists the variables without reading a value, `--force` (`-Force`) replaces an
 existing `.env`, and `--profile` (`-AwsProfile`) names your profile for `ww-dev` if it is not
-`ww-dev`.
+`ww-dev`. Windows PowerShell refuses to run a script until you allow it for that window,
+`Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.
 
 - The `.env` holds what cloud dev reads plus the local overrides the script writes, which archive
   uploads to the dev bucket and turn the AI off: start the backend with `AWS_PROFILE=ww-dev` in
@@ -201,9 +196,6 @@ self-serve:
 | Credential | Where it comes from | Access needed |
 |------------|--------------------|---------------|
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | Supabase dashboard → dev project → *Settings → API* | Invite to the Wildlife.ai Supabase org |
-| `AZURE_STORAGE_CONNECTION_STRING` | `az storage account show-connection-string -n wwuploadsae -g WW-AE` | Azure subscription (Entra ID invite) |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Ships **inline**, on one line, in the `.env` from `fetch-env.sh`, nothing else to obtain. (Also accepts a path to a `service-account.json`; the dev compose mounts one at `/app/service-account.json`.) | AWS access, as above |
-| `GOOGLE_DRIVE_FOLDER_ID` | Only with `GOOGLE_DRIVE_ENABLED=true`, the Azure path until [#564](https://github.com/wildlifeai/ww-website/issues/564): the `dev/` folder's id in [Google Drive](./documentation/resources/cloud-infrastructure.md#google-drive). **No default in code**, each environment archives into its own subfolder of the shared `Data` folder, so an unset value fails loudly rather than writing somewhere unwatched |, |
 | `SEED_USER_PASSWORD` (seed-user login) | GitHub Actions secret in `ww-backend` / `ww-website`; see [Testing with Seed Users](./documentation/resources/testing-with-seed-users.md) | Ask a maintainer |
 | `HF_TOKEN` | Your own HuggingFace token (DINOv3 is a gated model) | Self-serve at huggingface.co |
 | `INAT_TOKEN_KEY` | Optional for local dev: any random value of 32 characters or more ([iNaturalist](./documentation/resources/deployment-guide.md#inaturalist)) | None |
@@ -211,7 +203,7 @@ self-serve:
 
 The full env-var reference lives in [`backend/app/config.py`](./backend/app/config.py) (validated
 at boot) and [00-GETTING-STARTED.md](./documentation/onboarding/00-GETTING-STARTED.md). Cloud
-resource inventory (which AWS, REANNZ, Azure, Supabase and Drive resources exist and why):
+resource inventory (which AWS, REANNZ, Supabase and Drive resources exist and why):
 [cloud-infrastructure.md](./documentation/resources/cloud-infrastructure.md).
 
 ## Building & Deployment
@@ -225,11 +217,11 @@ cp .env.example .env && docker compose up -d --build
 ```
 
 Set `VITE_API_BASE_URL` to your production backend URL at build time. Full hosting options
-(Cloudflare Pages frontend, AWS backend, the Azure rollback) and the production security checklist are in the
+(Cloudflare Pages frontend, AWS backend) and the production security checklist are in the
 [Deployment Guide](./documentation/resources/deployment-guide.md).
 
 > 💬 **Ask the agent:** "The pipeline is not annotating anything. Check the feature flags
-> in `/ww/<env>/` on AWS, or on the API and the ARQ worker on Azure, before anything else."
+> in `/ww/<env>/` on AWS, or in the `.env` locally, before anything else."
 
 ## Running the AI/ML pipeline locally
 
@@ -269,8 +261,8 @@ HF model, put a token in `HF_TOKEN` (SpeciesNet/BioCLIP need none). Architecture
 | iNaturalist / pipeline endpoints answer `FEATURE_DISABLED` | They are feature-flagged off by default, see [the flag table](./documentation/onboarding/01-TECHNOLOGY-STACK.md#feature-flags). |
 | `No module named 'speciesnet'` / `torch` in a job | The container is on the lean base image. Rebuild + start with **both** compose files, see [Running the AI/ML pipeline locally](#running-the-aiml-pipeline-locally). |
 | `libxcb.so.1: cannot open shared object file` during inference | OpenCV system libs missing, rebuild the **dev** image (the Dockerfile installs `libgl1`, `libxcb1`, …). |
-| Uploaded images don't appear in Media | With the fetched `.env`, the upload job archives to the dev bucket: start the backend with `AWS_PROFILE=ww-dev` in its shell, after `aws sso login`. On the Drive path, the Drive credential file is mounted only by the dev compose, start with both files, or the upload job can't authenticate. |
-| Upload ends "✅ Pipeline Complete" but no images appear anywhere | The Azure buffer failed before any job was enqueued, check `drive_upload.status`/`error` in the `POST /api/exif/parse` response. Usually a stale `AZURE_STORAGE_CONNECTION_STRING` (the dev storage account is `wwuploadsae` since Jul 2026). Compose reads `.env` at container start, recreate the API container (both compose files) after editing it. |
+| Uploaded images don't appear in Media | With the fetched `.env`, the upload job archives to the dev bucket: start the backend with `AWS_PROFILE=ww-dev` in its shell, after `aws sso login`. Without `S3_BUCKET` the backend archives nothing: the upload answers `upload_job` `server_disabled` and the dock fails the run. |
+| Upload ends "✅ Pipeline Complete" but no images appear anywhere | The upload buffer (`OBJECT_STORE_BACKEND`) failed before any job was enqueued, check `upload_job.status`/`error` in the `POST /api/exif/parse` response. Compose reads `.env` at container start, recreate the API container (both compose files) after editing it. |
 | A venv `uvicorn` on :8000 never receives requests | The Docker stack already publishes port 8000, browsers resolve `localhost` to `::1` first and reach the container, silently shadowing a venv server bound to `127.0.0.1`. Use the container, or stop it before running `uvicorn`. |
 | Vite env vars undefined | Root `.env` only; `vite.config.ts` maps `SUPABASE_URL`→`VITE_SUPABASE_URL`, etc. No `frontend/.env` needed. |
 

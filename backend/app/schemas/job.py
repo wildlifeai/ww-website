@@ -32,9 +32,16 @@ class ProgressPhase(str, Enum):
 
     UPLOAD = "upload"
     DOWNLOAD = "download"
-    DRIVE_UPLOAD = "drive_upload"
+    ARCHIVE = "archive"
     CLEANUP = "cleanup"
     AI_PIPELINE = "ai_pipeline"
+
+    @classmethod
+    def _missing_(cls, value: object) -> Optional["ProgressPhase"]:
+        # Jobs stored before #564's C5 name the archive phase "drive_upload"; they read as
+        # ARCHIVE. delete_finished_jobs removes them FINISHED_JOB_RETENTION_DAYS (90) after
+        # their last update, so this can go 90 days after C5 reaches production.
+        return cls.ARCHIVE if value == "drive_upload" else None
 
 
 class EventType(str, Enum):
@@ -47,6 +54,8 @@ class EventType(str, Enum):
     FILE_SUCCESS = "file_success"
     FILE_FAILURE = "file_failure"
     FILE_SKIP = "file_skip"
+    # No emitter since #564's C4 (the Drive folders). Kept so jobs stored before then still
+    # read; it can go with ProgressPhase._missing_, 90 days after C5 reaches production.
     FOLDER_CREATED = "folder_created"
     HEARTBEAT = "heartbeat"
     STALL_WARNING = "stall_warning"
@@ -55,7 +64,7 @@ class EventType(str, Enum):
 class ProgressEvent(BaseModel):
     """A single structured event emitted by the worker.
 
-    Stored in a separate Redis list (``job:{id}:events``) to avoid
+    Stored in a separate list (``job:{id}:events``) to avoid
     bloating the main job key.  The ``seq`` field is a monotonic counter
     per job — the frontend uses it to safely consume events even when
     the list is trimmed.
@@ -128,7 +137,9 @@ class JobInfo(BaseModel):
     summary: Optional[ProgressSummary] = Field(None, description="Aggregate progress counters")
     events: list[ProgressEvent] = Field(default_factory=list, description="Recent progress events (last N)")
     event_count: int = Field(0, description="Total number of events ever emitted")
-    batch_wait: Optional[BatchWait] = Field(None, description="Set while the job waits for the GPU batch; null once it runs, and on Azure")
+    batch_wait: Optional[BatchWait] = Field(
+        None, description="Set while the job waits for the GPU batch; null once it runs, and for a job that never waits"
+    )
     gpu_batch: bool = Field(False, description="The job runs through the REANNZ GPU batch, so it reports every few minutes, not seconds")
 
 

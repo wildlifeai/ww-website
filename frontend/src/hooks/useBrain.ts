@@ -34,12 +34,21 @@ export interface SimilarHit {
 
 // ── Queries ────────────────────────────────────────────────────────────────
 
+/** A deployment's latest grouping. With none yet, `photos` and `crops` count its live photos and
+ *  those with an animal crop, for the Clusters page's reason (#652); null once it has one. */
+export interface ClusterRun {
+  embedding_run_id: string | null
+  clusters: ClusterAssignment[]
+  photos: number | null
+  crops: number | null
+}
+
 export function useClusters(deploymentId?: string) {
   return useQuery({
     queryKey: ['brain', 'clusters', deploymentId],
     queryFn: async () => {
       const r = (await apiClient.get(`/api/brain/clusters/${deploymentId}`)) as any
-      return r.data as { embedding_run_id: string | null; clusters: ClusterAssignment[] }
+      return r.data as ClusterRun
     },
     enabled: !!deploymentId,
   })
@@ -145,36 +154,27 @@ export function useUnconfirmCluster(deploymentId?: string) {
 
 export interface MultiClusterResult {
   clusters: (ClusterAssignment & { model_name?: string })[]
-  /** media_id → cluster_id for non-outlier members (drives grid grouping). */
+  /** media_id → cluster_id for the page's photos that sit in a cluster (drives grid grouping). */
   media_clusters: Record<string, number>
+  /** The page's photos among the outliers. */
   outlier_media_ids: string[]
   model_groups: { model_name: string; deployment_ids: string[] }[]
 }
 
-export function useMultiClusters(deploymentIds: string[], minConfidence = 0) {
-  return useQuery({
-    queryKey: ['brain', 'clusters-multi', ...deploymentIds.sort(), minConfidence],
-    queryFn: async () => {
-      const r = (await apiClient.post('/api/brain/clusters/multi', {
-        deployment_ids: deploymentIds,
-        min_confidence: minConfidence,
-      })) as any
-      return r.data as MultiClusterResult
-    },
-    enabled: deploymentIds.length > 0,
-  })
+/**
+ * The deployments' clusters, and where each of `mediaIds`, the grid's page, sits: the answer
+ * grows with the page, not with the deployments (#474). The API takes 1,000 ids at most.
+ */
+export async function fetchMultiClusters(deploymentIds: string[], mediaIds: string[], minConfidence = 0) {
+  const body = { deployment_ids: deploymentIds, media_ids: mediaIds, min_confidence: minConfidence }
+  return (await apiClient.post('/api/brain/clusters/multi', body)).data as MultiClusterResult
 }
 
-export function useEmbedDeployment() {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: async (deploymentId: string) => {
-      const r = (await apiClient.post(`/api/brain/embed/${deploymentId}`)) as any
-      return r.data as { job_id: string; status: string }
-    },
-    // The Clusters page reads the new job from the jobs list (a GPU batch wait, #460): stay
-    // pending until the list has it, so the page never shows the wrong line first.
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['jobs'] }),
+export function useMultiClusters(deploymentIds: string[], mediaIds: string[], minConfidence = 0) {
+  return useQuery({
+    queryKey: ['brain', 'clusters-multi', deploymentIds.toSorted(), mediaIds.toSorted(), minConfidence],
+    queryFn: () => fetchMultiClusters(deploymentIds, mediaIds, minConfidence),
+    enabled: deploymentIds.length > 0 && mediaIds.length > 0,
   })
 }
 

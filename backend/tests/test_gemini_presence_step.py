@@ -153,11 +153,14 @@ def test_chunk_bursts_caps_contact_sheet_size():
 
 
 def _fake_svc(existing_media_ids: set[str], inserted: list[list[dict]]) -> MagicMock:
-    """Supabase stand-in: select(...).in_(...).eq(...).execute() -> existing rows; insert(...).execute() records."""
+    """Supabase stand-in: select(...).in_(...).eq(...).order(...).range(...).execute() -> existing rows;
+    insert(...).execute() records."""
     table = MagicMock()
     table.select.return_value = table
     table.in_.return_value = table
     table.eq.return_value = table
+    table.order.return_value = table
+    table.range.return_value = table
     table.execute.return_value = MagicMock(data=[{"media_id": m} for m in existing_media_ids])
 
     def _insert(rows):
@@ -199,9 +202,9 @@ async def test_step_writes_one_row_per_frame_and_skips_already_labelled(monkeypa
     monkeypatch.setattr(gp, "presence", fake_presence)
 
     media = [
-        {"id": "m1", "deployment_id": "dep1", "file_path": "azure://a", "timestamp": "2026-09-26T00:00:00+00:00"},
-        {"id": "m2", "deployment_id": "dep1", "file_path": "azure://b", "timestamp": "2026-09-26T00:00:01+00:00"},  # already has a Gemini row
-        {"id": "m3", "deployment_id": "dep1", "file_path": "azure://c", "timestamp": "2026-09-26T00:00:02+00:00"},
+        {"id": "m1", "deployment_id": "dep1", "file_path": "s3://a", "timestamp": "2026-09-26T00:00:00+00:00"},
+        {"id": "m2", "deployment_id": "dep1", "file_path": "s3://b", "timestamp": "2026-09-26T00:00:01+00:00"},  # already has a Gemini row
+        {"id": "m3", "deployment_id": "dep1", "file_path": "s3://c", "timestamp": "2026-09-26T00:00:02+00:00"},
     ]
     result = await GeminiPresenceStep().run(media, "dep1", {"confidence_threshold": 0.2})
 

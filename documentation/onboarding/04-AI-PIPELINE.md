@@ -13,15 +13,12 @@ classify) and the **Wildlife Brain** (DINOv3 embeddings → clustering → activ
 > **Running it locally** (the heavy ML deps live in the `dev` Docker image, feature flags, model
 > weights, HF token) → see [Running the AI/ML pipeline locally](../../readme.md#running-the-aiml-pipeline-locally).
 
-> **Where it runs in the cloud.** On Azure, everything below executes in a **dedicated ARQ GPU
-> worker** (`--target worker`, serverless T4), *not* in the API container, whose lean `--target api`
-> image has no ML deps; the API only enqueues, so AI detection there needs `REDIS_URL` and a deployed
-> worker: the Azure rollback has both since 2026-07-26. Under `WORKER_BACKEND=lambda`
-> (the AWS path, dev since 2026-11-26, production since 2026-11-29) the GPU jobs wait in `api_jobs` for the REANNZ batch instead, with no Redis
+> **Where it runs in the cloud.** Under `WORKER_BACKEND=lambda` (the AWS path, dev since
+> 2026-11-26, production since 2026-11-29) the GPU jobs wait in `api_jobs` for the REANNZ batch,
+> *not* in the Lambda functions, whose image has no ML deps
 > (`backend/app/jobs/dispatch.py`, [settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)).
-> Flags must be set wherever the pipeline runs: on the **worker** as well as the API on Azure, in the
-> `/ww/<env>/` SSM parameters on AWS. See [cloud-infrastructure](../resources/cloud-infrastructure.md) and
-> [prod-worker-provisioning-runbook](../resources/prod-worker-provisioning-runbook.md).
+> Flags must be set wherever the pipeline runs: in the `/ww/<env>/` SSM parameters on AWS. See
+> [cloud-infrastructure](../resources/cloud-infrastructure.md).
 
 ## SpeciesNet inference pipeline
 
@@ -33,7 +30,7 @@ makes its thumbnails in their own job). Steps run in order:
 
 | Step (`PipelineStepType`) | What it does | Flag |
 |---|---|---|
-| `MEDIA_PREP` | Generate thumbnail + preview renditions and upload them to the **public Supabase Storage bucket** (`media-renditions`), recording the URLs on `media_assets` so the grid never hits Google Drive. Originals stay in the archive (Drive, or S3 on AWS). No observations. A photo whose `media_assets` already holds both renditions keeps them unless the run is forced, so a REANNZ results part's ingest remakes none (#641). A rendition upload whose connection dropped is sent once more on a fresh service client. Each photo is tried three times (1 s, then 2 s apart); a permission error (`42501`) is logged once as `media_prep_refused` and stops the step, since every other photo would be refused too. Photos left without a thumbnail are made later by the backfill (`POST /api/media/thumbnails/{deployment_id}`), which the grid starts once by itself per deployment and browser session, and again on **Retry** (#175). | none, always first |
+| `MEDIA_PREP` | Generate thumbnail + preview renditions and upload them to the **public Supabase Storage bucket** (`media-renditions`), recording the URLs on `media_assets` so the grid never reads an original. Originals stay in the archive, S3. No observations. A photo whose `media_assets` already holds both renditions keeps them unless the run is forced, so a REANNZ results part's ingest remakes none (#641). A rendition upload whose connection dropped is sent once more on a fresh service client. Each photo is tried three times (1 s, then 2 s apart); a permission error (`42501`) is logged once as `media_prep_refused` and stops the step, since every other photo would be refused too. Photos left without a thumbnail are made later by the backfill (`POST /api/media/thumbnails/{deployment_id}`), which the grid starts once by itself per deployment and browser session, and again on **Retry** (#175). | none, always first |
 | `GEMINI_PRESENCE` | Asks Gemini whether each frame holds an animal and writes its own `animal`/`blank` row beside SpeciesNet's, with prompt v1 (`PROMPT_VERSION` in `backend/app/services/gemini_presence.py`), because on the labelled set v2 matched v1's wildlife recall (98.8% vs 98.1% on 632 frames) at $0.35 vs $0.21 per 1,000 frames and called 68 of 82 person frames an animal; v2 and v3 stay selectable for `backend/scripts/eval_presence.py` ([false-negatives report §6](../development%20reports/2026-09_false-negatives-and-vlm-audit/README.md)). On AWS it stops sending calls `GEMINI_PRESENCE_RESERVE_SECONDS` before the `cpu` invocation's deadline, so the steps after it still run and a results part is ingested, with the photos left unasked logged ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)). | `FF_GEMINI_PRESENCE_ENABLED` |
 | `SPECIESNET` | **The core model.** Resolves each image to a temp file, runs the **SpeciesNet ensemble** (detector + species classifier in one pass), and writes media-level `observations` with bbox, detection `confidence`, species `classification_probability`, and `scientific_name`/`vernacular_name`. By default SpeciesNet classifies **one species per image**, so multiple detection boxes of the same type are collapsed into **one** observation carrying a `count` (number of boxes) + the highest-confidence box as the representative bbox — not N duplicate rows. **With `FF_PER_CROP_CLASSIFY_ENABLED` on** this collapse is skipped: each kept detection becomes its own observation (`count = 1`, its own bbox), refined per crop by the classify stage — see [Per-detection classification](#per-detection-classification-ff_per_crop_classify_enabled) below. The species is **taxonomically rolled up** by confidence (`rollup_taxon`): below `SPECIES_CONFIDENCE` (0.5) it backs off to genus, below `GENUS_CONFIDENCE` (0.35) to the most specific available higher rank — so a shaky 0.4 "Apteryx mantelli" is recorded as "Apteryx", not a false species claim. | `FF_SPECIESNET_ENABLED` |
 | `ANIMAL_CROP` | Crops the best animal detection into `media_assets.animal_crop_url` for DINOv3 / BioCLIP. No observations. | — |
@@ -90,8 +87,7 @@ floor was the run's 0.2 detector threshold until #433, which let a dog crop thro
 (*Demodex canis*) at 0.21; the floor is 0.5, SpeciesNet's species bar (Victor, 27 Nov 2026). A re-run replaces BioCLIP's earlier rows only on the photos it writes a new row for,
 so a photo whose crops all fall under the floor keeps its old ones. With the
 flag on, `count` becomes **human-only** ("N individuals" annotations) since AI rows are 1-per-detection.
-Requires the GPU (the ARQ worker on Azure, the REANNZ batch on AWS); set it on the **worker** on Azure or in
-`/ww/<env>/` on AWS, and reprocess a deployment to migrate existing rows
+Requires the GPU (the REANNZ batch on AWS); set it in `/ww/<env>/` on AWS, and reprocess a deployment to migrate existing rows
 (`delete_superseded_ai_observations` makes re-runs replace, not append). Design detail:
 [per-crop-classification-spec](../development%20reports/_archive/per-crop-classification-spec.md).
 
@@ -116,16 +112,16 @@ those milliseconds can still race.
 
 **One run per deployment at a time (#284).** `run_pipeline` holds a per-deployment lock
 (`services/locks.py`) while it reads the media and runs the steps, so a second run waits and then
-sees what the first one wrote. The lock spans processes and has a renewed 10-minute TTL: a Redis key
-when `REDIS_URL` is set, otherwise a lease row in `api_jobs` (`status = 'lock'`, #323), which also
-covers runs in different processes: the API, the ARQ worker and the Lambda `cpu` function. When
-Redis or Supabase is unreachable it is an in-process lock only;
+sees what the first one wrote. An ingest of a REANNZ results part does not wait inside its
+invocation: it parks the part, and the ingest that lets go sends it
+([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)). The lock spans processes and has a renewed 10-minute TTL: a lease row in `api_jobs`
+(`status = 'lock'`, #323), which covers runs in different processes, the API and the Lambda `cpu`
+function. When Supabase is unreachable it is an in-process lock only;
 the module docstring has the exact guarantee.
 The upload job joins a **queued** `ai_pipeline` job on the deployment (under a lock, so chunks that
 arrive together make one); the job stays queued while it is deferred and while it waits for the
 lock, and turns `processing` only when it reads its media. A deployment whose job is already
-`processing` gets one follow-up job, which later chunks join. A follow-up's wait counts toward the
-ARQ `job_timeout` (1 hour).
+`processing` gets one follow-up job, which later chunks join.
 `POST /api/pipeline/run` and the grid's *Run AI again* (`POST /api/media/run-selected`, the
 selected photos only) answer at once with a job of kind `ai_run`: `annotate_deployments_job` with
 the request's steps and settings as its `pipeline` argument and the photos as its `media_ids`
@@ -193,13 +189,15 @@ animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ cluste
   `match_media_embeddings` RPC; the former Qdrant container has been **removed** (see
   [deployment guide → Vector Store](../resources/deployment-guide.md#vector-store--pgvector-supabase)).
   **Auto-run:** after the annotation pipeline finishes, `auto_annotate_deployments` chains
-  `auto_embed_deployment`, so embeddings/clusters exist
-  without a manual `POST /api/brain/embed/{id}` trigger. A process that can't embed (no ML stack,
+  `auto_embed_deployment`, and on the REANNZ batch finalising an annotate job queues the grouping
+  (#572), so embeddings/clusters exist without a manual `POST /api/brain/embed/{id}` trigger; the
+  UI offers none. A deployment left with crops and no grouping is picked up by the nightly fill-in
+  (`jobs/grouping_fill_in.py`, #652), one lease's worth of crops a night. A process that can't embed (no ML stack,
   no `HF_TOKEN` for the gated weights, or `EMBEDDING_DEVICE=cuda` without a GPU) skips the step
-  before writing a run (`services/dinov3.py` `unavailable_reason`). What a deployed worker needs:
-  [deployment guide](../resources/deployment-guide.md#wildlife-brain-on-a-deployed-worker).
+  before writing a run (`services/dinov3.py` `unavailable_reason`). What it needs:
+  [deployment guide](../resources/deployment-guide.md#wildlife-brain).
 - **Clustering**: HDBSCAN groups visually similar crops; outliers flagged. The Annotations grid's
-  **Group by → Cluster** reads the `media_id → cluster_id` map from `POST /api/brain/clusters/multi`;
+  **Group by → Cluster** reads the page's `media_id → cluster_id` map from `POST /api/brain/clusters/multi`;
   clusters are confirmed in `ClusterReviewPage` (`/clusters/:id`, reached from the grid's
   **Review** tab with one deployment in view), which bulk-writes labels with cluster provenance. For small deployments the HDBSCAN `min_cluster_size` is scaled down to the
   dataset (`prepare_cluster_input` / `cluster_hdbscan`) so they still form real clusters instead of

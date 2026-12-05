@@ -4,7 +4,7 @@
 // What to say while AI or grouping waits for the GPU batch (#460). On AWS a GPU job waits in
 // the queue for the next run on the REANNZ cluster. The job API sets `batch_wait` only while a
 // job waits, with `next_run_at`, the scheduled run that takes it (`store.next_batch_run_at`), and
-// `usual_wait_minutes` for a server with no schedule; on Azure, where the work runs at once, the
+// `usual_wait_minutes` for a server with no schedule; where the work runs at once (locally), the
 // wording stays as it was. Every place that states the wait words it with `batchWaitText`; the
 // upload job's final message states it in the same words (`store.batch_wait_phrase`, #432).
 import type { BatchWait, JobSummary } from '../types/job'
@@ -35,8 +35,9 @@ export function batchWaitText(wait: BatchWait, now = Date.now()): string {
   return wait.usual_wait_minutes > 0 ? `${text}, usually within ${waitInWords(wait.usual_wait_minutes)}` : text
 }
 
-/** Job kinds whose run writes a deployment's clusters: Run Wildlife Brain, a reprocess, and the
- *  clustering that follows an AI run on the batch (the backend's `create_job` kinds). */
+/** Job kinds whose run writes a deployment's clusters: the clustering that follows an AI run on
+ *  the batch and the nightly fill-in, a reprocess, and `POST /api/brain/embed` (the backend's
+ *  `create_job` kinds). */
 const GROUPING_KINDS = new Set(['ai_embed', 'ai_reprocess', 'embedding'])
 
 const GROUPING_WORK = 'grouping similar animals (Wildlife Brain)'
@@ -59,25 +60,37 @@ export function waitingWork(jobs: readonly Pick<JobSummary, 'kind'>[]): { work: 
   }
 }
 
-/** The newest grouping job on the deployment that has not finished, from a newest-first list. */
-export function pendingGrouping(jobs: readonly JobSummary[], deploymentId: string | undefined): JobSummary | undefined {
+/** Job kinds whose run queues a deployment's grouping once it finishes (#572): the AI analysis. */
+const AI_KINDS = new Set(['ai_pipeline', 'ai_run'])
+
+const unfinishedOn = (j: JobSummary, deploymentId: string) =>
+  (j.status === 'queued' || j.status === 'processing') && j.deployment_ids.includes(deploymentId)
+
+/** The job a deployment's groups wait for, from a newest-first list: its newest unfinished AI run,
+ *  else its newest unfinished grouping. */
+export function pendingGroups(jobs: readonly JobSummary[], deploymentId: string | undefined): JobSummary | undefined {
   if (!deploymentId) return undefined
-  return jobs.find(j =>
-    (j.status === 'queued' || j.status === 'processing')
-    && GROUPING_KINDS.has(j.kind ?? '')
-    && j.deployment_ids.includes(deploymentId))
+  return jobs.find(j => AI_KINDS.has(j.kind ?? '') && unfinishedOn(j, deploymentId))
+    ?? jobs.find(j => GROUPING_KINDS.has(j.kind ?? '') && unfinishedOn(j, deploymentId))
 }
 
-/** Run Wildlife Brain is offered only with no run starting, waiting or running on the deployment,
- *  so a run that waits for the GPU batch is never queued twice. */
-export function canStartGrouping(deploymentId: string | undefined, starting: boolean, pending: JobSummary | undefined): boolean {
-  return !!deploymentId && !starting && !pending
-}
-
-/** The Clusters page's line for a grouping still to finish: the batch wait, else the wording for
- *  work that runs at once. `startedJobId` is the job this visit started, before the list has it. */
-export function groupingStatusText(pending: JobSummary | undefined, startedJobId: string | undefined): string | null {
-  if (pending?.batch_wait) return `${batchWaitText(pending.batch_wait)}.`
-  const jobId = pending?.job_id ?? startedJobId
-  return jobId ? `Queued (job ${jobId.slice(0, 8)}). Refresh shortly.` : null
+/** Why a deployment has no groups yet, for the Clusters page (#652). The Wildlife Brain groups by
+ *  itself after the AI run, and the nightly fill-in groups what an older run left, so `pending` is
+ *  the visitor's own job the groups wait for, and `photos` and `crops` the deployment's counts
+ *  (null from a server that does not send them). `status` is the job's line: the batch wait, else
+ *  work under way now. */
+export function whyNoGroups(
+  pending: JobSummary | undefined, photos: number | null, crops: number | null,
+): { text: string; status: string | null } {
+  if (pending) {
+    const text = AI_KINDS.has(pending.kind ?? '')
+      ? "Groups appear after the AI has analysed this deployment's photos."
+      : "The Wildlife Brain is grouping this deployment's photos."
+    const status = pending.batch_wait ? `${batchWaitText(pending.batch_wait)}.` : `In progress (job ${pending.job_id.slice(0, 8)}). Refresh shortly.`
+    return { text, status }
+  }
+  if (photos === 0) return { text: 'This deployment has no photos yet.', status: null }
+  if (crops === 0) return { text: 'The AI has found no animals to group in this deployment.', status: null }
+  if (crops == null) return { text: 'Groups are made automatically after the AI has analysed the photos.', status: null }
+  return { text: `The AI found animals in ${crops} photo${crops === 1 ? '' : 's'}. They are grouped automatically, usually within a day.`, status: null }
 }

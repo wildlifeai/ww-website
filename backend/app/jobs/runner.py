@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Lightweight local job runner.
 
-Replaces ARQ and Redis for single-container architectures. Uses asyncio
-background tasks and maintains strong references to prevent garbage collection.
+Runs every job that ``jobs/dispatch.py`` does not send to AWS. Uses asyncio background tasks
+and maintains strong references to prevent garbage collection.
 """
 
 import asyncio

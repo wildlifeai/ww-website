@@ -5,7 +5,7 @@ grid's *Run AI again* (``POST /api/media/run-selected``) on selected photos.
 
 Both answer at once with an ``ai_run`` job, which ``annotate_deployments_job`` runs with the
 request's own steps and settings (its ``pipeline`` keyword) and, for selected photos, its
-``media_ids``: the ARQ worker on Azure, this process locally, and under
+``media_ids``: this process locally, and under
 ``WORKER_BACKEND=lambda`` the REANNZ batch, whose lease (``domain/batch_lease.py``) and ingest
 (``jobs/ingest.py``) read the same settings from the job's dispatch record. An annotate job
 without ``pipeline`` runs what the feature flags build, as an upload's does.

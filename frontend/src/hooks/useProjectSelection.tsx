@@ -65,6 +65,8 @@ export const ProjectSelectionProvider = ({ children }: { children: ReactNode }) 
         .from('projects')
         .select(PROJECT_LIST_COLUMNS)
         .is('deleted_at', null)
+        // An archived project leaves the picker, and so the pages and upload pickers it feeds (#657).
+        .eq('is_archived', false)
         // Each project's newest live deployment only, for the default selection.
         .is('deployments.deleted_at', null)
         .order('name')

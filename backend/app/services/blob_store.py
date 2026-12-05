@@ -3,8 +3,8 @@
 """Hands an uploaded model from ``POST /api/models/convert`` to its conversion job.
 
 The route stores the file and its metadata under the job id; ``convert_model_job`` reads it,
-then deletes it, on failure too. That job runs in this process (``IN_PROCESS_JOBS`` in
-``jobs/dispatch.py``), so a blob is a file on local disk, ``<system temp>/ww_blobs/<key>.data``,
+then deletes it, on failure too. Locally that job runs in this process
+(``jobs/dispatch.py``), so a blob is a file on local disk, ``<system temp>/ww_blobs/<key>.data``,
 with its metadata as JSON in ``<key>.meta`` beside it. Nothing expires them; the job deletes them.
 
 Under ``WORKER_BACKEND=lambda`` the job runs in the CPU function, not this process, so the

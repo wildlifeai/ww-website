@@ -3,8 +3,8 @@
 """The CamtrapDP import job (#454): the work ``POST /api/camtrapdp/import`` used to do in the request.
 
 The route keeps the package in the object store (or checks the key the browser uploaded it
-under, on S3) and starts ``import_camtrapdp_job``, which runs in the API process on Azure
-(``IN_PROCESS_JOBS``) and on the ``cpu`` function on AWS. The steps, each reported on the job:
+under, on S3) and starts ``import_camtrapdp_job``, which runs in the API process locally
+and on the ``cpu`` function on AWS. The steps, each reported on the job:
 read and parse the package, register missing taxa from iNaturalist,
 ``domain.camtrapdp.import_package``, archive the images inside the ZIP and point their ``media``
 rows at the copies, then the optional AI job. The finished job carries the import's counts and
@@ -116,7 +116,7 @@ async def _archive_zip_images(svc: Any, result: CamtrapImportResult, report: Rep
     Rows whose ``filePath`` is a public URL keep it. Without this patch a ZIP image keeps its
     relative path and the resolver cannot serve it (blank thumbnails).
     """
-    pending = result.pending_drive_uploads
+    pending = result.pending_archive
     if not pending:
         return
     from app.config import settings
@@ -124,11 +124,11 @@ async def _archive_zip_images(svc: Any, result: CamtrapImportResult, report: Rep
     if not settings.archive_enabled:
         result.warnings.append(
             f"{len(pending)} image(s) found in zip but there is no archive to store them in "
-            "(GOOGLE_DRIVE_ENABLED, or S3_BUCKET with ARCHIVE_BACKEND=s3). Files stored with their original relative paths."
+            "(S3_BUCKET is not set). Files stored with their original relative paths."
         )
         return
     try:
-        from app.services.google_drive import build_deployment_folder_name, sanitize_filename, slugify
+        from app.services.archive_names import sanitize_filename
         from app.services.object_store import archive_service, archived_path
 
         files = [
@@ -145,9 +145,7 @@ async def _archive_zip_images(svc: Any, result: CamtrapImportResult, report: Rep
                     "deployment_end": p.deployment_end,
                     "location_name": p.location_name or "",
                 },
-                "_project_folder": f"{slugify(p.project_name)}_{p.project_id[:8]}",
-                "_deployment_folder": build_deployment_folder_name(p.deployment_start, p.deployment_end, p.deployment_id),
-                "drive_filename": sanitize_filename(p.deployment_start, p.filename),
+                "archive_filename": sanitize_filename(p.deployment_start, p.filename),
             }
             for p in pending
         ]
@@ -170,10 +168,10 @@ async def _archive_zip_images(svc: Any, result: CamtrapImportResult, report: Rep
             await report(0.85 + 0.1 * (n + 1) / len(uploaded), f"Linked {n + 1} of {len(uploaded)} photos to their archived copies…")
         if patched:
             logger.info("camtrapdp_media_paths_patched", count=patched)
-        result.drive_uploads = stats
-        logger.info("camtrapdp_drive_upload_complete", **stats)
+        result.archive = stats
+        logger.info("camtrapdp_archive_complete", **stats)
     except Exception as exc:
-        logger.error("camtrapdp_drive_upload_failed", error=str(exc))
+        logger.error("camtrapdp_archive_failed", error=str(exc))
         result.warnings.append(f"Archiving the images in the package failed: {exc}")
 
 
@@ -186,7 +184,7 @@ async def _start_ai(result: CamtrapImportResult, user_id: str) -> None:
     """
     from app.jobs.definitions import build_pipeline_steps
 
-    pending = result.pending_drive_uploads
+    pending = result.pending_archive
     dep_ids = sorted({p.deployment_id for p in pending if p.deployment_id})
     media_ids = sorted({p.media_id for p in pending if p.media_id})
     if not dep_ids or not build_pipeline_steps():
@@ -229,18 +227,18 @@ async def _import(job_id: str, package_key: str, filename: str, user_id: str, or
     )
     result = await asyncio.to_thread(domain.import_package, pkg, user_id, org_id, svc, None, annotation_mode)
 
-    if result.pending_drive_uploads:
-        await update_job(job_id, progress=0.5, message=f"Archiving {len(result.pending_drive_uploads)} photos from the package…")
+    if result.pending_archive:
+        await update_job(job_id, progress=0.5, message=f"Archiving {len(result.pending_archive)} photos from the package…")
         await _archive_zip_images(svc, result, report)
         if run_ai:
             await _start_ai(result, user_id)
-    result.pending_drive_uploads = []  # the image bytes stay out of the job row
+    result.pending_archive = []  # the image bytes stay out of the job row
     return result
 
 
 def result_of(result: CamtrapImportResult) -> dict:
     """What the finished job carries: the counts, the project, and at most :data:`MAX_RESULT_WARNINGS` warnings."""
-    out = result.model_dump(exclude={"pending_drive_uploads"})
+    out = result.model_dump(exclude={"pending_archive"})
     extra = len(result.warnings) - MAX_RESULT_WARNINGS
     if extra > 0:
         out["warnings"] = result.warnings[:MAX_RESULT_WARNINGS] + [f"... and {extra} more warning(s)."]

@@ -11,7 +11,8 @@ const SECONDARY: React.CSSProperties = {
 }
 
 export function ConfirmDialog({
-  open, title, confirmLabel, busyLabel = 'Working…', busy = false, confirmDisabled = false, error, onConfirm, onCancel, children,
+  open, title, confirmLabel, busyLabel = 'Working…', busy = false, confirmDisabled = false, confirmClassName, error, onConfirm, onCancel,
+  children,
 }: {
   open: boolean
   title: string
@@ -20,6 +21,8 @@ export function ConfirmDialog({
   busy?: boolean
   /** Keeps the confirm button off, e.g. until a typed name matches. */
   confirmDisabled?: boolean
+  /** The confirm button's class in place of the red destructive look, e.g. `btn btn-warning` for a caution step. */
+  confirmClassName?: string
   error?: string | null
   onConfirm: () => void
   onCancel: () => void
@@ -39,9 +42,11 @@ export function ConfirmDialog({
             type="button"
             onClick={onConfirm}
             disabled={off}
+            className={confirmClassName}
             style={{
               padding: '0.4rem 0.9rem', fontSize: '0.82rem', fontWeight: 600, border: 'none', borderRadius: 'var(--radius)',
-              background: 'var(--error, #f44336)', color: '#fff', cursor: off ? 'not-allowed' : 'pointer', opacity: off ? 0.5 : 1,
+              ...(confirmClassName ? {} : { background: 'var(--error, #f44336)', color: '#fff' }),
+              cursor: off ? 'not-allowed' : 'pointer', opacity: off ? 0.5 : 1,
             }}
           >
             {busy ? busyLabel : confirmLabel}

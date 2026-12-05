@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
 // LiveViewControls: the live view's Controls tab (#400), as live_view.py lays them out. Free run,
-// Stop and One image; Save frame; the frame interval; the motion grid switch with the three
-// motion op params, written to the camera and shown once it confirms them; Keep awake, whose
-// untick stops Free run.
+// Stop and One image, with the frames left while they wait for a burst (#426); Save frame; the
+// frame interval; the motion grid switch with the three motion op params, written to the camera
+// and shown once it confirms them; Keep awake, whose untick stops Free run.
 import { useState } from 'react'
 import {
   MAX_FRAME_INTERVAL_MS, MIN_FRAME_INTERVAL_MS, OP_MD_INTERVAL, OP_RANGE, OP_SENSITIVITY, OP_THRESHOLD,
   type MotionOp,
 } from '../../lib/liveView'
-import type { LiveViewSnapshot, RunMode } from '../../lib/liveViewSession'
+import { liveViewFramesToGo, type LiveViewSnapshot, type RunMode } from '../../lib/liveViewSession'
 import { saveFrame } from './liveViewSave'
 import { CHECK, INPUT, ROW, SECTION, SECTION_TITLE } from './liveViewStyles'
 
@@ -35,6 +35,7 @@ export function LiveViewControls({ view, actions }: {
 }) {
   const [withGrid, setWithGrid] = useState(false)
   const live = view.phase !== 'stopping' && view.phase !== 'stopped'
+  const toGo = liveViewFramesToGo(view)
   const run = { free: actions.freeRun, paused: actions.pause, one: actions.oneImage }
   const { ops, pendingOps } = view
   const op = (n: MotionOp) => pendingOps[n] ?? ops[n]
@@ -57,6 +58,7 @@ export function LiveViewControls({ view, actions }: {
               {r.label}
             </button>
           ))}
+          {toGo && <span style={{ color: 'var(--text-muted)' }}>{toGo}</span>}
         </div>
         <div style={ROW}>
           <button type="button" className="btn btn-outline" disabled={!view.frame} onClick={() => view.frame && void saveFrame(view.frame, withGrid)}>
