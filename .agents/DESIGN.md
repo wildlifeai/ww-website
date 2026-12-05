@@ -93,7 +93,8 @@ everything else below was collected from inline `style={{}}` objects across
 
 A practical, data-dense **conservation workbench**, not a marketing site. The
 single marketing surface (logged-out `HomePage` hero: "Smart monitoring of
-small animals") is centred, generous and green; everything behind login is a
+small animals") is centred, generous and green, with real photos of the device
+and the people building and using it (see Imagery); everything behind login is a
 compact dashboard of tables, thumbnails, maps and review queues. Whitespace is
 functional: small gaps (0.5–1rem), dense type (0.75–0.875rem), information
 first. Color temperature is natural: greens carry the brand, white/near-white
@@ -171,6 +172,25 @@ site rendered in the system fallback.
 - **Icons**: lucide-react, sized to the text they accompany.
 - **Maps & charts**: Leaflet for deployment locations, Vega-Lite for insight
   charts. Charts inherit the green-first palette.
+
+## Imagery
+
+- **Product and people photos** appear only on the logged-out home page: one
+  device photo under the hero buttons, and a row of three photos (two of the
+  build, one in the field) with one caption in The Wildlife Watchers section
+  (`#watchers`), one column on a phone. They come from wildlife.ai's November
+  2026 product and build shoots and its stock images. Nobody is named, and a
+  photo with a readable unit label (`WILD-xxxx`), a QR code or MAC address, a
+  third-party poster or a prominent battery brand is cropped or left out.
+- **Files** live in `frontend/public/photos/` as WebP at quality 80 (lower for a
+  detailed photo, to keep its budget), two widths each (hero 1600 and 800 px,
+  under 200 KB; row photos 4:3 at 800 and 400 px, under 80 KB), with EXIF
+  orientation applied and every piece of metadata, GPS included, stripped.
+  Public files are outside the `size-limit` budgets.
+- **Markup**: `<img>` with `srcSet` and `sizes`, explicit `width` and `height`
+  so nothing shifts, alt text that says what is in the photo,
+  `decoding="async"`, `loading="lazy"` below the fold (never the hero), and
+  `var(--radius)` corners.
 
 ## Information architecture
 
