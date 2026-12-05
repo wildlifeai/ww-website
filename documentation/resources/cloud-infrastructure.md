@@ -3,16 +3,16 @@
 > **Status:** 🟢 Living — the authoritative map of every cloud resource the platform uses, what it's
 > for, and how to keep it from drifting into sprawl. Pairs with [deployment-guide](deployment-guide.md)
 > (*how to deploy*); this doc is *what exists and how to maintain it*. **Re-audit quarterly** (see the
-> [review checklist](#periodic-review-checklist)). Last updated: **2026-12-05**.
+> [review checklist](#periodic-review-checklist)). Last updated: **2026-12-06**.
 
-> **AWS and REANNZ:** what exists there is in [AWS](#aws) and [REANNZ](#reannz) below. The dev site calls the AWS dev API since 2026-11-26, and the production site the AWS production API since 2026-11-29. Azure is production's rollback until step 8 ([Azure](#azure)). The move's status: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md).
+> **AWS and REANNZ:** what exists there is in [AWS](#aws) and [REANNZ](#reannz) below. The dev site calls the AWS dev API since 2026-11-26, and the production site the AWS production API since 2026-11-29. Azure is gone: `WW-AE` was deleted on 2026-12-06 ([Azure](#azure)). The move's status: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md).
 
 The platform spans six providers. Keep this list complete: an unlisted resource is either undocumented
 or orphaned, and both are bugs.
 
 | Provider | What it hosts |
 |----------|---------------|
-| **Azure** | Production's rollback until step 8, switched off ([Azure](#azure)) |
+| **Azure** | Nothing since 2026-12-06, when `WW-AE` was deleted; a soft-deleted Key Vault until 2027-03-05 ([Azure](#azure)) |
 | **Supabase** | Postgres + RLS, Auth, Storage (renditions), the system of record — **two projects** (dev / prod) |
 | **Cloudflare** | Frontend (Pages, builds of `main` and `dev` only), DNS for `wildlifewatcher.ai`, CDN |
 | **Google Drive** | Nothing since [#586](https://github.com/wildlifeai/ww-website/issues/586); a service account and the old `Data` folders wait to be deleted ([Google Drive](#google-drive)) |
@@ -23,29 +23,22 @@ or orphaned, and both are bugs.
 
 ## Azure
 
-> **Production's rollback until
-> [step 8](../development%20reports/2026-10_aws-reannz-migration/README.md#migration-steps), about
-> 13 Dec 2026, which deletes it.** Production moved to [AWS](#aws) on 2026-11-29. Nothing builds or
-> deploys to Azure any more ([#564](https://github.com/wildlifeai/ww-website/issues/564)): a rollback
-> switches the deactivated revisions below back on with the images they hold, which still run the
-> ARQ worker and its Redis queue. The steps are in the
-> [production checklist](../development%20reports/2026-10_aws-reannz-migration/README.md#production-checklist-steps-5-and-6);
-> before any of them, read
-> [why Azure stays inactive while AWS production runs jobs](../../.agents/skills/references/backend.md#async-job-system).
-> What to check before deleting `WW-AE` is in #564.
+> **Deleted on 2026-12-06** (Victor), a week before the date step 8 set, with production on
+> [AWS](#aws) since 2026-11-29 and nothing deployed to Azure since
+> [#564](https://github.com/wildlifeai/ww-website/issues/564)'s first change. There is no rollback
+> to Azure.
 
-Everything is in one resource group, `WW-AE`, in Australia East:
+The resource group `WW-AE` (Australia East) went with everything in it: the deactivated API, GPU
+worker and Redis apps (`ww-backend`, `ww-embedding-worker`, `ww-redis`) and their environment
+`ww-env`, the registry `wwregistry`, the storage `wwuploadsae` (65 files, 1.6 MB, deleted without a
+look), the Log Analytics workspace and the two GPU alerts.
 
-| Resource | What it is |
+What is left:
+
+| What | Until |
 |---|---|
-| `ww-env` | The Container Apps environment of the three apps below, with the serverless T4 profile `gpu-t4` |
-| `ww-backend` | The rollback API, deactivated since 2026-11-29, over the prod Supabase project |
-| `ww-embedding-worker` | The rollback's GPU worker, deactivated since 2026-11-29, scaled by a KEDA rule on the prod `api_jobs` table, whose secret `pg-conn` holds the prod Supabase pooler password |
-| `ww-redis` | The rollback's ARQ queue, deactivated since 2026-12-04 |
-| `wwregistry` | The container registry holding the images those revisions run |
-| `wwuploadsae` | Storage: the rollback's upload buffer `wildlife-watcher-uploads`, the old local-dev buffer `wildlife-watcher-uploads-dev`, and `camtrapdp-exports`, the rollback's CamtrapDP export ZIPs |
-| `ww-kv-dev-ae` | Key Vault with the old shared dev `.env`; nothing reads it since [#466](https://github.com/wildlifeai/ww-website/issues/466) |
-| `workspace-g5jt` | The Log Analytics workspace of `ww-env` |
+| Key Vault `ww-kv-dev-ae`, soft-deleted, with the old shared dev `.env`; nothing reads it since [#466](https://github.com/wildlifeai/ww-website/issues/466) | Azure purges it on 2027-03-05 |
+| The prod Supabase pooler password, which the GPU worker's KEDA rule held in its `pg-conn` secret | Rotated, as #564 asks |
 
 How the worker was built: the archived
 [runbook](../development%20reports/_archive/prod-worker-provisioning-runbook.md).
@@ -58,8 +51,7 @@ How the worker was built: the archived
 > [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md).
 > The dev site (`dev.ww-website.pages.dev`) calls the `ww-dev` stack's `ApiUrl` output since
 > 2026-11-26, and the production site (`wildlifewatcher.ai`, `www.wildlifewatcher.ai` and
-> `ww-website.pages.dev`) the `ww-prod` stack's since 2026-11-29. [Azure](#azure) is production's
-> rollback until step 8.
+> `ww-website.pages.dev`) the `ww-prod` stack's since 2026-11-29.
 
 | Piece | Setting | Why |
 |---|---|---|
@@ -198,7 +190,7 @@ queued and runs it too, as long as it can still run before the job's deadline ([
 | Project ref | Environment | Used by |
 |-------------|-------------|---------|
 | `qegeovogqxiouqbrxmnh` | **dev**, Mumbai (`ap-south-1`) | The AWS `ww-dev` stack (`/ww/dev/SUPABASE_*` in SSM), local dev (the shared `.env`) |
-| `nuhwmubvygxyddkycmpa` | **prod / staging**, Sydney (`ap-southeast-2`) | The AWS `ww-prod` stack (`/ww/prod/SUPABASE_*` in SSM), and the [Azure](#azure) rollback until step 8 |
+| `nuhwmubvygxyddkycmpa` | **prod / staging**, Sydney (`ap-southeast-2`) | The AWS `ww-prod` stack (`/ww/prod/SUPABASE_*` in SSM) |
 
 Regions read 2026-11-28: a timing measured against the dev database overstates production's.
 
@@ -233,7 +225,6 @@ never in chat.
 Nothing in the code reads or writes Google Drive since
 [#586](https://github.com/wildlifeai/ww-website/issues/586). Every original is in S3, those uploaded
 before the move to AWS copied there by [#465](https://github.com/wildlifeai/ww-website/issues/465).
-Only the Azure rollback, which holds older code, would still read and write Drive.
 
 What is left, deleted by #586 after a month without reads:
 
@@ -241,13 +232,12 @@ What is left, deleted by #586 after a month without reads:
 |---|---|
 | The GCP project `ww-drive-upload-photos` and its service account `ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`, with its keys | Google Cloud |
 | `GOOGLE_SERVICE_ACCOUNT_JSON`, a key of that account | SSM `/ww/dev/` and `/ww/prod/`; developers' `.env` from `fetch-env`, which the backend ignores |
-| The ACA secret `google-sa-json` | The `ww-backend` container app, the Azure rollback ([Azure](#azure)) |
 | The `Data` folders below | Google Drive; whether they are archived or deleted is still to be decided (#586) |
 
 ```
 Data/          1jIWV3OjSEnBK4Z64syHd2ugoRuXdVrK5   ← shared parent; NOT an upload target
 ├── dev/       1-F6cQc5lpYOJNSPKRs7i79Gh539N5hUT   ← local dev before #564 (AWS dev archives to S3)
-├── Production/ 1apf13KX075Fv4K0A2nbaTqOmCwZ9vJzr  ← production before 2026-11-29 (the Azure rollback)
+├── Production/ 1apf13KX075Fv4K0A2nbaTqOmCwZ9vJzr  ← production before 2026-11-29, on Azure
 └── (ad-hoc human folders: AE_photos_charles, temp_Tommy_WW_footage)
 ```
 

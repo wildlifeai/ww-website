@@ -79,13 +79,6 @@ Where each runs, as of 2026-11-29:
   `ww-dev` since 2026-11-26, both `WORKER_BACKEND=lambda`: functions `ww-<env>-api` and
   `ww-<env>-cpu`, with GPU batches on the REANNZ cluster under Wildlife Watcher's project
   `wildlife04955` ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#aws)).
-* **Azure**, production's rollback until step 8: the API, ARQ worker and Redis revisions
-  (`ww-backend`, `ww-embedding-worker`, `ww-redis`), all deactivated, hold code from before #564;
-  this code has no ARQ path
-  ([cloud-infrastructure.md](../../../documentation/resources/cloud-infrastructure.md#azure)).
-  Never activate them while AWS production runs jobs: they share the database, and Azure's
-  15-minute reaper would hand an AWS batch to an ingest on Azure, which cannot read the results in
-  S3 and fails the job.
 * **Local**, in-process by default; the ML deps only exist in the `dev` Docker image.
 * Gemini presence (`FF_GEMINI_PRESENCE_ENABLED`) is on in dev only: production has no
   `GEMINI_API_KEY`, held on 2026-12-04 until the privacy policy names Google's Gemini API and

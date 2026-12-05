@@ -2,7 +2,7 @@
 
 How to deploy the Wildlife Watcher V2 platform (backend + frontend) to production.
 
-> **AWS:** dev and production run on AWS, with the GPU work as batches on the REANNZ cluster: the dev site since 2026-11-26, the production site since 2026-11-29 ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). Azure is production's rollback, switched off, until step 8 deletes it ([cloud-infrastructure.md](cloud-infrastructure.md#azure)). Status, design and the AWS deploy steps: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md); signing in to AWS: [cloud-infrastructure.md](cloud-infrastructure.md#signing-in-to-aws).
+> **AWS:** dev and production run on AWS, with the GPU work as batches on the REANNZ cluster: the dev site since 2026-11-26, the production site since 2026-11-29 ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). Azure is gone since 2026-12-06 ([cloud-infrastructure.md](cloud-infrastructure.md#azure)). Status, design and the AWS deploy steps: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md); signing in to AWS: [cloud-infrastructure.md](cloud-infrastructure.md#signing-in-to-aws).
 
 ## Table of Contents
 
