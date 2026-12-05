@@ -104,7 +104,6 @@ def fake_db(monkeypatch):
     holder = {}
     monkeypatch.setattr(brain, "create_service_client", lambda: holder["db"])
     monkeypatch.setattr(brain, "accessible_deployment_ids", AsyncMock(side_effect=lambda user_id, ids: ids))
-    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", "")  # no photo cap
     overrides = {
         get_current_user: lambda: SimpleNamespace(id="u1", email="u@ww.ai", app_metadata={}, user_metadata={}),
         require_deployment_access: lambda: None,

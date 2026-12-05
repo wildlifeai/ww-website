@@ -1170,6 +1170,15 @@
             "title": "Deployment Ids",
             "type": "array"
           },
+          "media_ids": {
+            "description": "The photos to place, the grid's page: media_clusters and outlier_media_ids cover these only (#474)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Media Ids",
+            "type": "array"
+          },
           "min_confidence": {
             "default": 0.0,
             "description": "Minimum cluster_confidence to include an image",
@@ -2329,7 +2338,7 @@
     },
     "/api/brain/clusters/multi": {
       "post": {
-        "description": "Aggregate clusters across multiple deployments.\n\nReturns clusters from each deployment's latest completed embedding run,\ngrouped by model variant (ViT-H vs ViT-S are separate vector spaces).\nOptionally filters member media by cluster_confidence >= min_confidence.\nOn Lambda, a selection over ``MULTI_CLUSTER_MAX_PHOTOS`` photos answers ``TOO_MANY_PHOTOS``.",
+        "description": "Aggregate clusters across multiple deployments.\n\nReturns clusters from each deployment's latest completed embedding run,\ngrouped by model variant (ViT-H vs ViT-S are separate vector spaces), and where each of\n``media_ids``, the grid's page, sits: its cluster, or among the outliers. The answer grows\nwith the page, not with the deployments (#474). Optionally filters member media by\ncluster_confidence >= min_confidence.",
         "operationId": "multi_clusters_api_brain_clusters_multi_post",
         "parameters": [
           {

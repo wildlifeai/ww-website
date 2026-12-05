@@ -112,3 +112,28 @@ export function groupInOrder<T>(items: readonly T[], keyOf: (item: T) => string)
   }
   return [...groups.entries()].sort((a, b) => b[1].length - a[1].length)
 }
+
+/** The page's photos whose clusters the grid asks for: an uploading placeholder has none yet (#474). */
+export function clusterPageIds(cards: readonly { id: string; _pending?: boolean }[]): string[] {
+  return cards.flatMap(c => (c._pending ? [] : [c.id]))
+}
+
+/** Where the cluster API placed the page's photos, and each confirmed cluster's species. */
+export interface ClusterPlacement {
+  mediaClusters: Readonly<Record<string, number>>
+  outliers: ReadonlySet<string>
+  names: ReadonlyMap<number, string>
+}
+
+/** A photo's cluster group; `placement` is null while the page's placement loads. */
+export function clusterGroupKey(photo: { id: string; _pending?: boolean }, placement: ClusterPlacement | null): string {
+  // An uploading photo is not asked about, so it waits for no answer.
+  if (photo._pending) return 'Not yet clustered'
+  if (!placement) return '(Loading clusters…)'
+  if (placement.outliers.has(photo.id)) return 'Outliers'
+  const cid = placement.mediaClusters[photo.id]
+  // Not in any cluster yet (e.g. blank frame with no animal crop, or
+  // embeddings not run for this deployment).
+  if (cid == null) return 'Not yet clustered'
+  return placement.names.get(cid) ?? `Cluster ${cid}`
+}

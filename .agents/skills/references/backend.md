@@ -128,8 +128,9 @@ Rules:
   `remaining_media_ids`, `domain/inaturalist_publish.py`, #455).
   An image goes out through `domain/media_resolver.serve_media`, which turns an
   original Lambda cannot answer into a redirect; a list that grows with the photos is paged or
-  capped (the cluster's `items` pages, `clusters/multi`). The routes that break this today are in
-  the migration report's "Left" table; don't add another.
+  bounded by the request (the cluster's `items` pages; `clusters/multi` places only the photo ids
+  it is sent, the grid's page). The routes that break this today are in the migration report's
+  "Left" table; don't add another.
 * A job on the `cpu` function runs under the invocation's deadline (`services/deadline.py`,
   set by `lambda_events` from the adapter's `x-amzn-lambda-context` header; None elsewhere).
   Work that can end early reads it and stops short of it, as the Gemini presence step does

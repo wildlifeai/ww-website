@@ -65,6 +65,10 @@ class ReviewBatchRequest(BaseModel):
         return self
 
 
+# The most photos one clusters/multi request places: a grid page is 100.
+MULTI_CLUSTER_MAX_MEDIA = 1000
+
+
 class MultiClusterRequest(BaseModel):
     """Request to aggregate clusters across multiple deployments.
 
@@ -73,4 +77,9 @@ class MultiClusterRequest(BaseModel):
     """
 
     deployment_ids: list[str] = Field(..., description="Deployment UUIDs to aggregate clusters for")
+    media_ids: list[str] = Field(
+        default_factory=list,
+        max_length=MULTI_CLUSTER_MAX_MEDIA,
+        description="The photos to place, the grid's page: media_clusters and outlier_media_ids cover these only (#474)",
+    )
     min_confidence: float = Field(0.0, ge=0.0, le=1.0, description="Minimum cluster_confidence to include an image")
