@@ -34,6 +34,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Keep the local stack's ports (54320-54329, ww-backend's supabase/config.toml) out of the
+      # range Linux hands to outgoing connections. One on 54322, most likely an image pull's, made
+      # `supabase start` fail with "address already in use" while nothing listened
+      # (ww-backend#422). A reserved port can still be bound on purpose. Before anything pulls.
+      - name: Reserve the local stack's ports
+        run: sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+
       - name: Check the ww-backend read token is set
         env:
           TOKEN: ${{ secrets.WW_BACKEND_READ_TOKEN }}
