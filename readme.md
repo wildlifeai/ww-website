@@ -56,7 +56,7 @@ Two house rules an agent must follow here:
 - **AI**: SpeciesNet ensemble (detector + species classifier); DINOv3 "Wildlife Brain" embeddings → HDBSCAN clustering → active-learning review
 - **Charts / Maps**: Vega-Lite (`vega-embed`), Leaflet (`react-leaflet`)
 - **Hosting**: Cloudflare Pages (frontend) + AWS (backend: Lambda, S3, GPU batches on the REANNZ cluster), the dev site since 2026-11-26 and production since 2026-11-29
-- **External services**: Google Drive (originals uploaded before the move to AWS, read only), iNaturalist, Sentry (DINOv3 embedding vectors live in Supabase via **pgvector**)
+- **External services**: iNaturalist, Sentry (DINOv3 embedding vectors live in Supabase via **pgvector**)
 - **Schema owner**: the database schema is owned by the [`ww-backend`](https://github.com/wildlifeai/ww-backend) repo (see [Database Migrations](#database-migrations))
 
 > For the complete dependency reference with versions and rationale, see the
@@ -84,16 +84,16 @@ production's since 2026-11-29 (see the
    │  • Storage:        │        │  → Lambda ww-<env>-cpu       │
    │    media-renditions│        │    (jobs, AI results ingest) │
    │    (public bucket) │        └──────────────────────────────┘
-   │  • api_jobs        │             │            │           ▲
-   │  • pgvector        │             │            │           │ lease work,
-   └────────────────────┘             ▼            ▼           │ send results (HTTPS)
-                          ┌───────────────┐ ┌─────────────┐ ┌──┴─────────────┐
-                          │ S3 bucket     │ │ Google      │ │ REANNZ cluster │
-                          │ • upload      │ │ Drive       │ │ GPU batches:   │
-                          │   buffer      │ │ (read only, │ │ SpeciesNet,    │
-                          │ • originals   │ │ pre-move    │ │ BioCLIP,       │
-                          │ • export ZIPs │ │ originals)  │ │ DINOv3         │
-                          └───────────────┘ └─────────────┘ └────────────────┘
+   │  • api_jobs        │             │        ▲
+   │  • pgvector        │             │        │ lease work,
+   └────────────────────┘             ▼        │ send results (HTTPS)
+                          ┌───────────────┐ ┌──┴─────────────┐
+                          │ S3 bucket     │ │ REANNZ cluster │
+                          │ • upload      │ │ GPU batches:   │
+                          │   buffer      │ │ SpeciesNet,    │
+                          │ • originals   │ │ BioCLIP,       │
+                          │ • export ZIPs │ │ DINOv3         │
+                          └───────────────┘ └────────────────┘
 
    iNaturalist ──▶ taxa autocomplete + lineage, observation publish + community-ID sync
    TTN ──▶ ww-backend lorawan-ingest edge function ──▶ Supabase (the website only reads)
@@ -107,7 +107,6 @@ production's since 2026-11-29 (see the
 3. The job **archives the originals in S3** (`originals/<project>/<deployment>/`, keyed by content hash) → **inserts `media` rows in Supabase** (`file_path = s3://…`) → deletes the buffered upload.
 4. Thumbnails/previews are generated and stored in the **public Supabase `media-renditions` bucket**, that's what the grid displays (originals are never on the hot path).
 5. The **AI run** waits in `api_jobs` for the next REANNZ batch: the cluster leases the photos over HTTPS and runs SpeciesNet → crop → classify, and the `cpu` function ingests the results as `observations`; DINOv3 embeddings go to **Supabase pgvector**.
-6. Photos uploaded before 2026-11-29 stay in **Google Drive** (`gdrive://…`) and are read from there.
 
 The browser reads observations **directly from Supabase** (RLS-scoped by the user's JWT) and only calls the **API** for privileged/heavy work. **iNaturalist** is contacted when reviewers publish observations or look up taxa.
 
@@ -197,7 +196,6 @@ self-serve:
 | Credential | Where it comes from | Access needed |
 |------------|--------------------|---------------|
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | Supabase dashboard → dev project → *Settings → API* | Invite to the Wildlife.ai Supabase org |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Reads the `gdrive://` originals uploaded before the move to AWS, until [#586](https://github.com/wildlifeai/ww-website/issues/586). Ships **inline**, on one line, in the `.env` from `fetch-env.sh`, nothing else to obtain. (Also accepts a path to a `service-account.json`; the dev compose mounts one at `/app/service-account.json`.) | AWS access, as above |
 | `SEED_USER_PASSWORD` (seed-user login) | GitHub Actions secret in `ww-backend` / `ww-website`; see [Testing with Seed Users](./documentation/resources/testing-with-seed-users.md) | Ask a maintainer |
 | `HF_TOKEN` | Your own HuggingFace token (DINOv3 is a gated model) | Self-serve at huggingface.co |
 | `INAT_TOKEN_KEY` | Optional for local dev: any random value of 32 characters or more ([iNaturalist](./documentation/resources/deployment-guide.md#inaturalist)) | None |

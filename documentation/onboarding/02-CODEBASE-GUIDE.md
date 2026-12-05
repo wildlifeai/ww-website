@@ -8,7 +8,7 @@ How the repository is organised, how the frontend is routed, and how the backend
 ww-website/
 ├── readme.md                  # entry point (setup + command reference)
 ├── docker-compose.yml         # full-stack run (lean API image)
-├── docker-compose.dev.yml     # dev overlay: ML image + Drive credential mount — always use BOTH files
+├── docker-compose.dev.yml     # dev overlay: ML image, always use BOTH files
 ├── documentation/             # all docs (onboarding / resources / development reports)
 ├── scripts/                   # dev utilities (seed-fixture generator, demo seeding, exports, …)
 ├── test-fixtures/             # camera-trap SD-card fixtures for upload testing (see its README)
@@ -123,7 +123,7 @@ Layered so HTTP concerns never leak into business logic:
 ```
 routers/   → thin HTTP controllers: validate input, delegate, shape ApiResponse
 domain/    → pure business logic, NO FastAPI/HTTP imports (unit-testable)
-services/  → infrastructure adapters (Supabase, S3, Drive, Lambda, SSM, Vela, SpeciesNet, http)
+services/  → infrastructure adapters (Supabase, S3, Lambda, SSM, Vela, SpeciesNet, http)
 schemas/   → Pydantic request/response models
 jobs/      → async job system (definitions, dispatch, runner, store, the REANNZ batch's ingest)
 middleware/→ request id, structured logging, rate limiting, CORS
@@ -147,18 +147,16 @@ label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp`
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
 `intelligence`, `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
 `public_api`, `gbf_report` + `gbif_dataset` (the GBF report and a project's GBIF dataset),
-`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits), `drive_archive` (the copy of the
-Drive originals to S3).
+`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits).
 
-**The AWS path** (behind settings whose defaults are local: a directory, in-process jobs, Drive;
+**The AWS path** (behind settings whose defaults are local: a directory, in-process jobs;
 [settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)): `app/aws_params.py` (SSM
 parameters into the environment) and `app/lambda_events.py`; `services/object_store.py` (S3 or a
 local directory, and the archive), `services/incoming.py` (presigned uploads),
 `services/lambda_invoke.py` (jobs to the `cpu` function); `jobs/batch_infer.py` (the cluster's
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
 `jobs/upload.py` (the upload job, one function per phase), `jobs/pipeline_run.py` (*Run AI again*),
-`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`, `jobs/drive_archive.py` (`migrate_archive_job`,
-migration step 7).
+`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`.
 
 ### Adding a feature (backend)
 

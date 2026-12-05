@@ -8,8 +8,6 @@ import { TriangleAlert } from 'lucide-react'
 import type { ClusterLabels } from '../../hooks/useBrain'
 import { mixedTitle, warningText, type LabelChange } from '../../lib/clusterLabels'
 
-const AMBER = '#f59e0b'
-
 const BTN: React.CSSProperties = {
   fontSize: '0.75rem', padding: '0.25rem 0.6rem', borderRadius: 'var(--radius)', cursor: 'pointer', whiteSpace: 'nowrap',
 }
@@ -17,7 +15,7 @@ const BTN: React.CSSProperties = {
 export function MixedMark({ cluster }: { cluster: ClusterLabels }) {
   return (
     <span title={mixedTitle(cluster)}
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: '0.68rem', padding: '1px 7px', borderRadius: 10, background: AMBER, color: '#fff', whiteSpace: 'nowrap' }}>
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: '0.68rem', padding: '1px 7px', borderRadius: 10, background: 'var(--warning)', color: 'var(--on-warning)', whiteSpace: 'nowrap' }}>
       <TriangleAlert size={11} aria-hidden /> Mixed species
     </span>
   )
@@ -38,7 +36,7 @@ export function MixedWarning({ changes, pickName, pending, onConfirm, onCancel }
       background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.25)', borderRadius: 'var(--radius)',
     }}>
       <span style={{ flex: 1, minWidth: 180 }}>{warningText(changes, pickName)}</span>
-      <button type="button" disabled={pending} onClick={onConfirm} style={{ ...BTN, background: AMBER, border: 'none', color: '#fff' }}>
+      <button type="button" disabled={pending} onClick={onConfirm} style={{ ...BTN, background: 'var(--warning)', border: 'none', color: 'var(--on-warning)' }}>
         {pending ? 'Confirming…' : 'Confirm anyway'}
       </button>
       <button type="button" onClick={onCancel} style={{ ...BTN, background: 'transparent', border: '1px solid var(--border)', color: 'var(--text-color)' }}>

@@ -398,6 +398,8 @@ def leasing(monkeypatch, s3_folders):
         return patch
 
     monkeypatch.setattr(batch_lease, "patch_job_data", patch_job_data)
+    # A Slurm job has leased once a job written here carries it (#659).
+    monkeypatch.setattr(batch_lease, "_run_has_leased", lambda sid: any((p.get("lease") or {}).get("slurm_job_id") == sid for _, p, _ in patches))
     monkeypatch.setattr(object_store, "presign_get", lambda key, ttl=None, bucket=None, filename=None: f"https://s3/{bucket}/{key}?ttl={ttl}")
     return patches
 
@@ -484,7 +486,8 @@ def queue(leasing, monkeypatch):
         counted.append(deps)
         return sum(photos[d] for d in deps)
 
-    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: rows)
+    # A job leased, completed or failed leaves the queue.
+    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: [r for r in rows if r["id"] not in {j for j, _, s in leasing if s is not None}])
     monkeypatch.setattr("app.domain.pipeline.fetch_pipeline_media", media)
     monkeypatch.setattr("app.domain.wildlife_brain._fetch_crops", crops)
     monkeypatch.setattr(batch_lease, "_count_media", count_media)
@@ -570,6 +573,62 @@ async def test_a_job_longer_than_any_run_waits_for_one_at_the_cap_and_goes_alone
     assert _leased_jobs(await batch_lease.claim(deadline=_deadline(60 * 60))) == [small]
     capped = _deadline(batch_lease.TIME_LIMIT_MAX_MINUTES * 60 - 60)
     assert _leased_jobs(await batch_lease.claim(deadline=capped)) == [huge]
+
+
+def _at_the_cap() -> datetime:
+    """The deadline a run sized at the cap gives its first claim, 20 s in."""
+    return _deadline(batch_lease.TIME_LIMIT_MAX_MINUTES * 60 - 20)
+
+
+async def test_the_runs_first_lease_takes_a_job_over_the_cap_alone(queue):
+    """4 Dec 2026 on production (#659): the 04:00 UTC run, sized at the cap for 417aab55, leased the
+    older jobs first, and 417aab55 then counted 21,000 s with 20,994 s left and waited for the next run."""
+    small, huge = queue.add(10), queue.add(8000)
+    assert (await batch_lease.pending_summary())["time_limit_minutes"] == batch_lease.TIME_LIMIT_MAX_MINUTES
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_at_the_cap())) == [huge]
+    assert small not in {job_id for job_id, _, _ in queue.patches}  # left queued, untouched
+    # The rest of the run takes what fits.
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_deadline(60 * 60))) == [small]
+
+
+@pytest.mark.parametrize("left", [20994, 17000])
+async def test_a_late_first_claim_still_takes_the_job_over_the_cap(queue, left):
+    """The first claim can come minutes into the run (#624): the job goes first however late it comes."""
+    small, huge = queue.add(10), queue.add(8000)
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_deadline(left + batch_lease.LEASE_MARGIN_SECONDS))) == [huge]
+    assert small not in {job_id for job_id, _, _ in queue.patches}
+
+
+async def test_of_two_jobs_over_the_cap_the_oldest_goes_first_and_the_other_waits_a_run(queue):
+    small, older, newer = queue.add(10), queue.add(8000), queue.add(9000)
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_at_the_cap())) == [older]
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_deadline(3 * 60 * 60))) == [small]
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="78", deadline=_at_the_cap())) == [newer]
+
+
+async def test_a_job_over_the_cap_by_its_bound_alone_is_counted_by_its_photos_and_not_leased_alone(queue):
+    """#650: 1,000 of 11,000 photos still to analyse need under 2 hours, so the run takes the rest of the queue too."""
+    upload, small = queue.add(11000, analyse=1000, crops=2000), queue.add(10)
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_at_the_cap())) == [upload, small]
+    assert len(queue.read) == 3  # the upload's photos and crops once each, the small job's photos
+
+
+async def test_a_job_over_the_cap_with_nothing_to_analyse_is_completed_once(queue):
+    done, small = queue.add(11000, analyse=0), queue.add(10)
+    assert _leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_at_the_cap())) == [small]
+    assert [(job_id, status) for job_id, _, status in queue.patches] == [(done, store.JobStatus.COMPLETED), (small, store.JobStatus.PROCESSING)]
+
+
+def test_a_run_has_leased_once_a_job_carries_its_slurm_job(monkeypatch):
+    client = MagicMock()
+    query = client.table.return_value.select.return_value.eq.return_value.limit.return_value
+    monkeypatch.setattr(batch_lease, "create_service_client", lambda: client)
+    query.execute.return_value = SimpleNamespace(data=[])
+    assert batch_lease._run_has_leased("77") is False
+    query.execute.return_value = SimpleNamespace(data=[{"id": JOB}])
+    assert batch_lease._run_has_leased("77") is True
+    client.table.assert_called_with("api_jobs")
+    client.table.return_value.select.return_value.eq.assert_called_with("job_data->lease->>slurm_job_id", "77")
 
 
 async def test_the_grouping_fits_the_time_the_cron_kept_for_it(queue):

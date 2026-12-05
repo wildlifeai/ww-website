@@ -9,7 +9,7 @@ engineering hand-offs, whose status is on the [status board](development%20repor
 | Doc | Covers |
 |-----|--------|
 | [00-GETTING-STARTED](onboarding/00-GETTING-STARTED.md) | Local setup, env reference, run both services, verification checklist |
-| [01-TECHNOLOGY-STACK](onboarding/01-TECHNOLOGY-STACK.md) | Every dependency and external service (Supabase, Cloudflare, Drive, AWS, REANNZ, vector store, iNat), the requirements files, the feature flags |
+| [01-TECHNOLOGY-STACK](onboarding/01-TECHNOLOGY-STACK.md) | Every dependency and external service (Supabase, Cloudflare, AWS, REANNZ, vector store, iNat), the requirements files, the feature flags |
 | [02-CODEBASE-GUIDE](onboarding/02-CODEBASE-GUIDE.md) | Repo layout, frontend nav/routes, backend router→domain→service layering |
 | [03-DATA-AND-SYNC](onboarding/03-DATA-AND-SYNC.md) | Supabase, the RLS + GRANT model, async job system, the image-upload pipeline |
 | [04-AI-PIPELINE](onboarding/04-AI-PIPELINE.md) | SpeciesNet detect→crop→classify, dedup + taxonomic roll-up, blank handling, DINOv3 Wildlife Brain |

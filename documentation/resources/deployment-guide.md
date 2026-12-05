@@ -129,7 +129,6 @@ no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that f
 |-----|---------|
 | `OBJECT_STORE_BACKEND`, `S3_BUCKET` | The upload buffer, the export ZIPs and the originals in the environment's bucket. The template sets them on AWS; nothing in SSM. |
 | `SUPABASE_MEDIA_BUCKET` | Supabase Storage bucket for media. |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Reads the `gdrive://` originals uploaded before the move to AWS ([Google Drive](cloud-infrastructure.md#google-drive)). |
 
 **AI pipeline** — *missing → "No animals detected"; no `speciesnet`/`pipeline` log lines:*
 
@@ -313,7 +312,7 @@ The backend expects these Supabase resources:
 |--------|---------|--------|
 | `firmware` | Config firmware, manifest results | Yes (mobile app downloads) |
 | `ai-models` | Compiled models — `{fw_id}V{ver}.TFL` + `.TXT` stored as **independent blobs, no ZIP** ([ai-model-pipeline](./ai-model-pipeline.md#storage-architecture)) | No (signed URLs) |
-| `media-renditions` | Thumbnails / previews / animal crops (`SUPABASE_MEDIA_BUCKET`) — the Annotations grid reads these instead of hitting Google Drive | **Yes** |
+| `media-renditions` | Thumbnails, previews and animal crops (`SUPABASE_MEDIA_BUCKET`); the Annotations grid reads these instead of the originals | **Yes** |
 
 Create them in Supabase Dashboard → Storage → New Bucket.
 

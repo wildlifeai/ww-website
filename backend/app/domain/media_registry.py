@@ -9,8 +9,7 @@ bucket, or a public original) and lets the registry hide the storage provider.
 Generation (thumbnails, previews, animal crops) writes the small derivatives to
 the public ``media-renditions`` Supabase Storage bucket and records the URLs in
 the ``media_assets`` side table (1:1 with ``media``), keeping the mobile-synced
-``media`` table lean. Originals stay in the archive: S3, or Google Drive for
-photos uploaded before the move to AWS and for a local backend.
+``media`` table lean. Originals stay in the archive, S3.
 
 Layering: domain orchestration here; Pillow + Supabase Storage live in services.
 No FastAPI imports.
@@ -61,7 +60,7 @@ def has_renditions(media_row: dict) -> bool:
 def _public_original_url(media_row: dict) -> Optional[str]:
     """The original's URL when it is public (http/https), else None.
 
-    A private original (``gdrive://`` and the like) is only reachable through the
+    A private original (``s3://`` and the like) is only reachable through the
     auth-gated ``/api/media/{id}/image`` proxy, which a plain ``<img>`` cannot load
     (no Authorization header, #305), so the registry never hands that URL out. A
     client that holds a token fetches the proxy itself.

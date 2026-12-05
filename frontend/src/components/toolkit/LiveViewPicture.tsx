@@ -176,7 +176,7 @@ function MotionStatus({ view }: { view: LiveViewSnapshot }) {
         aria-label={wake === null ? 'Wake: not known yet' : wake ? 'This picture would wake the camera' : 'This picture would not wake the camera'}
         style={{
           padding: '0.5rem 1rem', fontWeight: 700, letterSpacing: '0.08em', borderRadius: 'var(--radius)',
-          border: '1px solid var(--border)', backgroundColor: wake ? '#ef4444' : 'var(--surface)', color: wake ? '#fff' : 'var(--text-muted)',
+          border: '1px solid var(--border)', backgroundColor: wake ? 'var(--danger)' : 'var(--surface)', color: wake ? 'var(--on-danger)' : 'var(--text-muted)',
         }}
       >
         WAKE

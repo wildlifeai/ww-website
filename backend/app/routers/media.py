@@ -73,7 +73,6 @@ async def get_media_image(
                 "suggestions": [
                     "Upload the original images via the Upload Data page.",
                     "Update the media record's file_path with a public URL (https://...).",
-                    "If stored in Google Drive, prefix with gdrive:// followed by the file ID.",
                 ],
             },
         )

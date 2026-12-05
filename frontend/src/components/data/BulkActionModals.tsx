@@ -63,12 +63,7 @@ export function DeleteConfirmModal({ mediaIds, fileNames, onConfirm, onClose }: 
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
           <button className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
-          <button
-            className="btn"
-            onClick={handleDelete}
-            disabled={busy}
-            style={{ backgroundColor: '#ef4444', borderColor: '#ef4444', color: '#fff' }}
-          >
+          <button className="btn btn-danger" onClick={handleDelete} disabled={busy}>
             {busy ? '⏳ Deleting…' : `Delete ${mediaIds.length}`}
           </button>
         </div>

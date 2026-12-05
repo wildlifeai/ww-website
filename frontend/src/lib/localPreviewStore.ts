@@ -4,7 +4,7 @@
  * Instant local thumbnails for just-uploaded images.
  *
  * Server renditions (Supabase thumbnails) can take seconds-to-minutes after an
- * upload — and for `gdrive://` originals they're the *only* thing the grid can
+ * upload, and for private `s3://` originals they're the *only* thing the grid can
  * render. So the user otherwise stares at "Processing…" placeholders right after
  * uploading their own photos.
  *

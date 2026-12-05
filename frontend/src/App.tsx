@@ -166,7 +166,7 @@ function AccountMenu({ email, isOrgManager, isAdmin, onLogout, unreadCount, rece
         <span style={{
           position: 'absolute', top: -6, right: -6, zIndex: 1,
           minWidth: 17, height: 17, padding: '0 4px', borderRadius: 9,
-          background: '#ef4444', color: '#fff', fontSize: '0.65rem', fontWeight: 700,
+          background: 'var(--danger)', color: 'var(--on-danger)', fontSize: '0.65rem', fontWeight: 700,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           boxShadow: '0 0 0 2px var(--surface)', pointerEvents: 'none',
         }}>

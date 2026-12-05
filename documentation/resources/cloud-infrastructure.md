@@ -15,7 +15,7 @@ or orphaned, and both are bugs.
 | **Azure** | Production's rollback until step 8, switched off ([Azure](#azure)) |
 | **Supabase** | Postgres + RLS, Auth, Storage (renditions), the system of record — **two projects** (dev / prod) |
 | **Cloudflare** | Frontend (Pages, builds of `main` and `dev` only), DNS for `wildlifewatcher.ai`, CDN |
-| **Google Drive** | Originals uploaded before the move to AWS (`gdrive://`), read by every environment; new originals go to S3 ([Google Drive](#google-drive)) |
+| **Google Drive** | Nothing since [#586](https://github.com/wildlifeai/ww-website/issues/586); a service account and the old `Data` folders wait to be deleted ([Google Drive](#google-drive)) |
 | **AWS** | Dev and production: the `ww-dev` stacks, which the dev site calls since 2026-11-26, and the `ww-prod` stacks, which the production site calls since 2026-11-29 ([AWS](#aws)) |
 | **REANNZ** | GPU batches, dev's since 2026-11-26 and production's since 2026-11-29, under Wildlife Watcher's own project `wildlife04955`, approved 2026-11-30; before it, under Spyfish's `wildlife03546` ([REANNZ](#reannz)) |
 
@@ -230,41 +230,26 @@ never in chat.
 
 ## Google Drive
 
-Originals uploaded before the move to AWS (production's before 2026-11-29) stay in Drive as
-`gdrive://` paths, and every environment reads them with one service account,
-**`ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`** (GCP project
-`ww-drive-upload-photos`), until the copy to S3 ([#465](https://github.com/wildlifeai/ww-website/issues/465)).
-New originals go to S3, `originals/<project>/<deployment>/` in the bucket named by `S3_BUCKET`;
-a backend without it archives nothing. No code on `dev` writes to Drive since
-[#564](https://github.com/wildlifeai/ww-website/issues/564); the Azure rollback, which holds older
-code, still would.
+Nothing in the code reads or writes Google Drive since
+[#586](https://github.com/wildlifeai/ww-website/issues/586). Every original is in S3, those uploaded
+before the move to AWS copied there by [#465](https://github.com/wildlifeai/ww-website/issues/465).
+Only the Azure rollback, which holds older code, would still read and write Drive.
 
-**Folder layout.** Each environment that wrote to Drive has its own subfolder of a shared `Data`
-folder, with the project/deployment tree beneath it:
+What is left, deleted by #586 after a month without reads:
+
+| What | Where |
+|---|---|
+| The GCP project `ww-drive-upload-photos` and its service account `ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`, with its keys | Google Cloud |
+| `GOOGLE_SERVICE_ACCOUNT_JSON`, a key of that account | SSM `/ww/dev/` and `/ww/prod/`; developers' `.env` from `fetch-env`, which the backend ignores |
+| The ACA secret `google-sa-json` | The `ww-backend` container app, the Azure rollback ([Azure](#azure)) |
+| The `Data` folders below | Google Drive; whether they are archived or deleted is still to be decided (#586) |
 
 ```
 Data/          1jIWV3OjSEnBK4Z64syHd2ugoRuXdVrK5   ← shared parent; NOT an upload target
 ├── dev/       1-F6cQc5lpYOJNSPKRs7i79Gh539N5hUT   ← local dev before #564 (AWS dev archives to S3)
 ├── Production/ 1apf13KX075Fv4K0A2nbaTqOmCwZ9vJzr  ← production before 2026-11-29 (the Azure rollback)
-└── (ad-hoc human folders — AE_photos_charles, temp_Tommy_WW_footage)
+└── (ad-hoc human folders: AE_photos_charles, temp_Tommy_WW_footage)
 ```
-
-**Where the credential comes from, four different mechanisms, which is the usual source of
-confusion:**
-
-| Environment | Credential source |
-|---|---|
-| `ww-backend` (Azure rollback) | ACA secret **`google-sa-json`** on the container app, injected as a `secretref`. It does not touch Key Vault. |
-| AWS | The SSM parameter `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` (dev, and prod since 2026-11-29), used to read `gdrive://` originals. |
-| Local dev | The **inline JSON** from `/ww/dev/GOOGLE_SERVICE_ACCOUNT_JSON`, on one line in the `.env` that `bash scripts/fetch-env.sh` writes. Nothing else to set. |
-| Docker (dev compose) | `docker-compose.dev.yml` mounts a `service-account.json` at `/app/service-account.json`; the env var is a path in that case. |
-
-`GOOGLE_SERVICE_ACCOUNT_JSON` accepts **either** inline JSON (starts with `{`) or a filesystem path
-(`services/google_drive.py::_load_credentials`).
-
-> Rotating the account means updating **three** places: the `google-sa-json` ACA secret on
-> `ww-backend` and the SSM parameters `/ww/dev/` and `/ww/prod/GOOGLE_SERVICE_ACCOUNT_JSON`; each
-> developer then reruns `fetch-env` with `--force`.
 
 ---
 

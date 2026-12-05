@@ -54,8 +54,8 @@ export function UndoToastHost() {
         position: 'fixed', bottom: '1.25rem', left: '1.25rem', zIndex: 2000,
         display: 'flex', alignItems: 'center', gap: '0.75rem',
         padding: '0.6rem 0.9rem', borderRadius: 'var(--radius)',
-        background: error ? 'var(--error, #ef4444)' : 'var(--text-color)',
-        color: error ? '#fff' : 'var(--bg-color)',
+        background: error ? 'var(--danger)' : 'var(--text-color)',
+        color: error ? 'var(--on-danger)' : 'var(--bg-color)',
         boxShadow: '0 4px 24px rgba(0,0,0,0.25)', fontSize: '0.8125rem', maxWidth: 380,
       }}
     >

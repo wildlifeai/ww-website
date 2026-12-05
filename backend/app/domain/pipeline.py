@@ -101,7 +101,7 @@ class PipelineStep(ABC):
 
 # ── Media Preparation Step (thumbnails + previews) ───────────────────
 
-# Photos prepared at once: each is a Drive download, a resize and two uploads, mostly waiting
+# Photos prepared at once: each is a download of the original, a resize and two uploads, mostly waiting
 # on the network, and a few at a time stays well inside the container's 2 GiB.
 PREP_CONCURRENCY = 4
 
@@ -116,7 +116,7 @@ class MediaPreparationStep(PipelineStep):
     """Generate thumbnail + preview renditions into media_assets (Supabase Storage CDN).
 
     Runs before SpeciesNet so the UI grid and (later) crops have CDN URLs and
-    never hit Google Drive on the hot path. Creates no observations.
+    never read the originals on the hot path. Creates no observations.
 
     Photos are prepared newest first, the Review grid's default order, so the top of its
     first page fills first, and up to ``PREP_CONCURRENCY`` at a time (#286).
