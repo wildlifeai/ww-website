@@ -9,9 +9,10 @@ GPU jobs dispatched under ``WORKER_BACKEND=lambda`` wait in ``api_jobs`` with a
 announces each (:func:`part_complete`, which starts ingest) and ends with :func:`finish`.
 It asks for more until :func:`lease_answer` says nothing more can come, which waits for the
 groupings its own annotate jobs queue once ingested (#572). Each request carries the Slurm job's
-deadline, and :func:`claim` leases only the jobs that fit before it (:class:`TimeLeft`, #619);
-the wait for a grouping lasts only while the job's ingest and its grouping can both end before
-it (:func:`awaiting_grouping`, #629).
+deadline, and :func:`claim` leases only the jobs that fit before it (:class:`TimeLeft`, #619),
+except a job longer than any run, which the run's first lease takes alone (#659); the wait for a
+grouping lasts only while the job's ingest and its grouping can both end before it
+(:func:`awaiting_grouping`, #629).
 
 State lives where no stale copy can overwrite it:
 
@@ -82,6 +83,8 @@ EMBED_SECONDS_PER_PHOTO_BUDGET = 1.2
 TIME_LIMIT_OVERHEAD_MINUTES = 10
 TIME_LIMIT_MIN_MINUTES = 20
 TIME_LIMIT_MAX_MINUTES = 6 * 60
+# The work the longest run takes: the cap less the overhead. A job that needs more is over the cap (#659).
+LONGEST_RUN_SECONDS = (TIME_LIMIT_MAX_MINUTES - TIME_LIMIT_OVERHEAD_MINUTES) * 60
 # What a lease keeps back before the Slurm job's deadline (#619): half the overhead above, the
 # other half being the job's start-up before its first lease.
 LEASE_MARGIN_SECONDS = TIME_LIMIT_OVERHEAD_MINUTES * 60 / 2
@@ -269,8 +272,10 @@ class TimeLeft:
     Jobs count as :func:`_job_cost` counts them, or, when that does not fit, by the photos the
     lease would send (:func:`_sent_cost`, #650), plus the groupings the lease's annotate jobs queue
     (the last part's ingest once), so the run the cron sized for a queue takes all of it. A job
-    larger than the longest run (:data:`TIME_LIMIT_MAX_MINUTES`) could never fit one: first in a
-    lease it counts as that run's work, so a run sized at the cap takes it alone, as before #619.
+    over the cap (:func:`over_cap`) could never fit a run: the run's first lease takes it alone,
+    whatever time is left (:func:`claim`, #659). First in a later lease, or in a claim that names
+    no Slurm job, it counts as :data:`LONGEST_RUN_SECONDS`, so it fits only a run with all of that
+    left (#619).
     """
 
     seconds: float
@@ -287,11 +292,16 @@ class TimeLeft:
         need = self.gpu_seconds + gpu_seconds + _grouping_budget(self.grouping_photos + grouping_photos)
         if self.gpu_seconds:  # the lease holds a job already
             return need
-        return min(need, (TIME_LIMIT_MAX_MINUTES - TIME_LIMIT_OVERHEAD_MINUTES) * 60)
+        return min(need, LONGEST_RUN_SECONDS)
 
     def take(self, gpu_seconds: float, grouping_photos: int) -> None:
         self.gpu_seconds += gpu_seconds
         self.grouping_photos += grouping_photos
+
+
+def over_cap(cost: tuple[float, int]) -> bool:
+    """A job of this :func:`_job_cost` needs more than the longest run, alone (#659)."""
+    return cost[0] + _grouping_budget(cost[1]) > LONGEST_RUN_SECONDS
 
 
 # ── building a lease ─────────────────────────────────────────────────
@@ -449,6 +459,58 @@ async def _prepare(job_id: str, dispatch: dict) -> Optional[dict]:
         return _UNPREPARED
 
 
+@dataclass
+class _Queued:
+    """A ready queued job as :func:`claim` reads it: its cost and its work, each read once at most."""
+
+    row: dict
+    cost: Optional[tuple[float, int]] = None
+    work: Optional[dict] = None
+    read: bool = False
+    # Failed (:func:`_prepare`) or completed with nothing to run: not to lease.
+    settled: bool = False
+
+    @property
+    def dispatch(self) -> dict:
+        return (self.row.get("job_data") or {}).get("dispatch") or {}
+
+    async def counted(self) -> tuple[float, int]:
+        """Its upper bound, :func:`_job_cost`."""
+        if self.cost is None:
+            self.cost = await asyncio.to_thread(_job_cost, self.dispatch)
+        return self.cost
+
+    async def prepare(self, count_sent: bool = False) -> None:
+        """Read its work, and with ``count_sent`` count it by the photos the lease would send (#650)."""
+        if self.read:
+            return
+        self.read, self.work = True, await _prepare(self.row["id"], self.dispatch)
+        if self.work is _UNPREPARED:
+            self.settled = True
+        elif not self.work or not self.work["sources"]:
+            await _complete_empty(self.row["id"], self.dispatch)
+            self.settled = True
+        elif count_sent:
+            self.cost = await _sent_cost(self.dispatch, self.work["sources"], await self.counted())
+
+
+def _run_has_leased(slurm_job_id: str) -> bool:
+    """A job was leased in the Slurm job ``slurm_job_id``, whatever its status since. Blocking."""
+    resp = create_service_client().table("api_jobs").select("id").eq("job_data->lease->>slurm_job_id", slurm_job_id).limit(1).execute()
+    return bool(rows_of(resp))
+
+
+async def _oldest_over_cap(queued: list[_Queued]) -> Optional[_Queued]:
+    """The oldest job over the cap (:func:`over_cap`), by its bound and then by the photos it would send (#650)."""
+    for job in queued:
+        if not over_cap(await job.counted()):
+            continue
+        await job.prepare(count_sent=True)
+        if not job.settled and job.cost is not None and over_cap(job.cost):
+            return job
+    return None
+
+
 async def claim(max_photos: Optional[int] = None, slurm_job_id: str = "", paged: bool = False, deadline: Optional[datetime] = None) -> Optional[dict]:
     """Lease queued batch jobs to the cluster, oldest first, up to ``max_photos`` photos.
 
@@ -462,6 +524,13 @@ async def claim(max_photos: Optional[int] = None, slurm_job_id: str = "", paged:
     fits is still taken. A job is counted by its upper bound first and, only when that does not
     fit, by the photos it would send, which are read once either way (#650). None (an older GPU
     image) sizes the lease by photos alone.
+
+    The run's first lease is the first claim with a deadline from ``slurm_job_id`` while no job
+    carries that Slurm job in its ``job_data.lease``. When a job is over the cap
+    (:func:`over_cap`), that lease takes the oldest such job, alone, whatever time is left: the
+    cron sized the run at the cap for it (:func:`pending_summary`). The other jobs wait for the
+    rest of the run or the next one (#659). Claims hold the ``batch-claim`` lock and mark a job
+    leased before they let go of it, so a second claim of the run sees the first lease.
     """
     from app.services.locks import acquire_lease, exclusive, release_lease
 
@@ -480,46 +549,50 @@ async def claim(max_photos: Optional[int] = None, slurm_job_id: str = "", paged:
             return None
         if not await asyncio.to_thread(acquire_lease, name, lease_id, ttl):
             raise LeaseError("could not take a new lease row")
+        queued = [_Queued(row) for row in rows]
+        alone: Optional[_Queued] = None
+        if left is not None and slurm_job_id and not await asyncio.to_thread(_run_has_leased, slurm_job_id):
+            alone = await _oldest_over_cap(queued)
+        if alone is not None and alone.cost is not None:
+            logger.info(
+                "batch_lease_over_cap_first",
+                job_id=alone.row["id"],
+                need_seconds=round(alone.cost[0] + _grouping_budget(alone.cost[1])),
+                left_seconds=round(left.seconds) if left is not None else None,
+                slurm_job_id=slurm_job_id,
+            )
         jobs: list[dict] = []
         total = 0
-        for row in rows:
+        for job in [alone] if alone is not None else queued:
             if total >= limit:
                 break
-            dispatch = (row.get("job_data") or {}).get("dispatch") or {}
-            kind = dispatch.get("kind")
-            cost = (0.0, 0)
-            work: Optional[dict] = None
-            read = False
-            if left is not None:
-                cost = await asyncio.to_thread(_job_cost, dispatch)
-                if left.need(*cost) > left.seconds:
-                    # The bound counts every photo of the deployments: count those the lease sends (#650).
-                    read, work = True, await _prepare(row["id"], dispatch)
-                    if work is _UNPREPARED:
-                        continue
-                    if work and work["sources"]:
-                        cost = await _sent_cost(dispatch, work["sources"], cost)
-                        need = left.need(*cost)
-                        if need > left.seconds:
-                            logger.info(
-                                "batch_lease_job_left_queued",
-                                job_id=row["id"],
-                                need_seconds=round(need),
-                                left_seconds=round(left.seconds),
-                                photos=len(work["sources"]),
-                                slurm_job_id=slurm_job_id,
-                            )
-                            continue
-            if not read:
-                work = await _prepare(row["id"], dispatch)
-                if work is _UNPREPARED:
-                    continue
-            if not work or not work["sources"]:
-                await _complete_empty(row["id"], dispatch)
+            if job.settled:
                 continue
+            row = job.row
+            if left is not None and job is not alone and left.need(*await job.counted()) > left.seconds:
+                # The bound counts every photo of the deployments: count those the lease sends (#650).
+                await job.prepare(count_sent=True)
+                if job.settled or job.cost is None:
+                    continue
+                need = left.need(*job.cost)
+                if need > left.seconds:
+                    logger.info(
+                        "batch_lease_job_left_queued",
+                        job_id=row["id"],
+                        need_seconds=round(need),
+                        left_seconds=round(left.seconds),
+                        photos=len((job.work or {}).get("sources") or []),
+                        slurm_job_id=slurm_job_id,
+                    )
+                    continue
+            await job.prepare()
+            if job.settled or job.work is None:
+                continue
+            work = job.work
+            kind = job.dispatch.get("kind")
             sources = work.pop("sources")
-            if left is not None:
-                left.take(*cost)
+            if left is not None and job.cost is not None:
+                left.take(*job.cost)
             if paged:
                 await object_store.put_object(items_key(lease_id, row["id"]), json.dumps(sources).encode("utf-8"), "application/json")
                 work["items_total"] = len(sources)
