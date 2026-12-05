@@ -17,12 +17,21 @@ needs the whole deployment). A ``_finalized`` marker makes that once only.
 
 An ingest that stops (the ``cpu`` function's timeout, or an error) is started again by the
 scheduled tick (#531), on a signal, never on a guess at how long a part waits. The part's
-``.attempt`` marker holds its latest try: queued by the tick, started by the ingest, stopped
-by an error. :func:`released_lease_decision`, which the reaper asks about every job whose
-lease the cluster released, queues a part again only once its try is over for certain
-(:func:`_try_of`), and fails the job after ``BATCH_MAX_ATTEMPTS`` tries; a part whose event
-waits for a free ``cpu`` instance is left alone. A per-part lock keeps a second ingest of the
-same part from running beside the first.
+``.attempt`` marker holds its latest try: queued (by the tick, or by the ingest that let its
+deployment go), started by the ingest, parked while its deployment is held, or stopped by an error.
+:func:`released_lease_decision`, which the reaper asks about every job whose lease the cluster
+released, queues a part again only once its try is over for certain (:func:`_try_of`), and
+fails the job after ``BATCH_MAX_ATTEMPTS`` tries; a part whose event waits for a free ``cpu``
+instance is left alone. A per-part lock keeps a second ingest of the same part from running
+beside the first.
+
+An ingest never waits for its deployment's run lock (``run_pipeline``), because a wait inside the
+invocation counts against the ``cpu`` function's Timeout: parts of one deployment ingest one at a
+time, so a part behind five others was cut off (#531). One that finds the deployment held parks
+the part, its try handed back, and returns. The ingest that lets the deployment go sends the first
+part parked on it, through the same invoke the tick uses (:func:`_run_or_park`). The tick sends a
+parked part whose signal is lost once no run holds the deployment and none sent for it waits
+(:func:`_send_lost_signals`).
 
 Each ingest runs under the invocation's deadline (``services/deadline.py``), and the Gemini
 presence step stops sending calls ``GEMINI_PRESENCE_RESERVE_SECONDS`` before it, so a part
@@ -42,13 +51,15 @@ are finished and no row is written twice.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 import structlog
 
-from app.domain.batch_lease import attempt_key, done_key, finalized_key, ingested_key, part_key, queues_grouping
+from app.domain.batch_lease import attempt_key, done_key, finalized_key, ingested_key, part_key, queues_grouping, results_prefix
 from app.jobs.store import create_job, job_heartbeat, refresh_job, update_job
 from app.schemas.job import JobStatus
 from app.services import inference_cache, object_store
@@ -60,10 +71,20 @@ logger = structlog.get_logger()
 # The per-part lock is renewed every third of this and freed this long after its holder dies.
 _PART_LOCK_SECONDS = 300
 INGEST_FAILED_MESSAGE = "❌ Failed: the GPU results could not be written."
+# A part's .attempt or .ingested marker, as listed under the job's folder.
+_PART_MARKER = re.compile(r"/part-(\d+)\.(attempt|ingested)$")
 
 
 class IngestError(Exception):
     """A part is missing or does not belong to its lease and job."""
+
+
+class Parked(Exception):
+    """Another run holds a deployment of the part: the part is parked until it is sent again."""
+
+    def __init__(self, deployment_id: str):
+        super().__init__(f"deployment {deployment_id} is held by another run")
+        self.deployment_id = deployment_id
 
 
 def ingest_over_after() -> timedelta:
@@ -84,7 +105,6 @@ def event_over_after() -> timedelta:
 
 async def _dispatch_of(job_id: str) -> dict:
     """The job's dispatch record as Supabase holds it now."""
-    import asyncio
 
     def _read() -> dict:
         rows = rows_of(create_service_client().table("api_jobs").select("job_data").eq("id", job_id).execute())
@@ -159,8 +179,9 @@ async def ingest_stopped(lease_id: str, job_id: str, part: int, error: str) -> b
 
 
 async def ingest_results_part(lease_id: str, job_id: str, part: int) -> str:
-    """Write one part's rows. Returns ``ingested``, ``skipped`` when it was done already, or
-    ``busy`` while another ingest of the same part runs."""
+    """Write one part's rows. Returns ``ingested``, ``skipped`` when it was done already, ``busy``
+    while another ingest of the same part runs, or ``parked`` while another run holds one of its
+    deployments (:func:`_run_or_park`)."""
     from app.services.locks import LockBusy, exclusive
 
     if await object_store.object_exists(ingested_key(lease_id, job_id, part)):
@@ -175,6 +196,9 @@ async def ingest_results_part(lease_id: str, job_id: str, part: int) -> str:
         await _delivered_while_busy(lease_id, job_id, part)
         logger.info("batch_part_ingest_busy", lease_id=lease_id, job_id=job_id, part=part)
         return "busy"
+    except Parked as parked:
+        logger.info("batch_part_ingest_parked", lease_id=lease_id, job_id=job_id, part=part, deployment_id=parked.deployment_id)
+        return "parked"
     await finalize_if_complete(lease_id, job_id)
     return "ingested"
 
@@ -193,8 +217,7 @@ async def _write_part(lease_id: str, job_id: str, part: int, attempt: int) -> No
     await refresh_job(job_id)
     dispatch = await _dispatch_of(job_id)
     if results.header.get("kind") == "annotate":
-        # Only an earlier try can have written some of the part's rows.
-        await _ingest_annotate(job_id, dispatch, results, resume=attempt > 1)
+        await _ingest_annotate(lease_id, job_id, part, attempt, dispatch, results)
     marker = {"at": datetime.now(timezone.utc).isoformat(), "photos": len(results.media_ids), "misses": results.misses}
     await object_store.put_object(ingested_key(lease_id, job_id, part), json.dumps(marker).encode("utf-8"), "application/json")
     if any(results.misses.values()):
@@ -202,10 +225,10 @@ async def _write_part(lease_id: str, job_id: str, part: int, attempt: int) -> No
     logger.info("batch_part_ingested", lease_id=lease_id, job_id=job_id, part=part, photos=len(results.media_ids), attempt=attempt)
 
 
-async def _ingest_annotate(job_id: str, dispatch: dict, results: inference_cache.ResultsPart, resume: bool = False) -> None:
-    """``run_pipeline`` on the part's photos, per deployment; ``resume`` finishes the photos a stopped try began."""
+async def _ingest_annotate(lease_id: str, job_id: str, part: int, attempt: int, dispatch: dict, results: inference_cache.ResultsPart) -> None:
+    """``run_pipeline`` on the part's photos, per deployment (:func:`_run_or_park`); a try after the
+    first finishes the photos a stopped one began (``resume``)."""
     from app.domain.edge_reflection import reflect_edge_deployment
-    from app.domain.pipeline import run_pipeline
     from app.jobs.pipeline_run import AnnotateRun
 
     _deployments, user_id, force = _annotate_args(dispatch)
@@ -213,30 +236,129 @@ async def _ingest_annotate(job_id: str, dispatch: dict, results: inference_cache
     run = AnnotateRun.of_dispatch(dispatch)
     if not run.steps:
         return
+    # Only an earlier try can have written some of the part's rows.
+    resume = attempt > 1
     groups = results.by_deployment()
     with inference_cache.use(results):
         async with job_heartbeat(job_id):
             for n, (deployment_id, media_ids) in enumerate(groups.items()):
                 # As auto_annotate_deployments: the camera's own scores first, best-effort.
                 await reflect_edge_deployment(deployment_id)
-                await run_pipeline(deployment_id=deployment_id, user_id=user_id, force=force, media_ids=media_ids, resume=resume, **run.run_kwargs())
+                pipeline = {"deployment_id": deployment_id, "user_id": user_id, "force": force, "media_ids": media_ids, "resume": resume}
+                await _run_or_park(lease_id, job_id, part, attempt, {**pipeline, **run.run_kwargs()})
                 await update_job(job_id, message=f"Writing results, deployment {n + 1} of {len(groups)}")
+
+
+async def _run_or_park(lease_id: str, job_id: str, part: int, attempt: int, pipeline: dict[str, Any]) -> None:
+    """``run_pipeline(**pipeline)`` on one deployment of the part, never waiting for its lock.
+
+    While another run holds the deployment, the part is parked (:func:`_park`) and :class:`Parked`
+    raised. The part is recorded as parked before its second look at the lock, so a holder that
+    lets go after that look finds the record and sends the part, and one that let go before it
+    left the lock free for this look. Once this run has held the lock and let it go, with its rows
+    written or on an error, the first part parked on the deployment is sent (:func:`_send_next`).
+    """
+    from app.domain.pipeline import PipelineBusyError, run_pipeline
+
+    deployment_id = str(pipeline["deployment_id"])
+    held = parked = False
+
+    async def on_start() -> None:
+        nonlocal held
+        held = True
+        if parked:  # the holder let go between the two looks: this try runs after all
+            await _start_try(lease_id, job_id, part)
+
+    try:
+        try:
+            await run_pipeline(**pipeline, wait=False, on_start=on_start)
+        except PipelineBusyError:
+            await _park(lease_id, job_id, part, attempt, deployment_id)
+            parked = True
+            await run_pipeline(**pipeline, wait=False, on_start=on_start)
+    except PipelineBusyError:
+        raise Parked(deployment_id) from None
+    except Exception:
+        if held:
+            await _send_next(lease_id, job_id, deployment_id)
+        raise
+    if held:
+        await _send_next(lease_id, job_id, deployment_id)
+
+
+async def _park(lease_id: str, job_id: str, part: int, attempt: int, deployment_id: str) -> None:
+    """Record the part as waiting for ``deployment_id``, with this try handed back: waiting spends no try."""
+    body = {"attempt": attempt - 1, "parked_at": _now().isoformat(), "deployment": deployment_id}
+    await _write_json(attempt_key(lease_id, job_id, part), body)
+
+
+async def _open_markers(lease_id: str, job_id: str) -> dict[int, dict]:
+    """The ``.attempt`` marker of each part of the job that has one and no ``.ingested``, by part."""
+    tried: set[int] = set()
+    ingested: set[int] = set()
+    for key in await object_store.list_keys(results_prefix(lease_id, job_id)):
+        found = _PART_MARKER.search(key)
+        if found:
+            (tried if found.group(2) == "attempt" else ingested).add(int(found.group(1)))
+    parts = sorted(tried - ingested)
+    markers = await asyncio.gather(*(_read_json(attempt_key(lease_id, job_id, p)) for p in parts))
+    return {p: m for p, m in zip(parts, markers) if m}
+
+
+def _next_parked(markers: dict[int, dict], deployment_id: str, now: datetime) -> Optional[tuple[int, int]]:
+    """``(part, tries so far)`` of the first part parked on ``deployment_id`` with a try left.
+
+    None while a part sent for the deployment waits for an instance: it runs once it starts, or
+    parks behind the run that holds the deployment then, which sends the next part when it ends.
+    """
+    from app.config import settings
+
+    parked: list[tuple[int, int]] = []
+    for part in sorted(markers):
+        if markers[part].get("deployment") != deployment_id:
+            continue
+        attempt, state, over_at = _try_of(markers[part], None)
+        if state == "waiting" and over_at is not None and now < over_at:
+            return None
+        if state == "parked" and attempt < settings.BATCH_MAX_ATTEMPTS:
+            parked.append((part, attempt))
+    return parked[0] if parked else None
+
+
+async def _send_next(lease_id: str, job_id: str, deployment_id: str) -> None:
+    """This ingest let ``deployment_id`` go: send the first part of the job parked on it.
+
+    Best-effort: the tick sends a parked part whose signal is lost (:func:`_send_lost_signals`).
+    """
+    try:
+        markers = await _open_markers(lease_id, job_id)
+        now = _now()
+        found = _next_parked(markers, deployment_id, now)
+        if found is not None:
+            part, attempt = found
+            await _queue_again(lease_id, job_id, part, attempt, markers[part], now, deployment_id=deployment_id, signal=True)
+    except Exception as exc:  # noqa: BLE001 - the tick sends a part whose signal is lost
+        logger.warning("batch_part_signal_failed", lease_id=lease_id, job_id=job_id, deployment_id=deployment_id, error=str(exc))
 
 
 def _try_of(marker: Optional[dict], sent_by: Optional[datetime]) -> tuple[int, str, Optional[datetime]]:
     """``(tries so far, state, over at)`` of a part not yet ingested.
 
     ``state``: ``started`` (an ingest runs or ran), ``waiting`` (an event waits for a free
-    ``cpu`` instance) or ``stopped`` (the try recorded an error). ``over at`` is when the try is
-    over for certain, None when it is over now: a started one :func:`ingest_over_after` its
-    start, a waiting one :func:`event_over_after` its event was sent. With no marker no try has
-    started, and the cluster's event was sent by ``sent_by``.
+    ``cpu`` instance), ``parked`` (its deployment was held by another run, and it waits to be
+    sent: :func:`_next_parked`) or ``stopped`` (the try recorded an error). ``over at`` is when
+    the try is over for certain, None when it is over now: a started one :func:`ingest_over_after`
+    its start, a waiting one :func:`event_over_after` its event was sent. A parked part has no
+    try under way, so it is None. With no marker no try has started, and the cluster's event was
+    sent by ``sent_by``.
     """
     if not marker:
         return 0, "waiting", None if sent_by is None else sent_by + event_over_after()
     attempt = int(marker.get("attempt") or 0)
     if marker.get("stopped_at"):
         return attempt, "stopped", None
+    if marker.get("parked_at"):
+        return attempt, "parked", None
     if marker.get("queued"):
         queued_at = _when(marker.get("queued_at"))
         return attempt, "waiting", None if queued_at is None else queued_at + event_over_after()
@@ -244,19 +366,38 @@ def _try_of(marker: Optional[dict], sent_by: Optional[datetime]) -> tuple[int, s
     return attempt, "started", None if started_at is None else started_at + ingest_over_after()
 
 
-async def _queue_again(lease_id: str, job_id: str, part: int, attempt: int, marker: Optional[dict], now: datetime) -> None:
-    """Send the part's next try, counted in its marker first; the marker is put back if the send fails."""
+async def _queue_again(
+    lease_id: str,
+    job_id: str,
+    part: int,
+    attempt: int,
+    marker: Optional[dict],
+    now: datetime,
+    deployment_id: Optional[str] = None,
+    signal: bool = False,
+) -> None:
+    """Send the part's next try, counted in its marker first; the marker is put back if the send fails.
+
+    ``deployment_id``, for a parked part, stays in the marker: a part is on its way to that
+    deployment (:func:`_next_parked`). ``signal``: sent by the ingest that let it go, not the tick.
+    """
     from app.jobs.dispatch import enqueue_job
 
     key = attempt_key(lease_id, job_id, part)
-    await _write_json(key, {"attempt": attempt + 1, "queued": True, "queued_at": now.isoformat()})
+    body: dict[str, Any] = {"attempt": attempt + 1, "queued": True, "queued_at": now.isoformat()}
+    if deployment_id:
+        body["deployment"] = deployment_id
+    await _write_json(key, body)
     try:
         await enqueue_job("ingest_results_part_job", lease_id, job_id, part)
     except Exception as exc:  # noqa: BLE001 - the next tick tries again; a queued marker with no event would wait for its age
         await (_write_json(key, marker) if marker else object_store.delete_object(key))
         logger.warning("batch_part_ingest_requeue_failed", lease_id=lease_id, job_id=job_id, part=part, error=str(exc))
         return
-    logger.warning("batch_part_ingest_requeued", lease_id=lease_id, job_id=job_id, part=part, attempt=attempt + 1)
+    if signal:
+        logger.info("batch_part_ingest_signalled", lease_id=lease_id, job_id=job_id, part=part, attempt=attempt + 1, deployment_id=deployment_id)
+    else:
+        logger.warning("batch_part_ingest_requeued", lease_id=lease_id, job_id=job_id, part=part, attempt=attempt + 1, deployment_id=deployment_id)
 
 
 async def released_lease_decision(
@@ -268,8 +409,10 @@ async def released_lease_decision(
     job's state is in the markers (:func:`_try_of`). Each part without ``.ingested`` whose try
     is over is queued again while it has had fewer than ``BATCH_MAX_ATTEMPTS`` tries, the new
     try counted in its ``.attempt`` marker; a part whose ingest runs or whose event waits is
-    left alone. Returns ``keep`` while any part runs or waits; ``fail`` once a part is out of
-    tries and none runs or waits (an ingest writes the job's row and would undo the failure).
+    left alone. A parked part waits, whatever its age, and is sent here only when its signal is
+    lost (:func:`_send_lost_signals`). Returns ``keep`` while any part runs or waits; ``fail``
+    once a part is out of tries and none runs or waits (an ingest writes the job's row and would
+    undo the failure).
     With every part in, an annotate job left unfinalised is finalised here
     (:func:`_finalize_stopped`). None, the 60-minute rule, when the cluster wrote no
     ``_done.json`` or the job is finalised. ``last_update``, the job's ``updated_at``, stands in
@@ -288,18 +431,24 @@ async def released_lease_decision(
     running: list[int] = []
     waiting: list[int] = []
     out_of_tries: list[int] = []
+    markers: dict[int, dict] = {}
     for part in range(1, int(done.get("parts_total") or 0) + 1):
         if await object_store.object_exists(ingested_key(lease_id, job_id, part)):
             continue
         marker = await _read_json(attempt_key(lease_id, job_id, part))
         attempt, state, over_at = _try_of(marker, sent_by)
-        if over_at is not None and now < over_at:
+        if marker:
+            markers[part] = marker
+        if state == "parked":
+            (waiting if attempt < settings.BATCH_MAX_ATTEMPTS else out_of_tries).append(part)
+        elif over_at is not None and now < over_at:
             (running if state == "started" else waiting).append(part)
         elif attempt >= settings.BATCH_MAX_ATTEMPTS:
             out_of_tries.append(part)
         else:
-            await _queue_again(lease_id, job_id, part, attempt, marker, now)
+            await _queue_again(lease_id, job_id, part, attempt, marker, now, deployment_id=(marker or {}).get("deployment"))
             waiting.append(part)
+    await _send_lost_signals(lease_id, job_id, markers, now)
     if running or waiting:
         logger.info("batch_ingest_pending", lease_id=lease_id, job_id=job_id, running=len(running), waiting=len(waiting))
         return "keep", ""
@@ -307,6 +456,34 @@ async def released_lease_decision(
         listed = ", ".join(str(p) for p in out_of_tries)
         return "fail", f"Results part {listed} of the GPU batch could not be written in {settings.BATCH_MAX_ATTEMPTS} tries."
     return await _finalize_stopped(lease_id, job_id)
+
+
+async def _send_lost_signals(lease_id: str, job_id: str, markers: dict[int, dict], now: datetime) -> None:
+    """Send the first part parked on each deployment whose signal is lost, as its holder would have.
+
+    Lost once no run holds the deployment's lock and no part sent for it waits for an instance:
+    the holder was stopped by the ``cpu`` function's Timeout, could not send, or was not an ingest
+    of this job (a person's run, another job's ingest). One part only: it sends the next when it ends.
+    """
+    deployments = {str(m["deployment"]) for m in markers.values() if m.get("parked_at") and m.get("deployment")}
+    for deployment_id in sorted(deployments):
+        found = _next_parked(markers, deployment_id, now)
+        if found is None or await _deployment_held(deployment_id):
+            continue
+        part, attempt = found
+        await _queue_again(lease_id, job_id, part, attempt, markers[part], now, deployment_id=deployment_id)
+
+
+async def _deployment_held(deployment_id: str) -> bool:
+    """A run holds the deployment's lock now; True also when the lock cannot be read, for the next tick to look again."""
+    from app.domain.pipeline import deployment_lock_name
+    from app.services.locks import is_held
+
+    try:
+        return await is_held(deployment_lock_name(deployment_id))
+    except Exception as exc:  # noqa: BLE001 - one unreadable lock must not stop the reaper
+        logger.warning("batch_deployment_lock_unreadable", deployment_id=deployment_id, error=str(exc))
+        return True
 
 
 async def _finalize_stopped(lease_id: str, job_id: str) -> tuple[Optional[str], str]:

@@ -10,6 +10,7 @@ the image bytes), so CI needs no weights.
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import hashlib
 import io
@@ -592,22 +593,27 @@ async def _store_part(records, part=1, kind="annotate"):
     await object_store.put_object(part_key(LEASE, JOB, part), data)
 
 
-@pytest.fixture
-def ingest_env(monkeypatch):
+def _ingest_doubles(monkeypatch) -> None:
+    """What ingest reads beside the part: the job's dispatch record and row, and the camera's own scores."""
     from app.schemas.pipeline import PipelineStepType
 
-    seen: list[tuple[str, list[str], Any]] = []
-
-    async def run_pipeline(deployment_id, steps, user_id=None, force=False, media_ids=None, **kw):
-        seen.append((deployment_id, list(media_ids or []), inference_cache.active()))
-
-    monkeypatch.setattr("app.domain.pipeline.run_pipeline", run_pipeline)
     monkeypatch.setattr("app.domain.edge_reflection.reflect_edge_deployment", AsyncMock())
     monkeypatch.setattr("app.jobs.definitions.build_pipeline_steps", lambda: [PipelineStepType.SPECIESNET])
     monkeypatch.setattr(ingest, "refresh_job", AsyncMock(return_value=True))
     monkeypatch.setattr(ingest, "update_job", AsyncMock())
     dispatch = {"backend": "batch", "name": "annotate_deployments_job", "kind": "annotate", "args": [[DEP], "u1"], "kwargs": {}}
     monkeypatch.setattr(ingest, "_dispatch_of", AsyncMock(return_value=dispatch))
+
+
+@pytest.fixture
+def ingest_env(monkeypatch):
+    seen: list[tuple[str, list[str], Any]] = []
+
+    async def run_pipeline(deployment_id, steps, user_id=None, force=False, media_ids=None, **kw):
+        seen.append((deployment_id, list(media_ids or []), inference_cache.active()))
+
+    monkeypatch.setattr("app.domain.pipeline.run_pipeline", run_pipeline)
+    _ingest_doubles(monkeypatch)
     return seen
 
 
@@ -935,6 +941,206 @@ async def test_a_second_ingest_of_a_running_part_does_nothing(ingest_env):
     async with locks.exclusive(f"batch-ingest:{LEASE}:{JOB}:1"):
         assert await ingest.ingest_results_part(LEASE, JOB, 1) == "busy"
     assert ingest_env == []
+
+
+# ── parts of one deployment park instead of waiting for its lock (#531) ──
+
+
+@pytest.fixture
+def lined_up(monkeypatch):
+    """Ingest through the real ``run_pipeline`` and its deployment lock, with the run itself faked.
+
+    ``ran`` logs the start and end of each run by its first photo. ``hold(media_id)`` keeps that
+    photo's run on the deployment until the event it returns is set; ``entered[media_id]`` is set
+    once the run holds the deployment. A run of a photo in ``fail`` raises once it lets go of the hold.
+    """
+    from types import SimpleNamespace
+
+    from app.domain.pipeline import PipelineRunResult
+
+    state = SimpleNamespace(ran=[], holds={}, entered={}, fail=set())
+
+    def hold(media_id: str) -> asyncio.Event:
+        state.holds[media_id], state.entered[media_id] = asyncio.Event(), asyncio.Event()
+        return state.holds[media_id]
+
+    async def held(deployment_id, steps, confidence_threshold, config, user_id, only_unannotated, force, media_ids, *rest, **kw):
+        state.ran.append(f"start {media_ids[0]}")
+        if media_ids[0] in state.holds:
+            state.entered[media_ids[0]].set()
+            await state.holds[media_ids[0]].wait()
+        if media_ids[0] in state.fail:
+            raise RuntimeError("PostgREST 502")
+        state.ran.append(f"end {media_ids[0]}")
+        return PipelineRunResult(deployment_id=deployment_id)
+
+    state.hold = hold
+    monkeypatch.setattr("app.domain.pipeline._run_pipeline_held", held)
+    monkeypatch.setattr(ingest, "finalize_if_complete", AsyncMock(return_value=False))
+    _ingest_doubles(monkeypatch)
+    return state
+
+
+async def _deliver(requeue, sent: int = 0) -> list[tuple[int, str]]:
+    """Run each event sent to the ``cpu`` function from the ``sent``-th on, in order, as a free instance
+    would, including those sent meanwhile: ``[(part, outcome)]``."""
+    outcomes = []
+    while sent < requeue.await_count:
+        _name, lease_id, job_id, part = requeue.await_args_list[sent].args
+        sent += 1
+        outcomes.append((part, await ingest.ingest_results_part(lease_id, job_id, part)))
+    return outcomes
+
+
+async def _parts_of_one_deployment(count: int) -> None:
+    for part in range(1, count + 1):
+        await _store_part([{"media_id": f"m{part}", "deployment_id": DEP}], part=part)
+
+
+async def test_parts_of_one_deployment_never_wait_in_their_invocation_and_run_one_after_another(lined_up, requeue):
+    # 5 Dec 2026 in production: parts of a one-deployment job waited for its lock inside their
+    # invocations, and two were cut off at the cpu function's 900 s Timeout.
+    await _parts_of_one_deployment(4)
+    release = lined_up.hold("m1")
+    first = asyncio.create_task(ingest.ingest_results_part(LEASE, JOB, 1))
+    await lined_up.entered["m1"].wait()  # part 1 holds the deployment
+
+    for part in (2, 3, 4):  # their events reach free cpu instances meanwhile
+        assert await ingest.ingest_results_part(LEASE, JOB, part) == "parked"
+        marker = await _marker(part)
+        assert marker["attempt"] == 0 and marker["deployment"] == DEP and marker["parked_at"]  # no try spent
+    assert not first.done()  # each returned while part 1 still runs: none waited for it
+    requeue.assert_not_awaited()
+
+    release.set()
+    assert await first == "ingested"
+    assert [c.args for c in requeue.await_args_list] == [("ingest_results_part_job", LEASE, JOB, 2)]  # the first parked part only
+    assert await _deliver(requeue) == [(2, "ingested"), (3, "ingested"), (4, "ingested")]  # each sends the next
+    assert lined_up.ran == [f"{edge} m{part}" for part in range(1, 5) for edge in ("start", "end")]
+    assert [(await _marker(part))["attempt"] for part in range(1, 5)] == [1, 1, 1, 1]  # one try each
+
+
+async def test_a_part_whose_signal_is_lost_is_sent_by_the_tick_once_the_deployment_is_free(lined_up, requeue, clock):
+    from app.domain.pipeline import deployment_lock_name
+
+    await _parts_of_one_deployment(2)
+    await _done(2)
+    clock(0)
+    # A run that sends no signal holds the deployment: a person's run, or an ingest the Timeout stops.
+    async with locks.exclusive(deployment_lock_name(DEP)):
+        assert [await ingest.ingest_results_part(LEASE, JOB, part) for part in (1, 2)] == ["parked", "parked"]
+        for minutes in range(15, DROPPED + 60, 15):  # dev's tick, however long the deployment is held
+            assert await ingest.released_lease_decision(LEASE, JOB, now=clock(minutes)) == ("keep", "")
+        requeue.assert_not_awaited()  # waiting, not stopped: nothing sent and no try spent
+
+    assert await ingest.released_lease_decision(LEASE, JOB, now=clock(DROPPED + 75)) == ("keep", "")
+    requeue.assert_awaited_once_with("ingest_results_part_job", LEASE, JOB, 1)  # the first parked part only
+    assert await ingest.released_lease_decision(LEASE, JOB, now=clock(DROPPED + 90)) == ("keep", "")
+    assert requeue.await_count == 1  # its event waits for an instance: not sent again
+    assert await _deliver(requeue) == [(1, "ingested"), (2, "ingested")]  # part 1 sends part 2
+    assert [(await _marker(part))["attempt"] for part in (1, 2)] == [1, 1]
+
+
+async def test_a_signal_that_could_not_be_sent_leaves_the_part_parked_for_the_tick(lined_up, requeue):
+    await _parts_of_one_deployment(2)
+    await _done(2)
+    release = lined_up.hold("m1")
+    first = asyncio.create_task(ingest.ingest_results_part(LEASE, JOB, 1))
+    await lined_up.entered["m1"].wait()
+    assert await ingest.ingest_results_part(LEASE, JOB, 2) == "parked"
+    requeue.side_effect = [RuntimeError("Lambda throttled the invoke"), None]
+
+    release.set()
+    assert await first == "ingested"  # its own rows are written whatever became of the signal
+    assert (await _marker(2))["parked_at"]  # put back as it was
+    assert await ingest.released_lease_decision(LEASE, JOB) == ("keep", "")
+    assert requeue.await_count == 2 and requeue.await_args.args == ("ingest_results_part_job", LEASE, JOB, 2)
+    assert await _deliver(requeue, sent=1) == [(2, "ingested")] and (await _marker(2))["attempt"] == 1
+
+
+async def test_a_part_that_stops_on_an_error_still_sends_the_next_one(lined_up, requeue, monkeypatch):
+    from app.jobs import definitions
+
+    monkeypatch.setattr(definitions, "update_job", AsyncMock())
+    await _parts_of_one_deployment(2)
+    release = lined_up.hold("m1")
+    lined_up.fail.add("m1")
+    first = asyncio.create_task(definitions.ingest_results_part_job(LEASE, JOB, 1))
+    await lined_up.entered["m1"].wait()
+    assert await ingest.ingest_results_part(LEASE, JOB, 2) == "parked"
+
+    release.set()
+    with pytest.raises(RuntimeError):
+        await first
+    assert (await _marker(1))["stopped_at"]  # its own try is spent, as on any error, and the tick sends it again
+    assert await _deliver(requeue) == [(2, "ingested")]  # the deployment is free: part 2 goes on now
+
+
+async def test_a_signal_that_fails_never_fails_the_part_that_sends_it(lined_up, requeue, monkeypatch):
+    await _parts_of_one_deployment(1)
+    monkeypatch.setattr(object_store, "list_keys", AsyncMock(side_effect=RuntimeError("S3 503")))
+    assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"
+    requeue.assert_not_awaited()
+
+
+async def test_the_tick_sends_no_parked_part_while_the_deployment_lock_cannot_be_read(lined_up, requeue, monkeypatch):
+    from app.domain.pipeline import deployment_lock_name
+
+    await _parts_of_one_deployment(1)
+    await _done(1)
+    async with locks.exclusive(deployment_lock_name(DEP)):
+        assert await ingest.ingest_results_part(LEASE, JOB, 1) == "parked"
+    monkeypatch.setattr(locks, "is_held", AsyncMock(side_effect=RuntimeError("PostgREST 502")))
+    assert await ingest.released_lease_decision(LEASE, JOB) == ("keep", "")  # the next tick looks again
+    requeue.assert_not_awaited()
+
+
+async def test_a_parked_part_is_ingested_once_however_many_events_reach_it(lined_up, requeue):
+    await _parts_of_one_deployment(2)
+    release = lined_up.hold("m1")
+    first = asyncio.create_task(ingest.ingest_results_part(LEASE, JOB, 1))
+    await lined_up.entered["m1"].wait()
+    # The cluster's part/complete for part 2 was sent twice, its first answer lost: both park it.
+    assert [await ingest.ingest_results_part(LEASE, JOB, 2) for _ in range(2)] == ["parked", "parked"]
+    assert (await _marker(2))["attempt"] == 0
+
+    release.set()
+    assert await first == "ingested"
+    running = lined_up.hold("m2")
+    signalled = asyncio.create_task(_deliver(requeue))  # part 1's signal
+    await lined_up.entered["m2"].wait()
+    assert await ingest.ingest_results_part(LEASE, JOB, 2) == "busy"  # a dead-letter redrive while it runs
+    running.set()
+    assert await signalled == [(2, "ingested")]
+    assert await ingest.ingest_results_part(LEASE, JOB, 2) == "skipped"  # and one after
+    assert lined_up.ran.count("start m2") == 1 and (await _marker(2))["attempt"] == 1
+
+
+async def test_a_part_whose_holder_lets_go_while_it_parks_runs_at_once(lined_up, requeue, monkeypatch):
+    from app.domain.pipeline import deployment_lock_name
+
+    await _parts_of_one_deployment(1)
+    taken, let_go = asyncio.Event(), asyncio.Event()
+
+    async def holder() -> None:  # a run that ends between the part's two looks at the lock, and sends nothing
+        async with locks.exclusive(deployment_lock_name(DEP)):
+            taken.set()
+            await let_go.wait()
+
+    holding = asyncio.create_task(holder())
+    await taken.wait()
+    park = ingest._park
+
+    async def park_then_let_go(*args) -> None:
+        await park(*args)
+        let_go.set()
+        await holding
+
+    monkeypatch.setattr(ingest, "_park", park_then_let_go)
+    assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"  # recorded first, then the lock was free
+    marker = await _marker()
+    assert lined_up.ran == ["start m1", "end m1"] and marker["attempt"] == 1 and "parked_at" not in marker
+    requeue.assert_not_awaited()
 
 
 # ── a later try finishes the photos a stopped one began, writing no row twice (#531) ──

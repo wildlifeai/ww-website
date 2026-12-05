@@ -112,7 +112,9 @@ those milliseconds can still race.
 
 **One run per deployment at a time (#284).** `run_pipeline` holds a per-deployment lock
 (`services/locks.py`) while it reads the media and runs the steps, so a second run waits and then
-sees what the first one wrote. The lock spans processes and has a renewed 10-minute TTL: a lease row in `api_jobs`
+sees what the first one wrote. An ingest of a REANNZ results part does not wait inside its
+invocation: it parks the part, and the ingest that lets go sends it
+([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)). The lock spans processes and has a renewed 10-minute TTL: a lease row in `api_jobs`
 (`status = 'lock'`, #323), which covers runs in different processes, the API and the Lambda `cpu`
 function. When Supabase is unreachable it is an in-process lock only;
 the module docstring has the exact guarantee.

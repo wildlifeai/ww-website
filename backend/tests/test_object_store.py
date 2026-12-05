@@ -106,7 +106,28 @@ async def test_local_export_lands_under_exports(local, tmp_path):
     assert object_store.export_link("job.zip", 60, "x.zip").startswith("file:")
 
 
+async def test_local_lists_a_folder_and_below_without_metadata_sidecars(local):
+    for key in ("results/L/J/part-0001.attempt", "results/L/J/sub/x", "results/L/K/part-0001.attempt"):
+        await object_store.put_object(key, b"{}")
+    await object_store.put_object("results/L/J/part-0002.jsonl.gz", b"x", metadata={"a": "b"})
+
+    listed = await object_store.list_keys("results/L/J/")
+    assert listed == ["results/L/J/part-0001.attempt", "results/L/J/part-0002.jsonl.gz", "results/L/J/sub/x"]
+    assert await object_store.list_keys("results/L/none/") == []
+    with pytest.raises(object_store.ObjectStoreError):
+        await object_store.list_keys("results/L/J")  # not a folder
+
+
 # ── s3 backend ───────────────────────────────────────────────────────
+
+
+async def test_s3_lists_every_page_of_a_folder(s3):
+    folder = {"Bucket": "ww-test-media", "Prefix": "results/L/J/"}
+    s3.add_response("list_objects_v2", {"Contents": [{"Key": "results/L/J/b"}], "IsTruncated": True, "NextContinuationToken": "t"}, folder)
+    s3.add_response("list_objects_v2", {"Contents": [{"Key": "results/L/J/a"}], "IsTruncated": False}, {**folder, "ContinuationToken": "t"})
+
+    assert await object_store.list_keys("results/L/J/") == ["results/L/J/a", "results/L/J/b"]
+    s3.assert_no_pending_responses()
 
 
 async def test_s3_buffer_round_trip(s3):

@@ -196,6 +196,32 @@ async def object_exists(key: str) -> bool:
     return await asyncio.to_thread(_head)
 
 
+async def list_keys(prefix: str) -> List[str]:
+    """Every key in the folder ``prefix`` (ending in ``/``) and below it, sorted."""
+    if not prefix.endswith("/"):
+        raise ObjectStoreError(f"Not a folder: {prefix!r}")
+    if settings.OBJECT_STORE_BACKEND == "local":
+
+        def _walk() -> List[str]:
+            root, folder = _local_root().resolve(), _local_path(prefix)
+            if not folder.is_dir():
+                return []
+            # Leave out the sidecar put_object writes for an object's metadata.
+            files = [p for p in folder.rglob("*") if p.is_file() and not (p.suffix == ".meta" and p.with_suffix("").is_file())]
+            return sorted(p.relative_to(root).as_posix() for p in files)
+
+        return await asyncio.to_thread(_walk)
+    bucket = _bucket()
+
+    def _list() -> List[str]:
+        keys: List[str] = []
+        for page in s3_client().get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+            keys.extend(item["Key"] for item in page.get("Contents") or [])
+        return sorted(keys)
+
+    return await asyncio.to_thread(_list)
+
+
 async def delete_object(key: str) -> None:
     """Delete ``key``; a missing key is not an error."""
     if settings.OBJECT_STORE_BACKEND == "local":
