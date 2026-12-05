@@ -20,7 +20,7 @@ function fakeDb(rowsFor: (ids: string[]) => unknown[], error: { message: string 
   return { db: db as unknown as SupabaseClient, calls }
 }
 
-const row = (id: string, thumb: string | null, filePath = 'gdrive://x/' + id) =>
+const row = (id: string, thumb: string | null, filePath = 's3://ww-media/originals/p/d/' + id) =>
   ({ id, file_name: `${id}.jpg`, file_path: filePath, media_assets: { thumbnail_url: thumb, preview_url: null } })
 
 describe('fetchMediaThumbs', () => {

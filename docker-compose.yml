@@ -13,8 +13,6 @@ services:
       - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
       # Security
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://wildlifewatcher.ai,http://localhost:5173}
-      # Google Drive, read only: originals still at a gdrive:// path, until #586
-      - GOOGLE_SERVICE_ACCOUNT_JSON=${GOOGLE_SERVICE_ACCOUNT_JSON:-}
       # The largest photo an upload archives, in MB
       - UPLOAD_MAX_FILE_SIZE_MB=${UPLOAD_MAX_FILE_SIZE_MB:-50}
       # BMP ingest (raw device frames → JPEG in-pipeline); on for the quality trial

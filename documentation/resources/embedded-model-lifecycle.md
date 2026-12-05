@@ -152,7 +152,7 @@ turns `user_comment_fields` into observations tagged `ai_origin='edge'` (with
 `source_model_version = '{firmware_model_id}V{version_number}'`, matching the deployed
 `.TFL` filename), typed by what each class predicts in `label_map` (a taxon class an
 `animal` row with its taxon, a type class its `observation_type`, so `person` is `human`);
-background/negative classes, behaviour classes and sub-threshold scores are skipped. Runs inside the Drive upload job as soon as the media rows
+background/negative classes, behaviour classes and sub-threshold scores are skipped. Runs inside the upload job (`upload_images_job`) as soon as the media rows
 are registered (before the cloud pipeline, and regardless of the `run_ai` opt-out; the camera
 already decided in the field, so its result should not wait minutes for SpeciesNet), and again
 after the annotation pipeline (`auto_annotate_deployments`, idempotent), replace-don't-append

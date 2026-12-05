@@ -99,8 +99,7 @@ Settings → ✎ Details edits a project's `name`, `description` and `website` a
 through `frontend/src/lib/projectDetails.ts` (#288). The `projects` UPDATE policy allows a
 project_admin of the project or a ww_admin, so only they see the action, and the save asks for the
 row back in the same way. The columns have no length, format or uniqueness checks. S3 originals
-are keyed by project and deployment id, so a rename changes nothing there; `gdrive://` originals
-from before the move to AWS stay in their Drive folder under the old name.
+are keyed by project and deployment id, so a rename changes nothing there.
 
 Observation provenance fields (`source_type`, `review_status`, `reviewer_id`, `annotator_id`,
 `classification_method`) are written through one helper, `frontend/src/lib/observations.ts`, so
@@ -296,13 +295,6 @@ Two server-side retries cover transient failures: an S3 write uses boto3's stand
 (`object_store.new_s3_client`), and the upload job enqueue is retried once with a fresh Supabase
 client after an HTTP/2 `ConnectionTerminated` (`domain/upload_intake.py`).
 
-> [!NOTE]
-> Docker trap: the dev compose bind-mounts `./service-account.json` and points
-> `GOOGLE_SERVICE_ACCOUNT_JSON` at it. If that file does not exist when the container is first
-> created, Docker creates an empty **directory** in its place and every read of a `gdrive://`
-> original fails with "points to a file that does not exist". Write the credential from `.env` to that path, then
-> `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --force-recreate api`.
-
 ### On the server
 
 ```
@@ -336,7 +328,6 @@ upload_images_job:
 | Var | Notes |
 |-----|-------|
 | `S3_BUCKET` | The archive. Unset means the API parses EXIF, stores **nothing**, and reports `enabled: false`. The AWS template sets it ([AWS settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)); the `.env` from `scripts/fetch-env.sh` writes the dev bucket. |
-| `GOOGLE_SERVICE_ACCOUNT_JSON` | Read only: `/ww/<env>/GOOGLE_SERVICE_ACCOUNT_JSON` in SSM on AWS, to read `gdrive://` originals until [#586](https://github.com/wildlifeai/ww-website/issues/586). Dev and prod share one service account (`ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`). |
 
 **Idempotency guards** (so re-uploads / partial uploads are safe):
 - **Guard 1, media dedup + self-heal:** an original's S3 key is its content hash
@@ -347,8 +338,7 @@ upload_images_job:
 - **Guard 2, annotate only un-annotated media:** the auto-trigger runs `only_unannotated=true`, so
   it processes only images without a Cloud AI observation (see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
 
-> **Local dev gotcha:** the **dev** compose builds the ML image and mounts the Drive credential that
-> reads `gdrive://` originals, so always start the API with both files:
+> **Local dev gotcha:** the **dev** compose builds the ML image, so always start the API with both files:
 > `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d`. Starting with only the
 > base compose runs the lean image, without the AI packages.
 

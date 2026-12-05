@@ -5,7 +5,7 @@
 ww-backend's ``export-camtrap-dp`` Edge Function builds the package's metadata and checks who
 may have it (``services/camtrap_dp_function.py``). Its media.csv gives each photo the path
 ``media/<deploymentID>/<mediaID>.<ext>``, the contract between the two repos. Only this
-backend can read the archive (Google Drive, or S3 on AWS), so this module reads each original
+backend can read the archive (S3), so this module reads each original
 through the media resolver, puts it at exactly that path and writes one ZIP on local disk, a
 photo at a time. ``filePublic`` (false for a photo with a person in it) is the function's; the
 export copies media.csv unchanged.
@@ -42,7 +42,7 @@ logger = structlog.get_logger()
 # media/<deploymentID>/<mediaID>.<ext>, as ww-backend's package.ts mediaFilePath() writes it.
 MEDIA_PATH = re.compile(r"^media/(?P<deployment>[0-9a-f-]{36})/(?P<media>[0-9a-f-]{36})\.[a-z0-9]+$")
 
-# A failed Drive read is tried this many times, waiting FETCH_BACKOFF_S * attempt between tries.
+# A failed read of an original is tried this many times, waiting FETCH_BACKOFF_S * attempt between tries.
 FETCH_ATTEMPTS = 3
 FETCH_BACKOFF_S = 2.0
 # Originals read at once. Each is held in memory only until it is written to the ZIP.

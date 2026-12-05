@@ -8,7 +8,6 @@ appropriate storage provider based on the path prefix.
 Supported providers (extensible via ``RESOLVERS`` dict):
 
 - ``https://`` / ``http://`` — Public URL, fetched directly
-- ``gdrive://`` — Google Drive file ID, fetched via service account
 - ``supabase://`` — Supabase Storage bucket/path (placeholder)
 - ``s3://``: AWS S3 bucket/key, read through ``services.object_store``, only from the
   ``originals/<project>/<deployment>/`` folder in ``S3_BUCKET`` of the media row it belongs to
@@ -102,63 +101,6 @@ async def _resolve_public_url(url: str, size: ImageSize) -> Optional[Tuple[bytes
             return resp.content, content_type
     except Exception as exc:
         logger.warning("media_resolve_http_failed", url=url, error=str(exc))
-        return None
-
-
-async def _resolve_gdrive(file_id: str, size: ImageSize) -> Optional[Tuple[bytes, str]]:
-    """Fetch an image from Google Drive using the service account.
-
-    - thumb: uses Drive API thumbnailLink (fast, ~200px)
-    - full: downloads the complete file via get_media (high-res)
-    """
-    try:
-        from app.services.google_drive import GoogleDriveService
-
-        svc = GoogleDriveService()
-        import asyncio
-
-        if size == "thumb":
-            # Use Drive's built-in thumbnail (much faster than full download)
-            def _get_thumbnail():
-                meta = (
-                    svc._service.files()
-                    .get(
-                        fileId=file_id,
-                        fields="thumbnailLink",
-                        supportsAllDrives=True,
-                    )
-                    .execute()
-                )
-                return meta.get("thumbnailLink")
-
-            thumb_url = await asyncio.to_thread(_get_thumbnail)
-            if thumb_url:
-                # Drive thumbnail URLs are temporary but fast
-                async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
-                    resp = await client.get(thumb_url)
-                    if resp.status_code == 200:
-                        return resp.content, resp.headers.get("content-type", "image/jpeg")
-
-            # Fall through to full download if thumbnail unavailable
-
-        # Full resolution download
-        def _download():
-            request = svc._service.files().get_media(fileId=file_id)
-            import io
-
-            from googleapiclient.http import MediaIoBaseDownload
-
-            buffer = io.BytesIO()
-            downloader = MediaIoBaseDownload(buffer, request)
-            done = False
-            while not done:
-                _, done = downloader.next_chunk()
-            return buffer.getvalue()
-
-        content = await asyncio.to_thread(_download)
-        return content, "image/jpeg"
-    except Exception as exc:
-        logger.warning("media_resolve_gdrive_failed", file_id=file_id, error=str(exc))
         return None
 
 
@@ -305,7 +247,6 @@ async def _s3_original_readable(file_path: str, media: Optional[MediaRef]) -> bo
 RESOLVERS: dict[str, tuple[bool, Resolver]] = {
     "https://": (False, _resolve_public_url),
     "http://": (False, _resolve_public_url),
-    "gdrive://": (True, _resolve_gdrive),
     "supabase://": (True, _resolve_supabase),
     "s3://": (True, _resolve_s3),
 }
@@ -359,9 +300,9 @@ async def serve_media(file_path: str, size: ImageSize = "full", *, media: Option
     """The image at ``file_path`` as a route should answer it, or None when it cannot be resolved.
 
     With the S3 object store (AWS) an ``s3://`` original is a presigned GET, and any other
-    original over :data:`INLINE_MAX_BYTES` (a Drive file, a public URL) is copied under
-    ``buffer/media/`` and handed out the same way: the link carries no Drive credential and
-    the bytes never pass through Lambda's answer. Other backends answer the bytes, as before.
+    original over :data:`INLINE_MAX_BYTES` (a public URL) is copied under ``buffer/media/`` and
+    handed out the same way, so the bytes never pass through Lambda's answer. Other backends
+    answer the bytes, as before.
     ``media`` is the row, as for :func:`resolve_media`.
     """
     from app.config import settings

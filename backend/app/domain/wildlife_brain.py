@@ -64,7 +64,7 @@ async def _resolve_crops_concurrent(crops: list[dict], *, concurrency: int = 10)
 
     Returns ``(media_id, deployment_id, image_bytes)`` per successfully-resolved
     crop. Replaces a sequential ``await resolve_media`` loop that was very slow for
-    large deployments/projects (each resolve is network I/O to Drive / a public URL).
+    large deployments/projects (each resolve is network I/O to S3 or a public URL).
     """
     from app.domain.media_resolver import MediaRef, resolve_media
 

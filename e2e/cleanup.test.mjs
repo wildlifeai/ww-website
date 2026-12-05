@@ -73,12 +73,12 @@ test('fixture folders give deployment id prefixes', () => {
   assert.deepEqual(fixturePrefixes(['00000000', '08702E50', '32f55229', 'notes.txt', '1234567', 'IMAGES.000']), ['08702e50', '32f55229'])
 })
 
-test('media rows: created this run in a fixture deployment, on Drive or S3', () => {
+test('media rows: created this run in a fixture deployment, whatever the original path', () => {
   const opts = { startedAt: new Date('2026-10-10T14:17:00Z'), prefixes: ['32f55229', '472e4095'] }
   const row = {
     id: 'm1',
     deployment_id: '32f55229-25b3-4887-a253-b2aae9edec05',
-    file_path: 'gdrive://1AbC',
+    file_path: 'https://example.org/1AbC.jpg',
     created_at: '2026-10-10T14:21:07.123456+00:00',
   }
   assert.equal(isRunMedia(row, opts), true)

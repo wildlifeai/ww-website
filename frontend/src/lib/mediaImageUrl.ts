@@ -14,7 +14,7 @@ interface Renditions {
  *
  * The public rendition comes first (MEDIA_PREP): the thumbnail for a card, the larger preview
  * for the viewer. Then the user's own copy of a just-uploaded file, then a public http(s)
- * original. A `gdrive://` original is never returned: the only way to it is
+ * original. A private `s3://` original is never returned: the only way to it is
  * `/api/media/{id}/image`, which needs a Bearer header an <img> never sends (#124, #175), so
  * the caller shows "Processing…" or "No preview yet" instead of a broken image.
  */

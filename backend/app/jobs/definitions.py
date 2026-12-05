@@ -15,7 +15,6 @@ from typing import Any
 
 import structlog
 
-from app.jobs.drive_archive import migrate_archive_job
 from app.jobs.inat_sync import sync_inat_job
 from app.jobs.store import (
     batch_wait_phrase,
@@ -1205,7 +1204,6 @@ JOBS = [
     sync_inat_job,
     label_checks_job,
     nightly_label_checks_job,
-    migrate_archive_job,
     grouping_fill_in_job,
 ]
 

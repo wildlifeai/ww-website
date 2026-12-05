@@ -247,12 +247,6 @@ class Settings(BaseSettings):
         "b0000000-0000-0000-0000-000000000001",
         description="General organisation UUID from seed data",
     )
-    # ── Google Drive (read only: gdrive:// originals until #586) ──────
-    GOOGLE_SERVICE_ACCOUNT_JSON: str = Field(
-        "",
-        description="Path to service account JSON file, or inline JSON string; reads originals still in Google Drive",
-    )
-
     # ── Uploads ──────────────────────────────────────────────────────
     UPLOAD_MAX_FILE_SIZE_MB: int = Field(
         50,
@@ -360,7 +354,7 @@ class Settings(BaseSettings):
         ),
     )
 
-    # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3, older ones in Drive) ──
+    # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3) ──
     SUPABASE_MEDIA_BUCKET: str = Field(
         "media-renditions",
         description="Public Supabase Storage bucket for thumbnails/previews/animal crops",
