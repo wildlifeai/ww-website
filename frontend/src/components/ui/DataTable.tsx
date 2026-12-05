@@ -42,6 +42,8 @@ export interface DataTableProps<T> {
   /** When set, a leading checkbox column appears and selection changes are reported here
    *  (drives bulk actions). `selectedKeys` holds the current selection. */
   onSelectionChange?: (keys: Set<string>) => void
+  /** Rows tinted as selected without being ticked, e.g. the row whose panel is open. */
+  highlightKeys?: Set<string>
   /** Extra content rendered to the right of the search box (e.g. a Create button). */
   toolbar?: React.ReactNode
   /** Cap displayed rows (client-side paging). 0 = no limit. Default 0. */
@@ -100,6 +102,7 @@ export function DataTable<T>({
   onRowClick,
   selectedKeys,
   onSelectionChange,
+  highlightKeys,
   toolbar,
   pageSize = 0,
 }: DataTableProps<T>) {
@@ -299,7 +302,8 @@ export function DataTable<T>({
             ) : (
               paged.map(row => {
                 const key = rowKey(row)
-                const isSelected = selectedKeys?.has(key)
+                const isTicked = !!selectedKeys?.has(key)
+                const isSelected = isTicked || !!highlightKeys?.has(key)
                 return (
                   <tr
                     key={key}
@@ -323,7 +327,7 @@ export function DataTable<T>({
                         <input
                           type="checkbox"
                           aria-label="Select row"
-                          checked={!!isSelected}
+                          checked={isTicked}
                           onChange={() => {
                             const next = new Set(selectedKeys ?? [])
                             if (next.has(key)) next.delete(key); else next.add(key)

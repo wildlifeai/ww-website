@@ -3,7 +3,7 @@ title: Project settings and roles
 description: What each project role can change on the Settings page, and how defaults, notifications and members work.
 category: Setup
 order: 30
-updated: 2026-11-27
+updated: 2026-12-05
 ---
 
 Open **Settings** from your avatar menu. Click a project's row to see its settings in a panel on
@@ -17,6 +17,7 @@ use; the demo account can look but not change anything.
 | Tab | Member | Admin |
 |---|---|---|
 | Details (name, description, website) and Delete | | Change |
+| Archive and unarchive | | Change |
 | Members | See | See, invite, change roles and remove |
 | Defaults | See | Change |
 | Notifications | Change your own | Change your own |
@@ -30,6 +31,29 @@ there; ask another admin.
 **New project** appears for anyone in an organisation. Every account belongs to General, so most
 people can create one there. If you belong to more than one organisation, you choose which one
 the project goes in.
+
+## Archiving a project
+
+Archive a project you have finished with to put it out of the way without deleting anything. An
+archived project leaves the project picker at the top of the page and the list on Home, and takes
+no new uploads or AI runs. All its photos and detections are kept.
+
+1. In **Settings**, tick the projects in the **Projects** list. The tick boxes show only if you
+   are an admin of at least one project.
+2. Click **Archive**. The dialog lists the projects and how many cameras are still deployed in
+   each.
+3. Click **Archive** again to confirm. **Undo**, in the message that follows, reverses it.
+
+To see archived projects, tick **Show archived** above the list; each carries an **Archived** tag.
+Tick them and click **Unarchive** to bring them back.
+
+> A camera still deployed in an archived project keeps recording to its SD card, but its photos
+> cannot be uploaded until you unarchive the project.
+
+AI analysis that was still waiting to run when you archived ends without running. Projects you
+ticked but are not an admin of stay as they were, and the message names them. A project archived
+in the Wildlife Watcher app shows here as archived, and one you unarchive here comes back in the
+app the next time it syncs.
 
 ## Defaults
 

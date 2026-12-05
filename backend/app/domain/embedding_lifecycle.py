@@ -20,6 +20,7 @@ from typing import Optional
 import structlog
 from postgrest import CountMethod
 
+from app.domain.project_archive import is_archived_row
 from app.services.db_utils import read_all, rows_of
 
 logger = structlog.get_logger()
@@ -203,19 +204,23 @@ def photos_and_crops(svc, deployment_id: str) -> tuple[int, int]:
 
 
 def ungrouped_deployments(svc, max_crops: int) -> list[tuple[str, int]]:
-    """The deployments the nightly fill-in groups, with their crops: live, with animal crops, no
-    complete embedding run and no queued or processing job of any kind on them, oldest first, while
-    their crops stay within ``max_crops``. The first goes however many it has. Blocking."""
+    """The deployments the nightly fill-in groups, with their crops: live, in a project that is not
+    archived (#657), with animal crops, no complete embedding run and no queued or processing job of
+    any kind on them, oldest first, while their crops stay within ``max_crops``. The first goes
+    however many it has. Blocking."""
     from app.schemas.job import JobStatus
 
     active = svc.table("api_jobs").select("job_data").in_("status", [JobStatus.QUEUED.value, JobStatus.PROCESSING.value]).execute()
     busy = {dep for row in rows_of(active) for dep in (row.get("job_data") or {}).get("deployment_ids") or []}
     runs = read_all(lambda: svc.table("embedding_runs").select("id, deployment_id").eq("status", "complete").order("id"))
     grouped = {r["deployment_id"] for r in runs}
-    deployments = read_all(lambda: svc.table("deployments").select("id").is_("deleted_at", "null").order("created_at").order("id"))
+    deployments = read_all(
+        lambda: svc.table("deployments").select("id, projects(is_archived)").is_("deleted_at", "null").order("created_at").order("id")
+    )
     chosen: list[tuple[str, int]] = []
     total = 0
-    for dep in (d["id"] for d in deployments if d["id"] not in grouped and d["id"] not in busy):
+    live = (d["id"] for d in deployments if not is_archived_row(d.get("projects")))
+    for dep in (d for d in live if d not in grouped and d not in busy):
         crops = count_crops(svc, dep)
         if not crops:
             continue

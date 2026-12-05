@@ -78,7 +78,13 @@ describe('selectionAfterLoad', () => {
 
   it('keeps a partial selection on a reload and drops projects that have gone', () => {
     expect(selectionAfterLoad(state(['a']), 'u1', [A, C]).selectedProjectIds).toEqual(['a'])
-    expect(selectionAfterLoad(state(['b']), 'u1', [A, C]).selectedProjectIds).toEqual([])
+    expect(selectionAfterLoad(state(['a', 'b'], [A, B, C]), 'u1', [A, C]).selectedProjectIds).toEqual(['a'])
+  })
+
+  it('falls back to the default project when every ticked project has gone, archived for instance (#657)', () => {
+    const newer = { ...C, latestDeploymentStart: '2026-10-01T00:00:00Z' }
+    expect(selectionAfterLoad(state(['b']), 'u1', [A, newer]).selectedProjectIds).toEqual(['c'])
+    expect(selectionAfterLoad(state(['b']), 'u1', []).selectedProjectIds).toEqual([])
   })
 
   it('keeps a project picked before the list caught up with it', () => {

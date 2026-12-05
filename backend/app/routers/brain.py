@@ -35,6 +35,7 @@ from app.config import settings
 from app.dependencies import get_current_user, get_verified_user, require_not_demo
 from app.domain import cluster_labels, embedding_lifecycle, human_verdicts
 from app.domain.pipeline import read_by_media
+from app.domain.project_archive import refuse_if_archived
 from app.middleware.rate_limit import limiter
 from app.schemas.brain import (
     ConfirmClusterRequest,
@@ -59,9 +60,10 @@ ACTIVE_LEARNING_OFF = "Active learning is disabled (FF_ACTIVE_LEARNING_ENABLED).
 @router.post("/embed/{deployment_id}", dependencies=[Depends(require_deployment_write)])
 @limiter.limit("10/minute")
 async def embed_deployment(request: Request, deployment_id: str, body: EmbedRequest | None = None, user=Depends(get_verified_user)):
-    """Embed + cluster a deployment: enqueues a GPU job."""
+    """Embed + cluster a deployment: enqueues a GPU job. ``409 PROJECT_ARCHIVED`` in an archived project."""
     req_id = getattr(request.state, "request_id", None)
     body = body or EmbedRequest()
+    await refuse_if_archived(deployment_ids=[deployment_id])
 
     from app.jobs.dispatch import enqueue_job
     from app.jobs.store import create_job
@@ -346,9 +348,10 @@ async def embedding_runs(request: Request, deployment_id: str, user=Depends(get_
 
 @router.post("/reprocess/deployment/{deployment_id}", dependencies=[Depends(require_deployment_write)])
 async def reprocess_deployment_endpoint(request: Request, deployment_id: str, body: ReprocessRequest | None = None, user=Depends(get_verified_user)):
-    """Supersede current runs and re-embed a deployment (new embedding_run)."""
+    """Supersede current runs and re-embed a deployment (new embedding_run). ``409 PROJECT_ARCHIVED`` in an archived project."""
     req_id = getattr(request.state, "request_id", None)
     body = body or ReprocessRequest()
+    await refuse_if_archived(deployment_ids=[deployment_id])
 
     from app.jobs.dispatch import enqueue_job
     from app.jobs.store import create_job
@@ -360,9 +363,10 @@ async def reprocess_deployment_endpoint(request: Request, deployment_id: str, bo
 
 @router.post("/reprocess/project/{project_id}", dependencies=[Depends(require_project_write)])
 async def reprocess_project_endpoint(request: Request, project_id: str, body: ReprocessRequest | None = None, user=Depends(get_verified_user)):
-    """Reprocess all deployments in a project."""
+    """Reprocess all deployments in a project. ``409 PROJECT_ARCHIVED`` when it is archived."""
     req_id = getattr(request.state, "request_id", None)
     body = body or ReprocessRequest()
+    await refuse_if_archived(project_ids=[project_id])
 
     from app.jobs.dispatch import enqueue_job
     from app.jobs.store import create_job

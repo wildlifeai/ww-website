@@ -12,9 +12,12 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from slowapi.errors import RateLimitExceeded
 
 from app.config import settings
+from app.domain.project_archive import CODE as PROJECT_ARCHIVED
+from app.domain.project_archive import ProjectArchived
 from app.logging_setup import configure_logging
 from app.middleware.logging import LoggingMiddleware
 from app.middleware.rate_limit import limiter, rate_limit_exceeded
@@ -159,6 +162,13 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded)  # pyright: ignore[reportArgumentType]
 
 
+# A route that adds photos or starts AI work in an archived project (#657): 409 in the error
+# envelope, so apiClient reads the code. Handled inside the CORS middleware, unlike a 500.
+@app.exception_handler(ProjectArchived)
+async def project_archived_handler(request, exc):
+    return JSONResponse(status_code=409, content={"error": {"code": PROJECT_ARCHIVED, "message": str(exc), "retryable": False}})
+
+
 # ── Unhandled-exception handler (CORS-safe) ──────────────────────────
 # An uncaught exception is turned into a 500 by Starlette's ServerErrorMiddleware,
 # which sits OUTSIDE the CORS middleware — so by default a 500 response carries no
@@ -167,8 +177,6 @@ app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded)  # pyright: ig
 # here so 500s surface as actual errors to the frontend.
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request, exc):
-    from fastapi.responses import JSONResponse
-
     logger.error("unhandled_exception", path=str(request.url.path), error=str(exc))
     headers: dict[str, str] = {}
     origin = request.headers.get("origin")

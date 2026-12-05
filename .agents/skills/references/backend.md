@@ -194,6 +194,10 @@ itself with `app/authz.py` (levels and status codes:
   takes `assert_project_viewer` (`_can_view`, ww-backend's `'project_viewer'` rule), so a caller
   the function would count nothing for gets `404`, not a report of zeros (the GBF report, #456).
 * Creating a project needs an active organisation role (`project_creator_org_id`).
+* A route that adds photos or starts AI work in a project also calls `refuse_if_archived`
+  (`domain/project_archive.py`) after the access check, answered as `409 PROJECT_ARCHIVED` (#657).
+  A new GPU job kind needs its deployments in `batch_lease._job_deployments`, or the claim cannot
+  end it when its project is archived.
 
 
 ## Feature flags

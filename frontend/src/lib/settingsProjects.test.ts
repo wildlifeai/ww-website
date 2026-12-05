@@ -10,6 +10,12 @@ describe('toSettingsProject', () => {
     expect(toSettingsProject({ ...base, deployments: [{ count: 0 }] }).deployment_count).toBe(0)
     expect(toSettingsProject({ ...base, deployments: null }).deployment_count).toBe(0)
   })
+
+  it('reads whether the project is archived (#657)', () => {
+    expect(toSettingsProject({ ...base, is_archived: true, deployments: null }).is_archived).toBe(true)
+    expect(toSettingsProject({ ...base, is_archived: false, deployments: null }).is_archived).toBe(false)
+    expect(toSettingsProject({ ...base, deployments: null }).is_archived).toBe(false)
+  })
 })
 
 /** A client whose project read answers with `answer`, recording each select. */
@@ -28,9 +34,9 @@ function fakeDb(answer: { data: unknown; error: unknown }) {
 
 describe('fetchSettingsProjects', () => {
   it('asks the server to count', async () => {
-    const { db, selects } = fakeDb({ data: [{ ...base, deployments: [{ count: 3 }] }], error: null })
-    expect(await fetchSettingsProjects(db)).toEqual([{ ...base, deployment_count: 3 }])
-    expect(selects).toEqual(['id, name, description, created_at, deployments(count)'])
+    const { db, selects } = fakeDb({ data: [{ ...base, is_archived: false, deployments: [{ count: 3 }] }], error: null })
+    expect(await fetchSettingsProjects(db)).toEqual([{ ...base, deployment_count: 3, is_archived: false }])
+    expect(selects).toEqual(['id, name, description, created_at, is_archived, deployments(count)'])
   })
 
   it('throws other errors', async () => {

@@ -30,6 +30,17 @@ caller's live `user_roles` rows (`backend/app/authz.py`) at one of three levels:
 
 A route that runs as the caller (`get_user_client`) leaves the decision to RLS; its row says so.
 
+<a id="archived-projects"></a>**Archived projects.** A route that adds photos or starts AI work in
+a project answers `409` with `{ "error": { "code": "PROJECT_ARCHIVED", "message": "This project is
+archived. Unarchive it in Settings first.", "retryable": false } }` when the project is archived
+(`projects.is_archived`, #657): `POST /api/uploads/presign` for its `deployment_id`,
+`POST /api/exif/parse` when any photo would go into one (nothing is stored) or for
+`auto_create_deployment`'s `project_id`, `POST /api/pipeline/run`, `POST /api/media/run-selected`
+when any photo is in one, and `POST /api/brain/embed/{deployment_id}`,
+`/reprocess/deployment/{deployment_id}` and `/reprocess/project/{project_id}`. The check follows
+the access check, so a project the caller cannot see still answers `404`. Reads, exports and
+reports are unchanged (`backend/app/domain/project_archive.py`).
+
 > LoRaWAN uplinks do not come through this API. Network servers post to ww-backend's
 > `lorawan-ingest` edge function, see [LORAWAN_INGEST](https://github.com/wildlifeai/ww-backend/blob/dev/documentation/resources/LORAWAN_INGEST.md).
 
@@ -227,7 +238,7 @@ with keys instead of bytes; `apiClient.upload` does this through `frontend/src/l
 | Method · Path | Description |
 |---|---|
 | `GET /api/uploads/config` | `{ mode: "s3" \| "multipart", max_bytes: { photos, camtrapdp, model } }` |
-| `POST /api/uploads/presign` | Not the demo. Body `{ purpose: "photos" \| "camtrapdp" \| "model", files: [{ name, size, content_type? }] }`, 1 to 500 files → `{ upload_id, files: [{ key, url, fields }] }`: one presigned POST per file under `incoming/<user>/<upload_id>/`, valid 15 minutes. `404` on a server that takes request bodies, `413` when a file is over its purpose's cap |
+| `POST /api/uploads/presign` | Not the demo. Body `{ purpose: "photos" \| "camtrapdp" \| "model", files: [{ name, size, content_type? }], deployment_id? }`, 1 to 500 files → `{ upload_id, files: [{ key, url, fields }] }`: one presigned POST per file under `incoming/<user>/<upload_id>/`, valid 15 minutes. `deployment_id`, the deployment the photos are assigned to (the website sends the form's `assigned_deployment_id`), needs **read** (see [Access](#access)) and answers `409 PROJECT_ARCHIVED` in an [archived project](#archived-projects). `404` on a server that takes request bodies, `413` when a file is over its purpose's cap |
 
 The upload endpoints take the keys as form fields, after or instead of files: `files_key` (one per
 file) on `POST /api/exif/parse`, `file_key` on `POST /api/camtrapdp/import` and
@@ -490,7 +501,7 @@ the HTTP statuses.
 | 401 | Unauthorized (invalid or missing JWT or API key) | No |
 | 403 | Forbidden: the caller's role (see [Access](#access)), the demo account, a system-admin route, or an API key's scopes | No |
 | 404 | Resource not found, or not visible to the caller | No |
-| 409 | Conflict (e.g., job not yet completed) | Yes |
+| 409 | Conflict (e.g., job not yet completed), or `PROJECT_ARCHIVED` in the error envelope ([Archived projects](#archived-projects)) | Yes, except `PROJECT_ARCHIVED` |
 | 413 | Payload too large | No |
 | 422 | Validation error (invalid request body) | No |
 | 429 | Rate limit exceeded | Yes (after backoff) |

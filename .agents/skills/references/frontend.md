@@ -33,7 +33,8 @@ Rules:
   from `useProjectSelection` and renders `NoProjectSelected` when nothing is ticked. An empty
   selection means none, never all; the rule lives in `lib/projectSelection.ts` (#214). Sign-in
   selects one project, the one whose newest deployment started last (`defaultProjectId`), read
-  in the same request as the project list.
+  in the same request as the project list. The list leaves archived projects out (#657), and so
+  does Home; a new list of the user's projects does too, and only Settings shows them.
 * The project list refetches when the user returns to the tab, at most every 30 s
   (`lib/tabReturnRefresh.ts`), without a loading state. A website write that creates, deletes,
   restores or renames a project calls `reloadProjects()`, or the top-bar and upload pickers miss

@@ -127,6 +127,7 @@ def brain_client(monkeypatch):
 
     from app.authz import require_deployment_access, require_deployment_write, require_media_access, require_media_write
     from app.dependencies import get_current_user, get_verified_user
+    from app.domain import project_archive
     from app.main import app
     from app.routers import brain
     from app.services import vector_store
@@ -140,6 +141,7 @@ def brain_client(monkeypatch):
     svc.table.return_value = query
     monkeypatch.setattr(brain, "create_service_client", lambda: svc)
     monkeypatch.setattr(vector_store, "create_service_client", lambda: svc)
+    monkeypatch.setattr(project_archive, "create_service_client", lambda: svc)
 
     user = SimpleNamespace(id="u1", email="t@ww.ai")
     overrides = {

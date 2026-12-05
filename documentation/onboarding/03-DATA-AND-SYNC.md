@@ -101,6 +101,18 @@ project_admin of the project or a ww_admin, so only they see the action, and the
 row back in the same way. The columns have no length, format or uniqueness checks. S3 originals
 are keyed by project and deployment id, so a rename changes nothing there.
 
+**Archiving a project** (#657) writes `is_archived` and its inverse `is_active`, as the mobile app
+does, which lists only `is_active` projects. Settings archives and unarchives ticked projects in
+one update as the signed-in user (`frontend/src/lib/projectArchive.ts`), under the same UPDATE
+policy as Details, so the ids missing from the answer are the ones refused. An archived project
+leaves the project picker (`useProjectSelection`, which then falls back to the default project if
+nothing selected is left) and Home; Settings lists it under Show archived. The API refuses new
+photos and AI work in it with `409 PROJECT_ARCHIVED` ([API reference](../resources/api-reference.md#archived-projects)).
+A batch job queued before the archive is completed with that message at the claim, and a job
+spanning projects runs without the archived ones' deployments (`backend/app/domain/batch_lease.py`);
+the nightly grouping fill-in skips archived projects (`embedding_lifecycle.ungrouped_deployments`).
+A deployment cannot move into an archived project (below).
+
 Observation provenance fields (`source_type`, `review_status`, `reviewer_id`, `annotator_id`,
 `classification_method`) are written through one helper, `frontend/src/lib/observations.ts`, so
 every surface records review state consistently. See [05-ANNOTATION-WORKFLOW](./05-ANNOTATION-WORKFLOW.md).

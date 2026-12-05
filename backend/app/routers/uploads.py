@@ -6,6 +6,7 @@ GET /api/uploads/config says how this server takes files: ``s3`` (presign, then 
 ``<field>_key`` form fields) or ``multipart`` (today's request bodies). POST
 /api/uploads/presign returns one presigned POST per file under ``incoming/<user>/<upload>/``,
 refused by S3 above the purpose's size cap. ``services/incoming.py`` reads the keys back.
+Photos for an assigned deployment name it, and one in an archived project is refused (#657).
 """
 
 from __future__ import annotations
@@ -17,8 +18,10 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.authz import assert_access
 from app.config import settings
 from app.dependencies import get_current_user, require_not_demo
+from app.domain.project_archive import refuse_if_archived
 from app.services import object_store
 from app.services.incoming import incoming_prefix
 
@@ -51,6 +54,7 @@ class PresignFile(BaseModel):
 class PresignRequest(BaseModel):
     purpose: Purpose
     files: list[PresignFile] = Field(..., min_length=1, max_length=MAX_FILES_PER_PRESIGN)
+    deployment_id: str | None = Field(None, description="The deployment the files are assigned to, if any (`assigned_deployment_id`).")
 
 
 @router.get("/config")
@@ -62,9 +66,14 @@ async def upload_config(user=Depends(get_current_user)):
 
 @router.post("/presign", dependencies=[Depends(require_not_demo)])
 async def presign(body: PresignRequest, user=Depends(get_current_user)):
-    """One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint."""
+    """One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.
+
+    ``409 PROJECT_ARCHIVED`` when ``deployment_id`` is in an archived project."""
     if settings.OBJECT_STORE_BACKEND != "s3":
         raise HTTPException(status_code=404, detail="This server takes files in the request body.")
+    if body.deployment_id:
+        await assert_access(user.id, deployment_id=body.deployment_id)  # 404 for one the caller cannot see
+        await refuse_if_archived(deployment_ids=[body.deployment_id])
     cap = size_cap(body.purpose)
     too_big = [f.name for f in body.files if f.size > cap]
     if too_big:
