@@ -21,6 +21,7 @@ from app.dependencies import get_current_user, get_user_client, get_verified_use
 from app.domain.media_registry import BoxCropRefused, RenditionUploadError, resolve_url, with_resolved_urls, write_box_crop
 from app.domain.media_resolver import MediaRef, serve_media
 from app.domain.pipeline import PipelineBusyError
+from app.domain.project_archive import refuse_if_archived
 from app.domain.soft_delete import now_iso, restore_media_as_user, soft_delete_media_as_user
 from app.jobs.pipeline_run import start_selected_run
 from app.schemas.common import ApiError, ApiMeta, ApiResponse, feature_disabled
@@ -267,7 +268,8 @@ async def run_pipeline_selected(
     The photos may span deployments: one ``ai_run`` job covers them all and runs the steps on
     those photos only. Photos in projects the caller cannot change are left out (``403`` when
     that is all of them). ``PIPELINE_BUSY`` while an AI job is queued or running on any of their
-    deployments. On AWS the job waits for the next REANNZ GPU batch.
+    deployments. On AWS the job waits for the next REANNZ GPU batch. ``409 PROJECT_ARCHIVED`` when
+    any of the photos is in an archived project.
     """
     req_id = getattr(request.state, "request_id", None)
     if not body.media_ids:
@@ -279,6 +281,8 @@ async def run_pipeline_selected(
     media_ids = await writable_media_ids(user.id, body.media_ids)
     if not media_ids:
         raise HTTPException(status_code=403, detail=WRITE_REFUSED)
+    # An archived project takes no new AI work: 409 PROJECT_ARCHIVED when any photo is in one (#657).
+    await refuse_if_archived(media_ids=media_ids)
 
     try:
         job_id, deployment_ids = await start_selected_run(media_ids, user.id, body.steps, body.confidence_threshold)

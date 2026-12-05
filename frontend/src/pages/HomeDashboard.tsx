@@ -136,6 +136,7 @@ export function HomeDashboard() {
         .from('projects')
         .select('id, name, description, deployments(count)')
         .is('deleted_at', null)
+        .eq('is_archived', false) // archived projects are in Settings only (#657)
         .is('deployments.deleted_at', null)
         .order('name')
       if (error) throw error

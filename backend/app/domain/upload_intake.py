@@ -24,6 +24,7 @@ import structlog
 
 from app.config import settings
 from app.domain.exif import deployment_id_prefix_bounds, is_test_photo, parse_exif_from_bytes, resolve_deployment_source
+from app.domain.project_archive import ProjectArchived, archived_deployment_ids
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job
 from app.services.db_utils import rows_of
@@ -279,7 +280,8 @@ async def start_upload_job(
 ) -> dict:
     """Store the photos and queue the upload job when the request asks for it and can have it.
 
-    Returns the response's ``upload_job``: why nothing was queued, or the queued job.
+    Returns the response's ``upload_job``: why nothing was queued, or the queued job. Raises
+    :class:`ProjectArchived` when a photo would go into an archived project, and stores nothing.
     """
     if not settings.archive_enabled:
         return {"enabled": False, "reason": "server_disabled"}
@@ -303,6 +305,8 @@ async def start_upload_job(
             test_photos_skipped=photos.test_photos_skipped,
             classify_access=classify_access,
         )
+    except ProjectArchived:
+        raise
     except Exception as exc:
         logger.error("upload_intake_failed", error=str(exc))
         return {
@@ -480,6 +484,12 @@ async def _enqueue_upload_job(
             logger.warning("assigned_deployment_not_accessible", deployment_id=assigned_deployment_id)
 
     blocked_list = sorted(blocked_ids)
+
+    # An archived project takes no new photos (#657): refuse the whole request before anything is
+    # buffered. The deployments the caller cannot reach are left out, as they get no photos.
+    targets = [dep_id for dep_id in context_map if dep_id not in blocked_ids]
+    if targets and await asyncio.to_thread(archived_deployment_ids, client, targets):
+        raise ProjectArchived()
 
     # ── Buffer the photos in the object store ────────────────────
     max_size = settings.UPLOAD_MAX_FILE_SIZE_MB * 1024 * 1024

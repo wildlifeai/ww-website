@@ -9,7 +9,8 @@ for custom firmware EXIF tags.
 When the server has an archive (``S3_BUCKET``), the photos are also buffered in the
 object store and an async job is enqueued to archive them to S3. The intake itself
 (parsing, binding to deployments, buffering, queueing the job) is ``domain/upload_intake.py``;
-this router reads the request, checks who may do what and shapes the response.
+this router reads the request, checks who may do what and shapes the response. Photos bound for
+an archived project are refused whole, ``409 PROJECT_ARCHIVED`` (#657).
 """
 
 from typing import List, Optional
@@ -20,6 +21,7 @@ from fastapi.responses import JSONResponse
 
 from app.authz import assert_write, classify_deployment_access
 from app.dependencies import get_optional_user, is_email_confirmed
+from app.domain.project_archive import ProjectArchived, refuse_if_archived
 from app.domain.upload_intake import create_missing_deployments, image_limit_refusal, parse_photos, start_upload_job
 from app.middleware.rate_limit import limiter
 from app.schemas.common import ApiMeta, ApiResponse
@@ -113,10 +115,11 @@ async def parse_exif(
     if auto_create_deployment and project_id and user and photos.deployment_ids:
         try:
             await assert_write(user.id, project_id=project_id)  # 404 unreadable, 403 below member
+            await refuse_if_archived(project_ids=[project_id])  # 409 PROJECT_ARCHIVED (#657)
             auto_created = await create_missing_deployments(list(photos.deployment_ids), project_id, user.id)
             if auto_created:
                 logger.info("auto_created_deployments", ids=auto_created, project_id=project_id)
-        except HTTPException:
+        except (HTTPException, ProjectArchived):
             raise
         except Exception as exc:
             logger.error("auto_create_deployments_failed", error=str(exc))

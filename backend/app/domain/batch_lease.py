@@ -7,6 +7,8 @@ GPU jobs dispatched under ``WORKER_BACKEND=lambda`` wait in ``api_jobs`` with a
 :func:`pending_summary`, its Slurm job takes work with :func:`claim`, reports with
 :func:`heartbeat`, uploads results parts (:func:`part_target`, :func:`store_part`),
 announces each (:func:`part_complete`, which starts ingest) and ends with :func:`finish`.
+A queued job of an archived project is completed at the claim instead of leased, and a job that
+spans several projects leaves out the deployments of the archived ones (#657).
 It asks for more until :func:`lease_answer` says nothing more can come, which waits for the
 groupings its own annotate jobs queue once ingested (#572). Each request carries the Slurm job's
 deadline, and :func:`claim` leases only the jobs that fit before it (:class:`TimeLeft`, #619),
@@ -59,6 +61,8 @@ import structlog
 
 from app.config import settings
 from app.domain.media_resolver import MediaRef, ServedMedia, in_own_folder, original_projects, serve_media
+from app.domain.project_archive import MESSAGE as ARCHIVED_MESSAGE
+from app.domain.project_archive import archived_deployment_ids
 from app.jobs.store import batch_lease_name, patch_job_data
 from app.schemas.job import JobStatus
 from app.services import object_store
@@ -402,8 +406,14 @@ def part_end(sources: list[dict], start: int, end: int) -> int:
     return edge if edge > start else end
 
 
-async def _annotate_work(dispatch: dict) -> Optional[dict]:
-    """The photos (``sources``) and models of one annotate job, or None when the pipeline has nothing to run."""
+def _archived_deployments(deployment_ids: list[str]) -> set[str]:
+    """The job's deployments whose project is archived (#657). Blocking."""
+    return archived_deployment_ids(create_service_client(), deployment_ids) if deployment_ids else set()
+
+
+async def _annotate_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> Optional[dict]:
+    """The photos (``sources``) and models of one annotate job, or None when the pipeline has nothing
+    to run. The deployments in ``skip`` are left out."""
     from app.domain.pipeline import fetch_pipeline_media
     from app.jobs.pipeline_run import AnnotateRun
     from app.schemas.pipeline import PipelineStepType
@@ -423,7 +433,7 @@ async def _annotate_work(dispatch: dict) -> Optional[dict]:
     gap = float(run.config.get("burst_gap_seconds", settings.BURST_GAP_SECONDS))
     svc = create_service_client()
     sources: list[dict] = []
-    for dep in _job_deployments(dispatch):
+    for dep in (d for d in _job_deployments(dispatch) if d not in skip):
         media = await asyncio.to_thread(
             fetch_pipeline_media, svc, dep, steps, only_unannotated=run.only_unannotated, force=force, media_ids=media_ids, sequence_tag=True
         )
@@ -431,20 +441,24 @@ async def _annotate_work(dispatch: dict) -> Optional[dict]:
     return {"models": {"speciesnet": speciesnet, "bioclip": bioclip}, "config": _annotate_config(run), "sources": sources}
 
 
-async def _embed_work(dispatch: dict) -> dict:
-    """The hero crops (``sources``) of one embed job: DINOv3 embeds the same bytes the website stored."""
+async def _embed_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> dict:
+    """The hero crops (``sources``) of one embed job: DINOv3 embeds the same bytes the website stored.
+    The deployments in ``skip`` are left out."""
     from app.domain.wildlife_brain import _fetch_crops
 
     args = dispatch.get("args") or []
     model = (dispatch.get("kwargs") or {}).get("model_name") or (args[1] if len(args) > 1 else None) or settings.EMBEDDING_DEFAULT_MODEL
     sources: list[dict] = []
-    for dep in _job_deployments(dispatch):
+    for dep in (d for d in _job_deployments(dispatch) if d not in skip):
         sources.extend({"id": c["id"], "deployment_id": c.get("deployment_id"), "crop_url": c.get("crop_url")} for c in await _fetch_crops(dep))
     return {"models": {"dinov3": model}, "config": {}, "sources": sources}
 
 
 # What :func:`_prepare` answers for a job whose work could not be read; it has failed the job.
 _UNPREPARED: dict = {"unprepared": True}
+# What :func:`_prepare` answers for a job whose every deployment is in an archived project; it has
+# completed the job with the message the API answers such a request with (#657).
+_ARCHIVED: dict = {"archived": True}
 
 
 async def _prepare(job_id: str, dispatch: dict) -> Optional[dict]:
@@ -452,10 +466,18 @@ async def _prepare(job_id: str, dispatch: dict) -> Optional[dict]:
 
     A job whose work cannot be read is failed, so one bad job does not block the queue, and
     :data:`_UNPREPARED` answered. A database that does not answer fails no job: it raises, and
-    the lease says ask again (#628).
+    the lease says ask again (#628). A job queued before its project was archived is completed
+    with the reason and :data:`_ARCHIVED` answered; one that spans projects runs without the
+    archived ones' deployments (#657).
     """
     try:
-        return await (_embed_work(dispatch) if dispatch.get("kind") == "embed" else _annotate_work(dispatch))
+        deployments = _job_deployments(dispatch)
+        skip = frozenset(await asyncio.to_thread(_archived_deployments, deployments))
+        if deployments and skip.issuperset(deployments):
+            logger.info("batch_claim_job_archived", job_id=job_id)
+            await patch_job_data(job_id, {"progress": 1.0, "message": ARCHIVED_MESSAGE}, status=JobStatus.COMPLETED)
+            return _ARCHIVED
+        return await (_embed_work(dispatch, skip) if dispatch.get("kind") == "embed" else _annotate_work(dispatch, skip))
     except Exception as exc:  # noqa: BLE001 - one bad job must not block the queue
         if did_not_answer(exc):
             raise
@@ -490,7 +512,7 @@ class _Queued:
         if self.read:
             return
         self.read, self.work = True, await _prepare(self.row["id"], self.dispatch)
-        if self.work is _UNPREPARED:
+        if self.work is _UNPREPARED or self.work is _ARCHIVED:
             self.settled = True
         elif not self.work or not self.work["sources"]:
             await _complete_empty(self.row["id"], self.dispatch)
@@ -521,7 +543,7 @@ async def claim(max_photos: Optional[int] = None, slurm_job_id: str = "", paged:
 
     Returns the manifest, or None when nothing is ready. A job always goes whole into one
     lease (parts split it), so a lease may run over ``max_photos`` by one job. A job with
-    nothing left to run is completed on the spot. ``paged``: each job carries ``items_total``
+    nothing left to run, or only in archived projects (#657), is completed on the spot. ``paged``: each job carries ``items_total``
     and its photos come from :func:`items_page`; otherwise they are inline as ``items``.
 
     ``deadline``, when Slurm stops the job (#619): a job that does not fit before it

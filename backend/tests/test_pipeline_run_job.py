@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.config import settings
-from app.domain import batch_lease, pipeline
+from app.domain import batch_lease, pipeline, project_archive
 from app.domain.pipeline import PipelineBusyError, deployment_lock_name
 from app.jobs import definitions, ingest, pipeline_run, store
 from app.jobs.pipeline_run import AI_RUN_KIND, AnnotateRun, start_pipeline_run
@@ -41,8 +41,11 @@ REAL_SPECIESNET_UNAVAILABLE = speciesnet_service.unavailable_reason
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
-    """No database behind services.locks, and a local object store."""
+    """No database behind services.locks, a local object store, and no archived project (#657)."""
+    from tests.fake_postgrest import FakeDB
+
     monkeypatch.setattr(settings, "WORKER_BACKEND", "local")
+    monkeypatch.setattr(project_archive, "create_service_client", FakeDB({}).client)
     monkeypatch.setattr(locks, "_lease_client", lambda: None)
     monkeypatch.setattr(settings, "OBJECT_STORE_BACKEND", "local")
     monkeypatch.setattr(settings, "LOCAL_OBJECT_STORE_DIR", str(tmp_path / "objects"))

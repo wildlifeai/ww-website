@@ -33,7 +33,8 @@ export interface PresignFile {
 
 export interface UploadDeps {
   getConfig: () => Promise<{ mode?: string } | null>
-  presign: (purpose: UploadPurpose, files: PresignFile[]) => Promise<{ files: PresignedPost[] }>
+  /** `deploymentId`: the deployment the files are assigned to, which the API refuses when its project is archived (#657). */
+  presign: (purpose: UploadPurpose, files: PresignFile[], deploymentId?: string) => Promise<{ files: PresignedPost[] }>
   postFile: (target: PresignedPost, file: File) => Promise<void>
 }
 
@@ -77,6 +78,8 @@ async function inPool<T>(items: T[], size: number, run: (item: T, index: number)
 /**
  * The form to send to `path`: unchanged, or with each File replaced by the key it was
  * uploaded under (`files` becomes `files_key`, `file` becomes `file_key`), in the same order.
+ * The form's `assigned_deployment_id` goes to the presign too, so an archived project is refused
+ * before any file is sent.
  */
 export async function prepareUpload(path: string, formData: FormData, deps: UploadDeps): Promise<FormData> {
   const purpose = uploadPurpose(path)
@@ -85,9 +88,11 @@ export async function prepareUpload(path: string, formData: FormData, deps: Uplo
   const files = entries.map(([, value]) => value).filter((value): value is File => value instanceof File)
   if (!files.length || (await uploadMode(deps)) !== 's3') return formData
 
+  const assigned = formData.get('assigned_deployment_id')
   const { files: targets } = await deps.presign(
     purpose,
     files.map((f) => ({ name: f.name, size: f.size, content_type: f.type || 'application/octet-stream' })),
+    typeof assigned === 'string' && assigned ? assigned : undefined,
   )
   if (targets.length !== files.length) throw new Error('The server did not presign every file.')
   await inPool(files, CONCURRENCY, (file, i) => deps.postFile(targets[i], file))

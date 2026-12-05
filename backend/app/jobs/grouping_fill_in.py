@@ -5,9 +5,9 @@
 An AI run queues its deployments' grouping (#572 on the batch, in process locally), so a
 deployment with animal crops and no groups is one analysed before that, or whose grouping failed.
 Once a day, from the reaper's loop and the Lambda tick, ``grouping_fill_in_job`` finds them
-(``embedding_lifecycle.ungrouped_deployments``) and queues a grouping for each, oldest first, up to
-one lease's worth of crops (``BATCH_LEASE_MAX_PHOTOS``), so a backlog takes a little of each
-day's GPU runs and never holds up fresh uploads for long.
+(``embedding_lifecycle.ungrouped_deployments``, which skips archived projects, #657) and queues a
+grouping for each, oldest first, up to one lease's worth of crops (``BATCH_LEASE_MAX_PHOTOS``), so a
+backlog takes a little of each day's GPU runs and never holds up fresh uploads for long.
 
 Never raises into the tick that calls it.
 """

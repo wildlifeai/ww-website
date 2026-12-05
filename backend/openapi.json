@@ -1516,6 +1516,18 @@
       },
       "PresignRequest": {
         "properties": {
+          "deployment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The deployment the files are assigned to, if any (`assigned_deployment_id`).",
+            "title": "Deployment Id"
+          },
           "files": {
             "items": {
               "$ref": "#/components/schemas/PresignFile"
@@ -2674,7 +2686,7 @@
     },
     "/api/brain/embed/{deployment_id}": {
       "post": {
-        "description": "Embed + cluster a deployment: enqueues a GPU job.",
+        "description": "Embed + cluster a deployment: enqueues a GPU job. ``409 PROJECT_ARCHIVED`` in an archived project.",
         "operationId": "embed_deployment_api_brain_embed__deployment_id__post",
         "parameters": [
           {
@@ -2899,7 +2911,7 @@
     },
     "/api/brain/reprocess/deployment/{deployment_id}": {
       "post": {
-        "description": "Supersede current runs and re-embed a deployment (new embedding_run).",
+        "description": "Supersede current runs and re-embed a deployment (new embedding_run). ``409 PROJECT_ARCHIVED`` in an archived project.",
         "operationId": "reprocess_deployment_endpoint_api_brain_reprocess_deployment__deployment_id__post",
         "parameters": [
           {
@@ -2966,7 +2978,7 @@
     },
     "/api/brain/reprocess/project/{project_id}": {
       "post": {
-        "description": "Reprocess all deployments in a project.",
+        "description": "Reprocess all deployments in a project. ``409 PROJECT_ARCHIVED`` when it is archived.",
         "operationId": "reprocess_project_endpoint_api_brain_reprocess_project__project_id__post",
         "parameters": [
           {
@@ -5274,7 +5286,7 @@
     },
     "/api/media/run-selected": {
       "post": {
-        "description": "Queue an AI run on the selected photos and answer with its job.\n\nThe photos may span deployments: one ``ai_run`` job covers them all and runs the steps on\nthose photos only. Photos in projects the caller cannot change are left out (``403`` when\nthat is all of them). ``PIPELINE_BUSY`` while an AI job is queued or running on any of their\ndeployments. On AWS the job waits for the next REANNZ GPU batch.",
+        "description": "Queue an AI run on the selected photos and answer with its job.\n\nThe photos may span deployments: one ``ai_run`` job covers them all and runs the steps on\nthose photos only. Photos in projects the caller cannot change are left out (``403`` when\nthat is all of them). ``PIPELINE_BUSY`` while an AI job is queued or running on any of their\ndeployments. On AWS the job waits for the next REANNZ GPU batch. ``409 PROJECT_ARCHIVED`` when\nany of the photos is in an archived project.",
         "operationId": "run_pipeline_selected_api_media_run_selected_post",
         "parameters": [
           {
@@ -6099,7 +6111,7 @@
     },
     "/api/pipeline/run": {
       "post": {
-        "description": "Queue an AI inference pipeline run on a deployment and answer with its job.\n\nThe job runs the given steps (e.g. media prep, SpeciesNet) on the deployment's media\nand writes observations with source_type='ai'; follow it with ``GET /api/jobs/{id}``.\nOn AWS it waits for the next REANNZ GPU batch.\n\nRequires authentication.",
+        "description": "Queue an AI inference pipeline run on a deployment and answer with its job.\n\nThe job runs the given steps (e.g. media prep, SpeciesNet) on the deployment's media\nand writes observations with source_type='ai'; follow it with ``GET /api/jobs/{id}``.\nOn AWS it waits for the next REANNZ GPU batch. ``409 PROJECT_ARCHIVED`` in an archived project.\n\nRequires authentication.",
         "operationId": "run_inference_pipeline_api_pipeline_run_post",
         "parameters": [
           {
@@ -6600,7 +6612,7 @@
     },
     "/api/uploads/presign": {
       "post": {
-        "description": "One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.",
+        "description": "One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.\n\n``409 PROJECT_ARCHIVED`` when ``deployment_id`` is in an archived project.",
         "operationId": "presign_api_uploads_presign_post",
         "parameters": [
           {
