@@ -4,3 +4,4 @@ httpx
 ruff
 pytest-cov>=7.1.0
 pyright==1.1.414
+pyyaml>=6.0

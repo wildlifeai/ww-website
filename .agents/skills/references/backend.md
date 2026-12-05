@@ -205,3 +205,6 @@ with `FEATURE_DISABLED`) instead of running (the website side is in [frontend.md
 Mount the router whatever the flag says and check the flag in each route, never by leaving the
 router out of `main.py`: an unmounted route answers 404, which the website does not read as off,
 and drops out of `openapi.json`, which is exported with the flags at their defaults (#559).
+A new flag also gets a line in the `api` service's `environment` in `docker-compose.yml`, which
+passes the container nothing else: the comment there gives the form, and
+`backend/tests/test_compose_flags.py` fails until the line is there (#435).
