@@ -52,6 +52,10 @@ class _Statement:
         self.op = "delete"
         return self
 
+    def select(self, columns):
+        self.op = "select"
+        return self
+
     def eq(self, column, value):
         self.preds.append(lambda r: _field(r, column) == value)
         return self
@@ -72,6 +76,8 @@ class _Statement:
                 rows[self.payload["id"]] = dict(self.payload)
                 return _R([dict(self.payload)])
             hit = [r for r in rows.values() if all(p(r) for p in self.preds)]
+            if self.op == "select":
+                return _R([dict(r) for r in hit])
             for r in hit:
                 if self.op == "update":
                     r.update(self.payload)
@@ -154,6 +160,19 @@ async def test_an_expired_lease_is_taken_over(db):
         holder = db.lease("x")["job_data"]["holder"]
         assert holder != "a crashed execution"
     assert db.rows == {}
+
+
+async def test_is_held_reads_this_process_and_the_database(db):
+    name = deployment_lock_name(DEP)
+    assert not await locks.is_held(name)
+    async with locks.exclusive(name):
+        assert await locks.is_held(name)
+    assert not await locks.is_held(name)
+
+    db.hold(name, "another execution", expires_in=600)
+    assert await locks.is_held(name)
+    db.hold(name, "a crashed execution", expires_in=-1)
+    assert not await locks.is_held(name)  # expired: the next taker gets it
 
 
 async def test_the_lease_is_released_when_the_body_fails(db):

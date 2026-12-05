@@ -106,6 +106,11 @@ class LeaseError(Exception):
 # ── keys in the object store ─────────────────────────────────────────
 
 
+def results_prefix(lease_id: str, job_id: str) -> str:
+    """The folder of the job's parts and markers."""
+    return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/"
+
+
 def part_key(lease_id: str, job_id: str, part: int) -> str:
     return f"{object_store.RESULTS_PREFIX}{lease_id}/{job_id}/part-{int(part):04d}.jsonl.gz"
 

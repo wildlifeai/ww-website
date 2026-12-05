@@ -137,7 +137,9 @@ Rules:
   (`GEMINI_PRESENCE_RESERVE_SECONDS`, #531), rather than be cut off at the Timeout with its
   later steps unrun. A retry of a stopped `cpu` job is sent on a signal that its try is over
   (`jobs/ingest.py`, `_try_of`), never after a guessed wait: an event can wait hours for a
-  free instance, and a second one only joins the same queue.
+  free instance, and a second one only joins the same queue. An ingest does not wait for its
+  deployment's lock inside the invocation either, where the wait counts against the Timeout: it
+  parks the part, and the ingest that lets go sends it (`_run_or_park`).
 * On Lambda a task left running in the process (`enqueue_local_job`, `asyncio.create_task`)
   stops when the invocation returns, so the job never finishes and the reaper fails it an hour
   later. Code that can run there dispatches through `enqueue_job`, which invokes the `cpu`

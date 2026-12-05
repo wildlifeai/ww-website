@@ -168,6 +168,16 @@ def lease_state(name: str) -> str:
     return "held" if expires > _utc_text() else "expired"
 
 
+async def is_held(name: str) -> bool:
+    """True while :func:`exclusive` holds ``name``: in this process, or anywhere through a live lease row."""
+    entry = _local.get(name)
+    if entry is not None and entry[0].locked():
+        return True
+    if _lease_client() is None:
+        return False
+    return await asyncio.to_thread(lease_state, name) == "held"
+
+
 @contextlib.asynccontextmanager
 async def _db_lock(name: str, *, wait: bool, ttl_seconds: float) -> AsyncIterator[None]:
     client = _lease_client()
