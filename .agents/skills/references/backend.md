@@ -147,6 +147,10 @@ Rules:
   the job's finalise lock, whose 900 s lease is as long as the Timeout: it records
   `_finalize_wanted` and the holder checks again (`finalize_if_complete`, #684). Any new lock taken in a `cpu` job
   follows the same rule: `wait=False`, and a message to whoever holds it.
+* A `cpu` job that queues its own next call passes `next_call_queued=True` to the `update_job`
+  just before its `enqueue_job` (`jobs/rendition_move.py`, `jobs/gps_rewrite.py`): the event can
+  wait over an hour for an instance, and without the record the reaper fails the job at 60
+  minutes (#730).
 * On Lambda a task left running in the process (`enqueue_local_job`, `asyncio.create_task`)
   stops when the invocation returns, so the job never finishes and the reaper fails it an hour
   later. Code that can run there dispatches through `enqueue_job`, which invokes the `cpu`
