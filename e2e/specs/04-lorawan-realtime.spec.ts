@@ -13,7 +13,10 @@ import { login, HAS_CREDS } from '../helpers/session'
  * the one with the better SNR, which ww-backend's trigger stores (lorawan_rx_signal, #414; #578).
  * On the Messages tab the message names the fault too, and "Download log" saves a CSV with it.
  * A second message, the camera's answer to a settings downlink (kind op_set), must then appear on
- * top of the Messages tab in words (#516).
+ * top of the Messages tab in words (#516). A third, a check-in whose AI counts rose since the first,
+ * must show how many photos the AI model checked beside its detections, on the Messages tab and in
+ * the Cameras table's Analyses 48h and Detections 48h (ww-backend's trigger, #415; #579). The
+ * first message's counts have nothing to compare with, so it stays a plain Check-in.
  * Picking the camera opens its check-in period panel for the run's user (tui@ww.org, a ww_admin,
  * by default). A settings request inserted as the service role, as lorawan-downlink records one,
  * must show there live while it waits, and again once it is answered (#521). No downlink reaches
@@ -56,6 +59,12 @@ const SIGNAL = '-101 dBm, 6.5 dB'
 // The settings reply: op 16 set to a value no camera uses.
 const OP_INDEX = 16
 const OP_VALUE = 4321
+// The AI processor's running totals in the first message, then their rise by the third: the
+// trigger stores the rises as nn_analyses and nn_detections.
+const NN_TOTAL = 100
+const NN_POSITIVE = 10
+const ANALYSES = 23
+const DETECTIONS = 2
 // The settings request: op 32, the check-in period, set to 6 hours.
 const CHECK_IN_OP = 32
 const CHECK_IN_MINUTES = 360
@@ -122,7 +131,7 @@ test.describe('LoRaWAN realtime telemetry', () => {
         .insert({
           lorawan_message_id: msg!.id, kind: 'report',
           battery_level: BATTERY, battery_mv: BATTERY_MV, sd_free_pct: SD_FREE, temperature_c: TEMPERATURE,
-          self_test_bits: HM0360_FAULT,
+          self_test_bits: HM0360_FAULT, nn_total_count: NN_TOTAL, nn_positive_count: NN_POSITIVE,
         })
       expect(e2, `insert lorawan_parsed_messages failed: ${e2?.message}`).toBeNull()
 
@@ -184,6 +193,36 @@ test.describe('LoRaWAN realtime telemetry', () => {
         page.getByRole('row').filter({ hasText: `Setting ${OP_INDEX} set to ${OP_VALUE}` }).first(),
         'the settings reply did not appear live on the Messages tab',
       ).toBeVisible({ timeout: 30_000 })
+
+      // A check-in whose counts rose: how many photos the AI model checked, beside the detections.
+      // The fault bit again, so the camera's row keeps the text it is found by.
+      const { data: counted, error: e8 } = await sb
+        .from('lorawan_messages')
+        .insert({
+          device_eui: RUN_TAG,
+          deployment_id: DEPLOYMENT_ID,
+          raw_payload: { e2e_run: RUN_TAG },
+          received_at: new Date().toISOString(),
+        })
+        .select('id')
+        .single()
+      expect(e8, `insert lorawan_messages failed: ${e8?.message}`).toBeNull()
+      const { error: e9 } = await sb
+        .from('lorawan_parsed_messages')
+        .insert({
+          lorawan_message_id: counted!.id, kind: 'report', self_test_bits: HM0360_FAULT,
+          nn_total_count: NN_TOTAL + ANALYSES, nn_positive_count: NN_POSITIVE + DETECTIONS,
+        })
+      expect(e9, `insert lorawan_parsed_messages failed: ${e9?.message}`).toBeNull()
+      await expect(
+        page.getByRole('row').filter({ hasText: `Detection +${DETECTIONS} of ${ANALYSES} analyses` }).first(),
+        'the check-in did not say how many photos the AI model checked. Has dev ww-backend#415 (nn_analyses)?',
+      ).toBeVisible({ timeout: 30_000 })
+      await page.getByRole('tab', { name: 'Cameras' }).click()
+      const headers = await page.locator('#field-panel-cameras').getByRole('columnheader').allTextContents()
+      const cell = (label: string) => camera.getByRole('cell').nth(headers.findIndex(h => h.includes(label)))
+      await expect(cell('Analyses 48h'), 'Analyses 48h did not count the check-in live').toHaveText(String(ANALYSES), { timeout: 30_000 })
+      await expect(cell('Detections 48h')).toHaveText(String(DETECTIONS))
 
       // A settings request, as lorawan-downlink records one: waiting, then answered, both live.
       await sb.from('lorawan_downlinks').delete().eq('deployment_id', DEPLOYMENT_ID).is('requested_by', null)

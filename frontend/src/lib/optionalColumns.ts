@@ -7,10 +7,9 @@
  * (Postgres code 42703), again without them. The answer is kept for the session under the change's
  * key, so production asks the failing way once, not on every read.
  *
- * Keys in use: `lorawan_signal` (`lorawan_messages.rssi`, `snr`, `gateway_count`, and the same in
- * `deployment_latest_lorawan` with `signal_received_at`, ww-backend#414, ww-website#578);
- * `location_change` (`deployments.location_changed_by`, `location_changed_at`, ww-backend#416,
- * ww-website#582).
+ * Keys in use: `location_change` (`deployments.location_changed_by`, `location_changed_at`,
+ * ww-backend#416, ww-website#582). A key can go once ww-backend's promotion has put its columns on
+ * staging: `lorawan_signal` (ww-backend#414, ww-website#578) went with ww-website#579.
  */
 
 /** A supabase-js answer: what every read here returns. */

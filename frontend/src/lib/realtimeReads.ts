@@ -1,7 +1,7 @@
 /**
  * The reads behind the Realtime page (/field): the deployments it shows, each one's newest LoRaWAN
- * check-in, and the detections its camera counted in the last 48 hours. The Messages tab's reads
- * are in `lorawanFeed.ts`.
+ * check-in, and what its camera's AI model counted in the last 48 hours, the photos it checked and
+ * those with a detection. The Messages tab's reads are in `lorawanFeed.ts`.
  *
  * - The page shows LoRaWAN cameras only (`isLorawanCamera`): deployed with LoRaWAN on, or heard
  *   from. A camera deployed with no ping period recorded that has never sent a message is taken
@@ -19,15 +19,13 @@
  *   temperature and health state and reasons (ww-backend #333, #358, #381), so a chatty camera
  *   cannot crowd a quiet one out (UI audit 04 #10). The view runs as the caller, so
  *   `lorawan_messages`' read policy decides which deployments come back.
- * - The signal of the newest message that has one (`rssi`, `snr`, `gateway_count`,
- *   `signal_received_at`, ww-backend#414) is read only where the view has those columns
- *   (`withOptionalColumns`): until ww-backend's promotion, production's view does not.
+ * - The view also gives the signal of the newest message that has one (`rssi`, `snr`,
+ *   `gateway_count`, `signal_received_at`, ww-backend#414).
  * - A new message re-reads only its own deployment (`fetchDeploymentUpdate`).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { chunk, readAllPages } from './readAllPages'
 import { toHealthState, type HealthState } from './cameraState'
-import { withOptionalColumns } from './optionalColumns'
 
 export interface FieldDeployment {
   id: string
@@ -89,7 +87,7 @@ export const realtimeKeys = {
   deployments: (userId: string | undefined, projectIds: string[] | null) =>
     ['realtime', 'deployments', userId, projectIds] as const,
   telemetry: (ids: string[]) => ['realtime', 'telemetry', ids] as const,
-  detections: (ids: string[]) => ['realtime', 'detections', ids] as const,
+  counts: (ids: string[]) => ['realtime', 'counts', ids] as const,
   feed: (ids: string[]) => ['realtime', 'feed', ids] as const,
   /** A picked camera's settings request and check-in period (lib/lorawanDownlinks.ts). */
   checkIn: (deploymentId: string) => ['realtime', 'check-in', deploymentId] as const,
@@ -200,22 +198,20 @@ interface LatestMessageRow {
   temperature_c: number | null
   health_state: string | null
   health_reasons: string[] | null
-  /** Absent where the view has no signal columns yet (ww-backend#414). */
-  rssi?: number | null
-  snr?: number | null
-  gateway_count?: number | null
-  signal_received_at?: string | null
+  rssi: number | null
+  snr: number | null
+  gateway_count: number | null
+  signal_received_at: string | null
 }
 
-export const TELEMETRY_COLUMNS =
-  'deployment_id, received_at, battery_level, battery_mv, sd_free_pct, temperature_c, health_state, health_reasons'
-export const TELEMETRY_SIGNAL_COLUMNS = `${TELEMETRY_COLUMNS}, rssi, snr, gateway_count, signal_received_at`
+export const TELEMETRY_COLUMNS = 'deployment_id, received_at, battery_level, battery_mv, sd_free_pct, temperature_c, '
+  + 'health_state, health_reasons, rssi, snr, gateway_count, signal_received_at'
 
 function toTelemetry(m: LatestMessageRow): Telemetry {
   return {
     lastSeen: m.received_at, batteryMv: m.battery_mv, batteryPct: m.battery_level, sdFreePct: m.sd_free_pct,
     temperatureC: m.temperature_c, health: toHealthState(m.health_state), healthReasons: m.health_reasons ?? [],
-    rssi: m.rssi ?? null, snr: m.snr ?? null, gatewayCount: m.gateway_count ?? null, signalAt: m.signal_received_at ?? null,
+    rssi: m.rssi, snr: m.snr, gatewayCount: m.gateway_count, signalAt: m.signal_received_at,
   }
 }
 
@@ -223,10 +219,10 @@ function toTelemetry(m: LatestMessageRow): Telemetry {
 export async function fetchLatestTelemetry(
   db: SupabaseClient, deploymentIds: string[],
 ): Promise<Record<string, Telemetry>> {
-  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => withOptionalColumns('lorawan_signal', signal => db
+  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => db
     .from('deployment_latest_lorawan')
-    .select(signal ? TELEMETRY_SIGNAL_COLUMNS : TELEMETRY_COLUMNS)
-    .in('deployment_id', ids))))
+    .select(TELEMETRY_COLUMNS)
+    .in('deployment_id', ids)))
   const out: Record<string, Telemetry> = {}
   for (const { data, error } of reads) {
     if (error) throw new Error(error.message)
@@ -237,56 +233,71 @@ export async function fetchLatestTelemetry(
   return out
 }
 
-interface DetectionMessageRow {
-  deployment_id: string
-  lorawan_parsed_messages: { nn_detections: number | null }[]
+/** What a camera's AI model counted: the photos it checked, and those it found something in. */
+export interface NnCounts {
+  analyses: number
+  detections: number
 }
 
-/** Detections per deployment: the sum of `nn_detections` over its messages. */
-export function sumDetections(rows: DetectionMessageRow[]): Record<string, number> {
-  const out: Record<string, number> = {}
+interface CountMessageRow {
+  deployment_id: string
+  lorawan_parsed_messages: { nn_detections: number | null; nn_analyses: number | null }[]
+}
+
+/**
+ * Detections and analyses per deployment: the sums of `nn_detections` and `nn_analyses` over its
+ * messages. A deployment none of whose messages counted anything has no entry.
+ */
+export function sumCounts(rows: CountMessageRow[]): Record<string, NnCounts> {
+  const out: Record<string, NnCounts> = {}
   for (const m of rows) {
     for (const p of m.lorawan_parsed_messages) {
-      if (p.nn_detections) out[m.deployment_id] = (out[m.deployment_id] ?? 0) + p.nn_detections
+      const detections = Math.max(0, p.nn_detections ?? 0)
+      const analyses = Math.max(0, p.nn_analyses ?? 0)
+      if (!detections && !analyses) continue
+      const counts = out[m.deployment_id] ?? { analyses: 0, detections: 0 }
+      out[m.deployment_id] = { analyses: counts.analyses + analyses, detections: counts.detections + detections }
     }
   }
   return out
 }
 
 /**
- * What each deployment's camera counted in the last `DETECTION_HOURS`, from its LoRaWAN messages
- * (`lorawan_parsed_messages.nn_detections`, the rise in the AI processor's positive count, set by
- * ww-backend's trigger). Only messages with a detection are read.
+ * What each deployment's camera counted in the last `DETECTION_HOURS`, from its LoRaWAN messages,
+ * both set by ww-backend's trigger: `lorawan_parsed_messages.nn_detections`, the rise in the AI
+ * processor's positive count, and `nn_analyses`, the rise in its total count, the photos it
+ * checked (ww-backend#415). Each is NULL for a deployment's first count. Only messages that
+ * counted something are read.
  */
-export async function fetchLorawanDetections(
+export async function fetchLorawanCounts(
   db: SupabaseClient, deploymentIds: string[], now = Date.now(),
-): Promise<Record<string, number>> {
+): Promise<Record<string, NnCounts>> {
   const since = new Date(now - DETECTION_HOURS * 3_600_000).toISOString()
   const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => readAllPages((from, to) => db
     .from('lorawan_messages')
-    .select('id, deployment_id, lorawan_parsed_messages!inner(nn_detections)')
+    .select('id, deployment_id, lorawan_parsed_messages!inner(nn_detections, nn_analyses)')
     .in('deployment_id', ids)
     .gte('received_at', since)
-    .gt('lorawan_parsed_messages.nn_detections', 0)
+    .or('nn_detections.gt.0,nn_analyses.gt.0', { referencedTable: 'lorawan_parsed_messages' })
     .order('id')
     .range(from, to))))
-  return sumDetections(reads.flat() as unknown as DetectionMessageRow[])
+  return sumCounts(reads.flat() as unknown as CountMessageRow[])
 }
 
 export interface DeploymentUpdate {
   telemetry: Telemetry | undefined
-  detections: number | undefined
+  counts: NnCounts | undefined
 }
 
-/** One deployment's newest check-in and recent detections, read again after it sends a message. */
+/** One deployment's newest check-in and recent counts, read again after it sends a message. */
 export async function fetchDeploymentUpdate(
   db: SupabaseClient, deploymentId: string, now = Date.now(),
 ): Promise<DeploymentUpdate> {
-  const [telemetry, detections] = await Promise.all([
+  const [telemetry, counts] = await Promise.all([
     fetchLatestTelemetry(db, [deploymentId]),
-    fetchLorawanDetections(db, [deploymentId], now),
+    fetchLorawanCounts(db, [deploymentId], now),
   ])
-  return { telemetry: telemetry[deploymentId], detections: detections[deploymentId] }
+  return { telemetry: telemetry[deploymentId], counts: counts[deploymentId] }
 }
 
 /** `map` with `id` set to `value`, or without `id` when `value` is undefined. */

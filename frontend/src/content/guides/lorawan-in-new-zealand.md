@@ -292,10 +292,13 @@ they are collected. With no such camera in the selected projects, the tab is gre
     camera is near the edge of what a gateway can hear. It does not change the camera's Health.
   - **Firmware** is the version the camera was deployed with.
   - **Detections 48h** is what the camera's own AI counted in the last 48 hours.
+  - **Analyses 48h** is how many photos the camera's AI checked in the last 48 hours, a measure
+    of how many it took.
 - **Messages** lists the messages, newest first:
-  - **Check-in**, or **Detection +2** when the camera counted 2 detections since its previous
-    message. A camera's first count after it is deployed has nothing to compare with, so that
-    message shows as a Check-in.
+  - **Check-in, 12 analyses** when the camera's AI checked 12 photos since its previous message,
+    or **Detection +2 of 12 analyses** when it found something in 2 of them. A camera's first
+    count after it is deployed has nothing to compare with, so that message shows as a plain
+    **Check-in**, as do messages from firmware that sends no counts.
   - **Setting 16 set to 18**, or **Setting 16 read: 18**, when the camera answers a change to
     one of its settings, or a question about it, sent over LoRaWAN. **Not changed**, in red,
     means its AI processor rejected the value or did not answer.

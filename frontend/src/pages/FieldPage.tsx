@@ -6,7 +6,7 @@
 // with LoRaWAN on, or heard from): KPIs, a map, a "needs attention" panel, and two tabs, Cameras (a status table) and Messages (their LoRaWAN messages, live), the same
 // for every role. Telemetry (last message, battery, SD free, temperature, health, signal) comes
 // from the deployment_latest_lorawan view, the ping period and firmware from the deployment, and detections
-// from the cameras' own LoRaWAN counts (lib/realtimeReads.ts); each camera's state is
+// and analyses from the cameras' own LoRaWAN counts (lib/realtimeReads.ts); each camera's state is
 // lib/cameraState.ts. The Messages tab is lib/lorawanFeed.ts, live updates hooks/useFieldLive.ts.
 // A project admin who picks an open camera can read or change its check-in period over LoRaWAN
 // (components/data/CheckInPanel.tsx, #521). Photos stay on the camera's SD card while it is out.
@@ -21,8 +21,8 @@ import { useFieldLive } from '../hooks/useFieldLive'
 import { useMessageFeed } from '../hooks/useMessageFeed'
 import { supabase } from '../config/supabase'
 import {
-  fetchFieldDeployments, fetchLatestTelemetry, fetchLorawanDetections, firmwareText, isLorawanCamera, realtimeKeys,
-  temperatureText, NO_MESSAGE, type FieldDeployment, type Telemetry,
+  fetchFieldDeployments, fetchLatestTelemetry, fetchLorawanCounts, firmwareText, isLorawanCamera, realtimeKeys,
+  temperatureText, NO_MESSAGE, type FieldDeployment, type NnCounts, type Telemetry,
 } from '../lib/realtimeReads'
 import {
   CAMERA_STATE, cameraState, healthReasonTexts, needsAttention, notRegisteredReason, silenceText,
@@ -40,7 +40,9 @@ import { NoProjectSelected } from '../components/common/NoProjectSelected'
 
 interface Camera extends FieldDeployment, Telemetry {
   state: CameraState
-  detections48h: number         // the camera's own count, from its LoRaWAN messages
+  detections48h: number         // the camera's own counts, from its LoRaWAN messages
+  /** The photos its AI model checked (#579). */
+  analyses48h: number
   /** In words: no DevEUI on record, the silence, then the health reasons, worst first. */
   reasons: string[]
   /** On the "needs attention" list: Silent, Fault, Warning, or no DevEUI on record (#525). */
@@ -57,7 +59,7 @@ const LORAWAN_GUIDE = '/guides/lorawan-in-new-zealand'
 
 const NO_DEPLOYMENTS: FieldDeployment[] = []
 const NO_TELEMETRY: Record<string, Telemetry> = {}
-const NO_DETECTIONS: Record<string, number> = {}
+const NO_COUNTS: Record<string, NnCounts> = {}
 const TABS: { id: Tab; label: string }[] = [{ id: 'cameras', label: 'Cameras' }, { id: 'messages', label: 'Messages' }]
 
 function Dot({ color }: { color: string }) {
@@ -109,16 +111,16 @@ export function FieldPage() {
   const deps = depQuery.data ?? NO_DEPLOYMENTS
   const depIds = useMemo(() => deps.map(d => d.id), [deps])
 
-  // A refetch keeps the last answer on screen; telemetry and detections are keyed by deployment.
+  // A refetch keeps the last answer on screen; telemetry and counts are keyed by deployment.
   const telemetryQuery = useQuery({
     queryKey: realtimeKeys.telemetry(depIds),
     queryFn: () => fetchLatestTelemetry(supabase, depIds),
     enabled: depIds.length > 0,
     placeholderData: keepPreviousData,
   })
-  const detectionsQuery = useQuery({
-    queryKey: realtimeKeys.detections(depIds),
-    queryFn: () => fetchLorawanDetections(supabase, depIds),
+  const countsQuery = useQuery({
+    queryKey: realtimeKeys.counts(depIds),
+    queryFn: () => fetchLorawanCounts(supabase, depIds),
     enabled: depIds.length > 0,
     placeholderData: keepPreviousData,
   })
@@ -126,10 +128,10 @@ export function FieldPage() {
   const live = useFieldLive(deps)
 
   const telemetry = telemetryQuery.data ?? NO_TELEMETRY
-  const detections = detectionsQuery.data ?? NO_DETECTIONS
+  const counts = countsQuery.data ?? NO_COUNTS
   // Which deployments are LoRaWAN cameras depends on their telemetry, so wait for both.
   const loading = depEnabled && (depQuery.isPending || (depIds.length > 0 && telemetryQuery.isPending))
-  const error = (depQuery.error ?? telemetryQuery.error ?? detectionsQuery.error)?.message ?? feed.error
+  const error = (depQuery.error ?? telemetryQuery.error ?? countsQuery.error)?.message ?? feed.error
 
   // Live updates and the feed cover every deployment read, so a camera's first message brings it in.
   const cameras = useMemo<Camera[]>(() => deps.flatMap(d => {
@@ -148,11 +150,11 @@ export function FieldPage() {
     ]
     return [{
       ...d, ...t, state, reasons, attention: needsAttention(state) || notRegistered != null,
-      detections48h: detections[d.id] ?? 0,
+      detections48h: counts[d.id]?.detections ?? 0, analyses48h: counts[d.id]?.analyses ?? 0,
       lowBattery: !finished && t.healthReasons.includes(LOW_BATTERY_REASON),
       sdLow: !finished && t.healthReasons.includes(SD_LOW_REASON),
     }]
-  }), [deps, telemetry, detections])
+  }), [deps, telemetry, counts])
   const names = useMemo(() => new Map(deps.map(d => [d.id, cameraName(d)])), [deps])
   const cameraOptions = useMemo(() => cameras.map(c => ({ id: c.id, name: cameraName(c) })), [cameras])
 
@@ -213,6 +215,9 @@ export function FieldPage() {
     { key: 'detections48h', label: 'Detections 48h',
       render: c => c.detections48h > 0 ? c.detections48h : NONE,
       getValue: c => String(c.detections48h) },
+    { key: 'analyses48h', label: 'Analyses 48h', title: 'Photos the AI model checked',
+      render: c => c.analyses48h > 0 ? c.analyses48h : NONE,
+      getValue: c => String(c.analyses48h) },
   ], [])
 
   return (
@@ -246,6 +251,7 @@ export function FieldPage() {
         </div>
       ) : (
         <>
+          {/* KPI strip, or why there is none */}
           {nothingReported ? (
             <div className="card" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '1rem 1.25rem', marginBottom: '1.25rem' }}>
               <RadioTower size={22} color="var(--text-muted)" aria-hidden="true" style={{ flexShrink: 0 }} />
@@ -258,40 +264,38 @@ export function FieldPage() {
               </div>
             </div>
           ) : (
-            <>
-              {/* KPI strip */}
-              <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
-                <Kpi label="Active cameras" value={kpi.active} />
-                <Kpi label="Needs attention" value={kpi.troubled} tone={kpi.troubled ? 'bad' : 'ok'} />
-                <Kpi label="Silent" value={kpi.silent} tone={kpi.silent ? 'bad' : undefined} />
-                <Kpi label="Fault" value={kpi.fault} tone={kpi.fault ? 'bad' : undefined} />
-                <Kpi label="Low battery" value={kpi.lowBattery} tone={kpi.lowBattery ? 'warn' : undefined} />
-                <Kpi label="Detections 48h" value={kpi.detections} />
-              </div>
+            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '1.25rem' }}>
+              <Kpi label="Active cameras" value={kpi.active} />
+              <Kpi label="Needs attention" value={kpi.troubled} tone={kpi.troubled ? 'bad' : 'ok'} />
+              <Kpi label="Silent" value={kpi.silent} tone={kpi.silent ? 'bad' : undefined} />
+              <Kpi label="Fault" value={kpi.fault} tone={kpi.fault ? 'bad' : undefined} />
+              <Kpi label="Low battery" value={kpi.lowBattery} tone={kpi.lowBattery ? 'warn' : undefined} />
+              <Kpi label="Detections 48h" value={kpi.detections} />
+            </div>
+          )}
 
-              {/* Needs-attention panel */}
-              {troubled.length > 0 && (
-                <div style={{ marginBottom: '1.25rem', border: '1px solid rgba(239,68,68,0.35)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 0.875rem', background: 'rgba(239,68,68,0.1)', fontWeight: 600, fontSize: '0.85rem' }}>
-                    <TriangleAlert size={15} color="#ef4444" aria-hidden="true" />
-                    {troubled.length} camera{troubled.length !== 1 ? 's' : ''} need{troubled.length === 1 ? 's' : ''} attention
+          {/* Needs-attention panel, also before any camera has checked in: a silent camera or one
+              with no DevEUI on record is why there is nothing yet (#525). */}
+          {troubled.length > 0 && (
+            <div style={{ marginBottom: '1.25rem', border: '1px solid rgba(239,68,68,0.35)', borderRadius: 'var(--radius)', overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 0.875rem', background: 'rgba(239,68,68,0.1)', fontWeight: 600, fontSize: '0.85rem' }}>
+                <TriangleAlert size={15} color="#ef4444" aria-hidden="true" />
+                {troubled.length} camera{troubled.length !== 1 ? 's' : ''} need{troubled.length === 1 ? 's' : ''} attention
+              </div>
+              <div>
+                {troubled.map(c => (
+                  <div
+                    key={c.id}
+                    style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', padding: '0.55rem 0.875rem', borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}
+                  >
+                    <Dot color={CAMERA_STATE[c.state].color} />
+                    <strong style={{ minWidth: 140 }}>{cameraName(c)}</strong>
+                    <span style={MUTED}>{c.reasons.join(' · ')}</span>
+                    <span style={{ marginLeft: 'auto', ...MUTED }}>{agoLabel(c.lastSeen)}</span>
                   </div>
-                  <div>
-                    {troubled.map(c => (
-                      <div
-                        key={c.id}
-                        style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', padding: '0.55rem 0.875rem', borderTop: '1px solid var(--border)', fontSize: '0.82rem' }}
-                      >
-                        <Dot color={CAMERA_STATE[c.state].color} />
-                        <strong style={{ minWidth: 140 }}>{cameraName(c)}</strong>
-                        <span style={MUTED}>{c.reasons.join(' · ')}</span>
-                        <span style={{ marginLeft: 'auto', ...MUTED }}>{agoLabel(c.lastSeen)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </>
+                ))}
+              </div>
+            </div>
           )}
 
           {/* Map, or why there is none */}
