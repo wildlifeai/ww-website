@@ -99,7 +99,7 @@ def _media(media_id, deployment, created, deleted_at=None):
     return {
         "id": media_id,
         "deployment_id": deployment,
-        "file_path": "gdrive://x",
+        "file_path": "s3://ww-test-media/x",
         "timestamp": created,
         "deleted_at": deleted_at,
         "created_at": created,

@@ -19,7 +19,7 @@ from app.domain.media_resolver import MediaRef
 
 
 def _row(mid: str, ts):
-    return {"id": mid, "file_path": f"gdrive://{mid}", "timestamp": ts}
+    return {"id": mid, "file_path": f"s3://ww-test-media/{mid}", "timestamp": ts}
 
 
 def test_group_bursts_splits_on_time_gap():
@@ -60,8 +60,8 @@ async def test_generate_motion_roi_crops_writes_for_moving_frames(monkeypatch):
         {**_row("b", "2026-06-15T10:00:02Z"), "deployment_id": "dep1"},
     ]
     payloads = {
-        "gdrive://a": _frame_bytes(square=(120, 90, 160, 130)),
-        "gdrive://b": _frame_bytes(square=(150, 95, 190, 135)),
+        "s3://ww-test-media/a": _frame_bytes(square=(120, 90, 160, 130)),
+        "s3://ww-test-media/b": _frame_bytes(square=(150, 95, 190, 135)),
     }
     rows_read = []
 
@@ -91,8 +91,8 @@ async def test_generate_motion_roi_crops_writes_for_moving_frames(monkeypatch):
 async def test_generate_motion_roi_crops_skips_existing_crops(monkeypatch):
     rows = [_row("a", "2026-06-15T10:00:00Z"), _row("b", "2026-06-15T10:00:02Z")]
     payloads = {
-        "gdrive://a": _frame_bytes(square=(120, 90, 160, 130)),
-        "gdrive://b": _frame_bytes(square=(150, 95, 190, 135)),
+        "s3://ww-test-media/a": _frame_bytes(square=(120, 90, 160, 130)),
+        "s3://ww-test-media/b": _frame_bytes(square=(150, 95, 190, 135)),
     }
 
     async def fake_resolve(file_path, size="full", media=None):
@@ -160,7 +160,7 @@ def _obs_svc(media_row, obs_rows, crop_updates):
 
 async def test_generate_observation_crops_one_per_box(monkeypatch):
     """Every AI animal detection gets its own crop_url; hero = highest confidence."""
-    media_row = {"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"}
+    media_row = {"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"}
     obs_rows = [  # already confidence-desc ordered (mirrors the .order() query)
         {"id": "o-hi", "bbox_x": 0.5, "bbox_y": 0.5, "bbox_w": 0.2, "bbox_h": 0.2, "confidence": 0.9},
         {"id": "o-lo", "bbox_x": 0.1, "bbox_y": 0.1, "bbox_w": 0.2, "bbox_h": 0.2, "confidence": 0.4},
@@ -200,7 +200,7 @@ async def test_generate_observation_crops_one_per_box(monkeypatch):
 
 
 async def test_generate_observation_crops_no_detections_noops(monkeypatch):
-    media_row = {"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"}
+    media_row = {"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"}
     crop_updates: dict[str, str] = {}
     upserts: list[dict] = []
 
@@ -255,7 +255,7 @@ def _prep_fakes(monkeypatch, upload_results):
 async def test_prepare_retries_a_failed_upload(monkeypatch):
     calls, upserts = _prep_fakes(monkeypatch, [None, "ok"])
 
-    patch = await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"})
+    patch = await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"})
 
     assert calls["upload"] == 2
     assert patch["thumbnail_url"] == "cdn/thumbnails/dep1/m1.jpg"
@@ -267,7 +267,7 @@ async def test_prepare_gives_up_after_the_last_attempt(monkeypatch):
     calls, upserts = _prep_fakes(monkeypatch, [None, None, None])
 
     try:
-        await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"})
+        await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"})
         raise AssertionError("expected RenditionUploadError")
     except media_registry.RenditionUploadError:
         pass
@@ -279,7 +279,7 @@ async def test_prepare_does_not_retry_a_permission_error(monkeypatch):
     calls, _ = _prep_fakes(monkeypatch, [_Refused("permission denied for table media_assets")])
 
     try:
-        await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"})
+        await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"})
         raise AssertionError("expected the permission error")
     except _Refused:
         pass
@@ -358,9 +358,9 @@ def _media_svc(rows):
 
 async def test_backfill_pages_and_only_touches_missing_thumbnails(monkeypatch):
     rows = [
-        {"id": "a", "deployment_id": "dep1", "file_path": "gdrive://a", "media_assets": {"thumbnail_url": "cdn/a"}},
-        {"id": "b", "deployment_id": "dep1", "file_path": "gdrive://b", "media_assets": None},
-        {"id": "c", "deployment_id": "dep1", "file_path": "gdrive://c", "media_assets": []},
+        {"id": "a", "deployment_id": "dep1", "file_path": "s3://ww-test-media/a", "media_assets": {"thumbnail_url": "cdn/a"}},
+        {"id": "b", "deployment_id": "dep1", "file_path": "s3://ww-test-media/b", "media_assets": None},
+        {"id": "c", "deployment_id": "dep1", "file_path": "s3://ww-test-media/c", "media_assets": []},
     ]
     _, upserts = _prep_fakes(monkeypatch, [])
     monkeypatch.setattr("app.services.supabase_client.create_service_client", lambda: _media_svc(rows))
@@ -378,7 +378,7 @@ async def test_backfill_pages_and_only_touches_missing_thumbnails(monkeypatch):
 
 
 async def test_backfill_stops_on_a_permission_error(monkeypatch):
-    rows = [{"id": i, "deployment_id": "dep1", "file_path": f"gdrive://{i}", "media_assets": None} for i in ("a", "b", "c")]
+    rows = [{"id": i, "deployment_id": "dep1", "file_path": f"s3://ww-test-media/{i}", "media_assets": None} for i in ("a", "b", "c")]
     calls, _ = _prep_fakes(monkeypatch, [_Refused("permission denied")])
     monkeypatch.setattr("app.services.supabase_client.create_service_client", lambda: _media_svc(rows))
 

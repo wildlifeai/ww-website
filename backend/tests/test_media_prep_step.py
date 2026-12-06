@@ -20,7 +20,10 @@ class _Refused(Exception):
 
 def _media(n: int) -> list[dict]:
     # Registered oldest first, as run_pipeline fetches them.
-    return [{"id": f"m{i}", "deployment_id": DEP, "file_path": f"gdrive://{i}", "timestamp": f"2026-10-08T00:{i:02d}:00+00:00"} for i in range(n)]
+    return [
+        {"id": f"m{i}", "deployment_id": DEP, "file_path": f"s3://ww-test-media/{i}", "timestamp": f"2026-10-08T00:{i:02d}:00+00:00"}
+        for i in range(n)
+    ]
 
 
 def _fake_prepare(monkeypatch, refuse: set[str] = frozenset()):

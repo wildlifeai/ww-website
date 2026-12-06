@@ -23,7 +23,7 @@ def _media(mid, ts=None, folder="MEDIA/A", name=None, dep=DEP, exif=None):
     return {
         "id": mid,
         "deployment_id": dep,
-        "file_path": f"gdrive://{folder}/{name or mid}.jpg",
+        "file_path": f"s3://ww-test-media/{folder}/{name or mid}.jpg",
         "file_name": f"{name or mid}.jpg",
         "timestamp": ts,
         "exif_metadata": exif,
@@ -100,7 +100,7 @@ def test_media_registry_group_bursts_is_the_same_grouper():
 
 
 def test_folder_of_handles_providers_and_backslashes():
-    assert be.folder_of("gdrive://MEDIA/00000000/IMAGES.000/A0000010.JPG") == "gdrive://MEDIA/00000000/IMAGES.000"
+    assert be.folder_of("s3://ww-test-media/MEDIA/00000000/IMAGES.000/A0000010.JPG") == "s3://ww-test-media/MEDIA/00000000/IMAGES.000"
     assert be.folder_of("C:\\photos\\x\\1.jpg") == "C:/photos/x"
     assert be.folder_of(None) == ""
 
