@@ -244,6 +244,27 @@ Data/          1jIWV3OjSEnBK4Z64syHd2ugoRuXdVrK5   ← shared parent; NOT an upl
 
 ---
 
+## The monthly cost split
+
+Admin > Usage, Projects, shares each UTC month's hosting bill across projects and users by usage
+([#585](https://github.com/wildlifeai/ww-website/issues/585)): an estimate for pricing, not an
+invoice. A system admin types four amounts in NZ$ for the month, after the bills for it are in:
+
+| Line | Where the amount comes from | Shared out by |
+|---|---|---|
+| AWS S3 storage | AWS Billing and Cost Management, the month's bill for the `ww-prod` account: S3's storage charges | GB of originals held at the month's end |
+| AWS, everything else | The rest of that bill (Lambda, API Gateway, CloudFront, S3 requests and transfer, CloudWatch) | Photos uploaded in the month |
+| GPU (REANNZ) | REANNZ's charge for `wildlife04955` for the month, from its invoice or usage report | GPU seconds measured on the cluster |
+| Platform | Everything else: Supabase's two projects, the `ww-dev` AWS account, Cloudflare, fixed plans | Not split |
+
+AWS bills in US$: type the NZ$ the month cost. The GPU seconds are each results part's model
+calls, loading left out, written to `annotation_runs.gpu_seconds` at ingest
+(`backend/app/domain/gpu_usage.py`); a Slurm job's model loading and image pull are not counted,
+so they are spread by share. The S3 figure is `media_assets.file_size_bytes`, which media prep
+writes for every photo whose thumbnails it makes.
+
+---
+
 ## Periodic review checklist
 
 Run quarterly (or before a cost review):

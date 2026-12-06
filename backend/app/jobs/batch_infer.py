@@ -22,7 +22,10 @@ is held, leaves the lease to expire; the reaper requeues the jobs.
 
 Per photo the job records the SpeciesNet prediction, a BioCLIP label for every crop the
 pipeline will make (the boxes ``build_speciesnet_observations`` keeps, or the whole frame
-where there is none) and, for an embed lease, the DINOv3 vector of the hero crop.
+where there is none) and, for an embed lease, the DINOv3 vector of the hero crop. Each part's
+header carries ``gpu_seconds``, the time of its model calls with the models already loaded
+(:func:`load_models`), which ingest writes to ``annotation_runs`` for the cost split (#585,
+``domain/gpu_usage.py``).
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import argparse
 import asyncio
 import os
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -65,7 +69,16 @@ def default_models() -> Models:
     from app.services.dinov3 import DinoV3Service
     from app.services.speciesnet_service import get_speciesnet_service
 
-    return Models(speciesnet=get_speciesnet_service, bioclip=get_bioclip_service, dinov3=lambda name: DinoV3Service(name))
+    # One DINOv3 service per model for the whole job, as SpeciesNet's and BioCLIP's are per
+    # process: a new one per part loaded the weights again for every part, inside its timing.
+    dinov3: dict[Optional[str], Any] = {}
+
+    def dinov3_of(name: Optional[str]) -> Any:
+        if name not in dinov3:
+            dinov3[name] = DinoV3Service(name)
+        return dinov3[name]
+
+    return Models(speciesnet=get_speciesnet_service, bioclip=get_bioclip_service, dinov3=dinov3_of)
 
 
 # ── the API ──────────────────────────────────────────────────────────
@@ -287,9 +300,27 @@ async def infer_embed(fetched: list[dict], job: dict, models: Models) -> list[di
     return [{"media_id": f["media_id"], "deployment_id": f.get("deployment_id"), "dinov3": v} for f, v in zip(fetched, vectors)]
 
 
-def part_header(lease_id: str, job: dict, part: int) -> dict:
+async def load_models(job: dict, models: Models) -> None:
+    """Load the models ``job`` uses before its part is timed, so the part's ``gpu_seconds`` leave
+    loading out (#585). A service without a ``load`` method (the tests' fakes) loads on its first call."""
+    flags, config = job.get("models") or {}, job.get("config") or {}
+    if job.get("kind") == "embed":
+        services: list[tuple[Any, tuple]] = [(models.dinov3(flags.get("dinov3")), ())]
+    else:
+        services = []
+        if flags.get("speciesnet"):
+            services.append((models.speciesnet(), ()))
+        if flags.get("bioclip"):
+            services.append((models.bioclip(), (config.get("bioclip_labels") or None,)))
+    for service, args in services:
+        load = getattr(service, "load", None)
+        if callable(load):
+            await asyncio.to_thread(load, *args)
+
+
+def part_header(lease_id: str, job: dict, part: int, gpu_seconds: Optional[float] = None) -> dict:
     config, flags = job.get("config") or {}, job.get("models") or {}
-    return {
+    header = {
         "lease_id": lease_id,
         "job_id": job["job_id"],
         "part": part,
@@ -300,6 +331,9 @@ def part_header(lease_id: str, job: dict, part: int) -> dict:
         "bioclip_rank": config.get("bioclip_rank"),
         "embedding_model": flags.get("dinov3"),
     }
+    if gpu_seconds is not None:
+        header["gpu_seconds"] = round(gpu_seconds, 3)
+    return header
 
 
 # ── a lease ──────────────────────────────────────────────────────────
@@ -370,18 +404,31 @@ async def run_job(
         # A paged part can be shorter than part_size: the API ends it between two bursts (#531).
         start += len(chunk)
         fetched, failed = await download(api, chunk, work)
+        if fetched:
+            await load_models(job, models)
+        # The part's model time, loading left out: what the GPU line of the bill is split by (#585).
+        started = time.monotonic()
         records = await (infer_embed(fetched, job, models) if job.get("kind") == "embed" else infer_annotate(fetched, job, models, work))
+        gpu_seconds = time.monotonic() - started if fetched else 0.0
         failed_media.extend(f["media_id"] for f in failed)
         parts += 1
         from app.services.inference_cache import encode_part
 
-        data = encode_part(part_header(lease_id, job, parts), records + failed)
+        data = encode_part(part_header(lease_id, job, parts, gpu_seconds), records + failed)
         await upload_part(api, lease_id, job["job_id"], parts, data, asking)
         progress.done += len(chunk)
         for f in fetched:
             for p in work.glob(f"{f['media_id']}*"):
                 p.unlink(missing_ok=True)
-        logger.info("batch_part_uploaded", lease_id=lease_id, job_id=job["job_id"], part=parts, photos=len(chunk), failed=len(failed))
+        logger.info(
+            "batch_part_uploaded",
+            lease_id=lease_id,
+            job_id=job["job_id"],
+            part=parts,
+            photos=len(chunk),
+            failed=len(failed),
+            gpu_seconds=round(gpu_seconds, 3),
+        )
     return {"job_id": job["job_id"], "parts_total": parts, "failed_media": failed_media}
 
 

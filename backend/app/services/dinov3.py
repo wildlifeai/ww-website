@@ -104,6 +104,10 @@ class DinoV3Service:
             self._model.eval()
         return self._model, self._processor
 
+    def load(self) -> None:
+        """Load the model now, so a timed call does not (``jobs/batch_infer.py``). Blocking."""
+        self._load()
+
     def _embed_sync(self, images: list[bytes]) -> list[list[float]]:
         import torch
         from PIL import Image

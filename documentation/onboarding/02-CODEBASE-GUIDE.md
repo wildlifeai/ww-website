@@ -97,8 +97,8 @@ password) or uses Forgot password.
 | `/intelligence/:id` | `DatasetHealthPage` | Dataset health + QA agreement (per project), behind `FF_INTELLIGENCE_ENABLED`. Links to a flagged page show only when `useFeatureEnabled` says the feature answers |
 | `/processing` | `ProcessingHistoryPage` | Upload & pipeline job history, filtered by status in the read, 50 at a time ("Load more"), without the sign-in iNaturalist sync; `?job=<id>` opens that job's row |
 | `/notifications` | `NotificationsPage` | Notification inbox, read **direct from Supabase** via `useNotifications` (there is no `/api/notifications` router), filtered in the query and paged with "Load more"; the unread count (a server-side count) drives the nav badge. Delivery/email config (`EMAIL_PROVIDER`, `RESEND_API_KEY`, …): [deployment-guide](../resources/deployment-guide.md#full-pipeline-config-checklist-per-subsystem) |
-| `/settings` | `SettingsPage` | Projects (a row opens its settings in a slide-over; ticked rows archive or unarchive, #657), the account (change password) and integrations (iNaturalist, organisation API keys) |
-| `/admin/usage` | `AdminUsagePage` | Per-user usage limits (platform admin) |
+| `/settings` | `SettingsPage` | Projects (a row opens its settings in a slide-over, with a Usage tab for project admins, #585; ticked rows archive or unarchive, #657), the account (change password) and integrations (iNaturalist, organisation API keys) |
+| `/admin/usage` | `AdminUsagePage` | Usage (platform admin): Projects, a UTC month's hosting bill shared out by project and user (`components/admin/ProjectUsageView`, `lib/projectUsage`, #585); Users, per-user totals and soft limits |
 | `/admin/devices` | `AdminDevicesPage` | Every device with its latest deployment and that project's organisation; the platform admin sets or corrects a camera's LoRaWAN DevEUI there (`lib/deviceEui.ts`, #525) |
 
 **Redirects / legacy**: `/results` → `/insights`, `/other` → `/toolkit`, `/my-data` → `/insights`,
@@ -153,7 +153,7 @@ label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp`
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
 `intelligence`, `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
 `public_api`, `gbf_report` + `gbif_dataset` (the GBF report and a project's GBIF dataset),
-`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits), `rendition_move` (the move of the
+`batch_lease` (the REANNZ batch's leases), `gpu_usage` (a part's GPU seconds on `annotation_runs`, #585), `zip_limits` (ZIP input limits), `rendition_move` (the move of the
 renditions from Supabase Storage to S3).
 
 **The AWS path** (behind settings whose defaults are local: a directory, in-process jobs;

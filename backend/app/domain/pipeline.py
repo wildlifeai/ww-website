@@ -25,6 +25,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 import structlog
 
+from app.domain.gpu_usage import insert_run
 from app.schemas.pipeline import (
     PipelineRunResult,
     PipelineStepResult,
@@ -1889,6 +1890,8 @@ async def run_pipeline(
     on_start: Optional[Callable[[], Awaitable[None]]] = None,
     wait: bool = True,
     resume: bool = False,
+    gpu_seconds: Optional[float] = None,
+    annotation_run_id: Optional[str] = None,
 ) -> PipelineRunResult:
     """Execute a sequence of pipeline steps on a deployment.
 
@@ -1911,6 +1914,10 @@ async def run_pipeline(
             ``PipelineBusyError`` at once.
         resume: Finish ``media_ids`` for a run whose earlier try stopped part way: only the
             human-verdict guard applies (:func:`fetch_pipeline_media`).
+        gpu_seconds: The cluster's GPU time for these photos, recorded on the run's
+            ``annotation_runs`` row (#585, ``domain/gpu_usage.py``); None off the cluster.
+        annotation_run_id: The row's id, given by ingest so a part ingested twice records one
+            row; a new one when None.
 
     The lock (``services.locks.exclusive``) spans every process that shares the database; its
     docstring has the exact guarantee.
@@ -1935,7 +1942,19 @@ async def run_pipeline(
             if on_start is not None:
                 await on_start()
             return await _run_pipeline_held(
-                deployment_id, steps, confidence_threshold, config, user_id, only_unannotated, force, media_ids, on_step, on_progress, resume
+                deployment_id,
+                steps,
+                confidence_threshold,
+                config,
+                user_id,
+                only_unannotated,
+                force,
+                media_ids,
+                on_step,
+                on_progress,
+                resume,
+                gpu_seconds,
+                annotation_run_id,
             )
     except LockBusy as exc:
         raise PipelineBusyError(deployment_id) from exc
@@ -1953,6 +1972,8 @@ async def _run_pipeline_held(
     on_step: Optional[Callable[[str, int, int], Awaitable[None]]],
     on_progress: Optional[Callable[[str, int, int], Awaitable[None]]],
     resume: bool = False,
+    gpu_seconds: Optional[float] = None,
+    annotation_run_id: Optional[str] = None,
 ) -> PipelineRunResult:
     """The body of :func:`run_pipeline`, run while it holds the deployment."""
     overall_start = time.monotonic()
@@ -2018,30 +2039,30 @@ async def _run_pipeline_held(
     # resolved from the steps via CLOUD_MODEL_IDS, whose rows are seeded in ww-backend
     # supabase/seeds/dev/data.sql. The try/except is a safety net for envs missing
     # those rows (or any other transient write failure).
-    annotation_run_id = str(uuid.uuid4())
+    annotation_run_id = annotation_run_id or str(uuid.uuid4())
     run_model_id = _resolve_run_model_id(steps)
-
-    def _record_run():
-        svc.table("annotation_runs").insert(
-            {
-                "id": annotation_run_id,
-                "deployment_id": deployment_id,
-                "run_type": "ai_inference",
-                "model_id": run_model_id,
-                "config": {
-                    "steps": [s.value for s in steps],
-                    "confidence_threshold": confidence_threshold,
-                    **config,
-                },
-                "observation_count": total_observations,
-                "started_at": run_started_at.isoformat(),
-                "completed_at": datetime.now(timezone.utc).isoformat(),
-                "created_by": user_id,
-            }
-        ).execute()
+    run_row: dict[str, Any] = {
+        "id": annotation_run_id,
+        "deployment_id": deployment_id,
+        "run_type": "ai_inference",
+        "model_id": run_model_id,
+        "config": {
+            "steps": [s.value for s in steps],
+            "confidence_threshold": confidence_threshold,
+            **config,
+        },
+        "observation_count": total_observations,
+        "started_at": run_started_at.isoformat(),
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+        "created_by": user_id,
+    }
+    if gpu_seconds is not None:
+        run_row["gpu_seconds"] = gpu_seconds
 
     try:
-        await asyncio.to_thread(_record_run)
+        if await asyncio.to_thread(insert_run, svc, run_row) == "exists":
+            # A try of the same results part recorded it already (domain/gpu_usage.run_id).
+            logger.info("annotation_run_already_recorded", deployment_id=deployment_id, annotation_run_id=annotation_run_id)
     except Exception as exc:  # noqa: BLE001 — provenance is non-critical
         logger.warning(
             "annotation_run_record_failed",
