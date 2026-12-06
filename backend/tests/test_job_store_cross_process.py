@@ -11,7 +11,7 @@ must eventually be failed by the reaper.
 import json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from postgrest import CountMethod, ReturnMethod
@@ -179,6 +179,52 @@ async def test_reap_stale_jobs(monkeypatch):
     assert failed_ids == ["stale"]
     # The reaped job's memory copy is consistent too.
     assert json.loads(store._memory_store["job:stale"])["status"] == "failed"
+
+
+async def test_the_reaper_keeps_a_job_whose_own_next_call_waits_for_an_instance(monkeypatch):
+    """A rendition move or a GPS rewrite queues its next call itself, and an event waited 6,141 s
+    for a ``cpu`` instance on dev: the job is kept until that event is over, then the 60-minute
+    rule applies, as it does once the call has written and to a job with no record (#730)."""
+    from app.jobs.ingest import event_over_after
+
+    now = datetime.now(timezone.utc)
+    over = event_over_after().total_seconds() / 60
+
+    def ago(minutes: float) -> str:
+        return (now - timedelta(minutes=minutes)).isoformat()
+
+    def row(kind: str, updated: str, queued: str | None = None) -> dict:
+        jd = {"kind": kind, "status": "processing", "updated_at": updated}
+        if queued:
+            jd["next_call_queued_at"] = queued
+        return {"job_data": jd}
+
+    rows = {
+        "move-waiting": row("rendition_move", ago(90), ago(90)),
+        "gps-waiting": row("gps_rewrite", ago(90), ago(90)),
+        "move-event-over": row("rendition_move", ago(over + 1), ago(over + 1)),
+        "move-call-ran": row("rendition_move", ago(70), ago(80)),  # the call started, wrote, and stopped
+        "move-no-record": row("rendition_move", ago(90)),  # queued by the code before #730
+    }
+    recorded: list = []
+    monkeypatch.setattr(store, "create_service_client", lambda: _db_client(rows, recorded))
+
+    assert await store.reap_stale_jobs(max_age_minutes=60) == 3
+    failed = sorted(rid for (_, rid, payload) in recorded if payload.get("status") == "failed")
+    assert failed == ["move-call-ran", "move-event-over", "move-no-record"]
+
+
+async def test_the_write_before_a_queued_next_call_records_it_at_its_own_time(monkeypatch):
+    monkeypatch.setattr(store, "_sync_to_supabase", AsyncMock())
+    store._memory_store["job:j"] = json.dumps({"job_id": "j", "status": "processing"})
+
+    await store.update_job("j", message="5 rows so far")
+    assert "next_call_queued_at" not in json.loads(store._memory_store["job:j"])
+
+    await store.update_job("j", message="7 rows so far", next_call_queued=True)
+    jd = json.loads(store._memory_store["job:j"])
+    assert jd["next_call_queued_at"] == jd["updated_at"]
+    assert store.next_call_reap_decision(jd, jd["updated_at"]) == "keep"
 
 
 # ── Deleting finished jobs (#486) ─────────────────────────────────────────────

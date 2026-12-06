@@ -338,6 +338,7 @@ def jobs(monkeypatch):
 
     async def enqueue_job(name, *args, **kwargs):
         assert name == "move_renditions_job"
+        assert state[args[0]].pop("next_call_queued", False)  # the write before it recorded it for the reaper (#730)
         queued.append((args, kwargs))
         return "lambda"
 

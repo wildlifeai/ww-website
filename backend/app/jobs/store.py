@@ -254,6 +254,10 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
     stopped (#531): the job is kept while a part's ingest runs, waits or has tries left, and
     failed with its own message once a part is out of them. With every part in, it finalises an
     annotate job no finalise closed.
+
+    A job that queued its own next call, and recorded it (``update_job(next_call_queued=True)``),
+    is kept while that event may still wait for a ``cpu`` instance: :func:`next_call_reap_decision`
+    (#730).
     """
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)).isoformat()
     stalled_message = "❌ Failed: the job stalled and was cleaned up automatically."
@@ -274,6 +278,8 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
     async def _decide(row: dict, jd: dict, last: str) -> tuple[Optional[str], str, str]:
         """``(action, reason, message)``; a job waiting for, or leased to, the REANNZ batch has its own clock."""
         action, reason = await asyncio.to_thread(batch_reap_decision, row.get("status") or jd.get("status") or "", jd)
+        if action is None:
+            action = next_call_reap_decision(jd, last)
         if action is None and jd.get("kind") == "gemini_followup":
             # A call parked on its deployment is kept, and sent once no run holds it; a queued one is
             # kept while its event may still wait for an instance (#721).
@@ -366,6 +372,27 @@ async def delete_finished_jobs(older_than_days: int = FINISHED_JOB_RETENTION_DAY
     if deleted:
         logger.info("finished_jobs_deleted", count=deleted, older_than_days=older_than_days)
     return deleted
+
+
+def next_call_reap_decision(jd: dict, last: str, now: Optional[datetime] = None) -> Optional[str]:
+    """``keep`` while a job's own next call may still wait for a ``cpu`` instance, else None (the
+    60-minute rule).
+
+    ``move_renditions_job`` and ``rewrite_gps_job`` queue their next call at the end of one, and
+    the event can wait over an hour for an instance (6,141 s on dev, 1 Dec 2026), while nothing
+    writes to the job. The write before the queue records it, ``next_call_queued_at``, at its own
+    ``updated_at``. The job is kept while that is still its last write, so the call has not
+    started, and less than ``jobs/ingest.event_over_after`` ago, the age the queue keeps an event
+    plus the Timeout and the lock's TTL. Once the call writes, or its event is over, the 60-minute
+    rule applies; a job with no record (one queued before #730) meets it as before.
+    """
+    queued_at = jd.get("next_call_queued_at") or ""
+    if not queued_at or (last and queued_at < last):
+        return None
+    from app.jobs.ingest import event_over_after  # noqa: PLC0415 - ingest imports this module
+
+    now = now or datetime.now(timezone.utc)
+    return "keep" if queued_at >= (now - event_over_after()).isoformat() else None
 
 
 def batch_lease_name(lease_id: str) -> str:
@@ -881,7 +908,11 @@ async def update_job(
     message: Optional[str] = None,
     current_phase: Optional[ProgressPhase] = None,
     result: Optional[dict] = None,
+    next_call_queued: bool = False,
 ) -> None:
+    """Write the given fields and refresh ``updated_at``. ``next_call_queued`` records, as
+    ``next_call_queued_at``, that the job queues its own next call right after this write, so the
+    reaper keeps it while that call waits for an instance (:func:`next_call_reap_decision`)."""
     raw = await _get_raw(job_id)
     if not raw:
         logger.warning("update_job_not_found", job_id=job_id)
@@ -904,6 +935,8 @@ async def update_job(
         data["result"] = result
 
     data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if next_call_queued:
+        data["next_call_queued_at"] = data["updated_at"]
     _memory_store[f"job:{job_id}"] = json.dumps(data)
 
     if data.get("status") in _TERMINAL_STATUSES:

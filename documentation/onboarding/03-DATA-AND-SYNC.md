@@ -181,7 +181,9 @@ create_job() → queued → processing → completed
 - **Persistence**: in-memory dict (fast path) + async sync to the Supabase `api_jobs` table (durable).
 - **Stale jobs**: a `queued` or `processing` job with no update for an hour is marked `failed` by
   `reap_stale_jobs` (`jobs/store.py`), every 15 minutes from the API off Lambda and from the scheduled
-  tick on Lambda. A job waiting for the REANNZ batch keeps its own limits. Nothing is failed at boot.
+  tick on Lambda. A job waiting for the REANNZ batch keeps its own limits, and so does one whose own
+  next call waits for a `cpu` instance (`next_call_reap_decision`,
+  [#730](https://github.com/wildlifeai/ww-website/issues/730)). Nothing is failed at boot.
 - **Finished jobs**: the same run deletes a `completed`, `completed_with_errors` or `failed` job once
   its `updated_at` is `FINISHED_JOB_RETENTION_DAYS` old (`delete_finished_jobs`, `jobs/store.py`), so
   Processing history goes back that far. The retention is ww-backend's contract

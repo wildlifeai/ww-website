@@ -7,9 +7,10 @@ Started by hand: on AWS as a ``cpu`` function event,
 ``project_id``, which makes the job's ``api_jobs`` row; how to run it and check it: the migration
 report's "Running the rendition move". Each call works for at most :data:`BATCH_SECONDS`
 (``domain/rendition_move.run``) and then queues itself again through ``enqueue_job`` with where
-it stopped and its counts so far, so every call ends well inside Lambda's 15 minutes. A call that
-finds its job already finished (failed by the reaper, say) does nothing, so a late event cannot
-bring the job back.
+it stopped and its counts so far, so every call ends well inside Lambda's 15 minutes. The write
+before the queue records it, so the reaper keeps the job while the next call waits for an instance
+(``store.next_call_reap_decision``, #730). A call that finds its job already finished (failed by
+the reaper, say) does nothing, so a late event cannot bring the job back.
 
 ``dry_run`` is true unless the event says ``false``: a dry run reads S3 and the sizes in Supabase,
 and writes nothing but its log lines and its job. ``reverse`` points the URLs back at Supabase.
@@ -95,7 +96,7 @@ async def move_renditions_job(
         await update_job(job_id, status=JobStatus.FAILED, error=f"{batch.halted}. Run it again to carry on.", message=message, result=totals)
         return
     if batch.cursor:
-        await update_job(job_id, message=f"{message} so far", result=totals)
+        await update_job(job_id, message=f"{message} so far", result=totals, next_call_queued=True)
         from app.jobs.dispatch import enqueue_job
 
         try:
