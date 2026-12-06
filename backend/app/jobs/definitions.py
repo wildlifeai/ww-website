@@ -721,6 +721,7 @@ async def auto_annotate_deployments(
     """
     from app.domain.pipeline import run_pipeline
     from app.jobs.pipeline_run import AnnotateRun
+    from app.schemas.pipeline import PipelineStepType
 
     run = AnnotateRun.of(pipeline)
     steps = run.steps
@@ -802,6 +803,12 @@ async def auto_annotate_deployments(
                     **run.run_kwargs(),
                 )
                 await emit_detection_notifications(dep_id)
+                # A species for the photos only Gemini's box or the motion ROI localised, which
+                # no classifier step saw (#165); on AWS the embed job's finalise does this.
+                if PipelineStepType.BIOCLIP in steps:
+                    from app.domain.crop_recovery import recover_species
+
+                    await recover_species(dep_id)
                 # Chain DINOv3 embedding + clustering so "Group by Cluster" has data
                 # without a manual per-deployment trigger. Needs the animal crops the
                 # pipeline just wrote (ANIMAL_CROP step). Best-effort + gated.
@@ -1049,14 +1056,19 @@ async def reprocess_all_job(job_id: str, model_name: str | None = None):
 
 
 async def embed_deployments_job(job_id: str, deployment_ids: list[str], model_name: str | None = None):
-    """Embed and cluster several deployments' crops: the clustering that follows an annotate batch."""
+    """Embed and cluster several deployments' crops: the clustering that follows an annotate batch.
+
+    First, a species for each deployment's photos only Gemini's box or the motion ROI localised
+    (#165): on AWS from the labels the embed lease computed for them, best-effort."""
     logger.info("job_start", job_type="embed_deployments", job_id=job_id, deployments=len(deployment_ids))
     await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05, message="Starting embedding…")
     try:
+        from app.domain.crop_recovery import recover_species
         from app.domain.wildlife_brain import embed_and_cluster_deployment
 
         images = clusters = 0
         for n, deployment_id in enumerate(deployment_ids):
+            await recover_species(deployment_id)
             result = await embed_and_cluster_deployment(deployment_id, model_name=model_name)
             images += int(result.get("image_count") or 0)
             clusters += int(result.get("clusters") or 0)

@@ -10,7 +10,8 @@ three service getters (``get_speciesnet_service``, ``get_bioclip_service``,
 unchanged and write the same rows the in-process path would.
 
 Keys: a SpeciesNet prediction by media id (the step names each temp file ``<media_id>.jpg``),
-a BioCLIP label by ``(media_id, bbox)`` (``bbox`` None for the whole frame) and a DINOv3 vector
+a BioCLIP label by ``(media_id, bbox)`` (``bbox`` None for the whole frame, or in an embed part
+the hero crop the lease marked ``classify``, ``domain/crop_recovery.py``) and a DINOv3 vector
 by media id (the hero crop the website stored). A miss is counted, never invented.
 
 No database, no torch: this module is imported by the API image and the GPU image alike.

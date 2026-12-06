@@ -83,7 +83,7 @@ async def test_generate_motion_roi_crops_writes_for_moving_frames(monkeypatch):
 
     created = await generate_motion_roi_crops("dep1", rows, burst_gap_seconds=10.0)
 
-    assert created == len(upserts) >= 1
+    assert len(created) == len(upserts) >= 1
     assert all(u["animal_crop_url"].startswith("cdn/crops/dep1/") for u in upserts)
     assert rows_read == [MediaRef("a", "dep1"), MediaRef("b", "dep1")]  # each frame read as part of its row
 
@@ -112,7 +112,7 @@ async def test_generate_motion_roi_crops_skips_existing_crops(monkeypatch):
 
     # Both frames already have a detection crop → nothing written.
     created = await generate_motion_roi_crops("dep1", rows, skip_media_ids={"a", "b"})
-    assert created == 0
+    assert created == []
     assert upserts == []
 
 
@@ -123,7 +123,7 @@ def test_generate_motion_roi_crops_singleton_burst_noops():
     # Exercised indirectly: with <2 frames the function returns 0 without any I/O.
     import asyncio
 
-    assert asyncio.run(generate_motion_roi_crops("dep1", rows)) == 0
+    assert asyncio.run(generate_motion_roi_crops("dep1", rows)) == []
 
 
 def _obs_svc(media_row, obs_rows, crop_updates):

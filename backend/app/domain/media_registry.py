@@ -277,13 +277,13 @@ async def generate_motion_roi_crops(
     *,
     skip_media_ids: Optional[set[str]] = None,
     burst_gap_seconds: float = 10.0,
-) -> int:
+) -> list[str]:
     """SpeciesNet-free fallback crop: localise the moving subject per burst via frame differencing.
 
     Groups ``media_rows`` (already timestamp-ordered) into bursts, computes a per-frame motion
     ROI (pure numpy + Pillow, no ML), and writes ``animal_crop_url`` for frames that don't already
     have a detection-based crop — so DINOv3 still receives an animal region when SpeciesNet is
-    unavailable. Returns the number of crops created.
+    unavailable. Returns the ids of the photos it cropped.
 
     Only image media participate; frames in ``skip_media_ids`` keep their place in the sequence
     (they still inform the differencing) but are never overwritten.
@@ -298,7 +298,7 @@ async def generate_motion_roi_crops(
     from app.services.storage import upload_rendition
 
     skip = skip_media_ids or set()
-    crops_created = 0
+    cropped: list[str] = []
 
     for burst in group_bursts(media_rows, burst_gap_seconds):
         if len(burst) < 2:
@@ -335,13 +335,13 @@ async def generate_motion_roi_crops(
                 crop = await asyncio.to_thread(imgproc.crop_bbox, data, norm, 0.0)
                 crop_url = await upload_rendition(f"crops/{deployment_id}/{m['id']}.jpg", crop)
                 await _upsert_media_assets({"media_id": m["id"], "animal_crop_url": crop_url})
-                crops_created += 1
+                cropped.append(m["id"])
             except Exception as exc:  # noqa: BLE001
                 logger.warning("motion_roi_crop_error", media_id=m.get("id"), error=str(exc))
 
-    if crops_created:
-        logger.info("motion_roi_fallback_crops", deployment_id=deployment_id, crops_created=crops_created)
-    return crops_created
+    if cropped:
+        logger.info("motion_roi_fallback_crops", deployment_id=deployment_id, crops_created=len(cropped))
+    return cropped
 
 
 async def backfill_thumbnails(
