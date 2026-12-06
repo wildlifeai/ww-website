@@ -14,14 +14,13 @@ name: Update demo sample data
 #   secret  SUPABASE_URL
 #   secret  SUPABASE_SERVICE_ROLE_KEY
 #   var     DEMO_PROJECT_ID            (optional; defaults to the dev seed project)
-#   secret  AWS_DEPLOY_ROLE_ARN, var AWS_REGION   (deploy-aws.yml's; optional, see below)
+#   secret  AWS_DEPLOY_ROLE_ARN, var AWS_REGION   (deploy-aws.yml's)
 #
-# Where the photos go (#688): with AWS_DEPLOY_ROLE_ARN, the job assumes the deploy role (its
-# DemoPhotos statement in infra/aws/shared.yaml may write renditions/demo/ only), reads the
-# stack's BucketName and RenditionsUrl, and the seeder writes the photos to
-# renditions/demo/<deployment>/ in the media bucket, served by the renditions distribution. It also
-# moves the photos an earlier run put in Supabase Storage. Without the role, or before the stack has
-# its distribution, the photos go to Supabase Storage's media-renditions bucket as before.
+# Where the photos go (#688): the job assumes the deploy role (its DemoPhotos statement in
+# infra/aws/shared.yaml may write renditions/demo/ only), reads the stack's BucketName and
+# RenditionsUrl, and the seeder writes the photos to renditions/demo/<deployment>/ in the media
+# bucket, served by the renditions distribution. Without the role the job skips, as without the
+# service-role key.
 
 on:
   push:
@@ -87,8 +86,8 @@ jobs:
           URL=$(output RenditionsUrl)
           BUCKET=$(output BucketName)
           if [ -z "$URL" ] || [ "$URL" = None ] || [ -z "$BUCKET" ] || [ "$BUCKET" = None ]; then
-            echo "::warning::$STACK has no RenditionsUrl yet: the photos go to Supabase Storage this run. Run this workflow again after deploy-aws.yml has deployed #688 there."
-            exit 0
+            echo "::error::$STACK has no RenditionsUrl or BucketName output"
+            exit 1
           fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "bucket=$BUCKET" >> "$GITHUB_OUTPUT"
@@ -98,7 +97,11 @@ jobs:
       - name: Seed demo media
         run: |
           if [ -z "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" ]; then
-            echo "::warning::SUPABASE_SERVICE_ROLE_KEY not set in this environment — skipping"
+            echo "::warning::SUPABASE_SERVICE_ROLE_KEY not set in this environment, skipping"
+            exit 0
+          fi
+          if [ "${{ steps.aws.outputs.enabled }}" != true ]; then
+            echo "::warning::AWS_DEPLOY_ROLE_ARN not set in this environment, skipping: the photos go to S3 only"
             exit 0
           fi
           python scripts/seed_demo_media.py
@@ -106,6 +109,5 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           DEMO_PROJECT_ID: ${{ vars.DEMO_PROJECT_ID }}
-          # Empty without the role or the distribution: the seeder then writes to Supabase Storage.
           RENDITIONS_BASE_URL: ${{ steps.renditions.outputs.url }}
           S3_BUCKET: ${{ steps.renditions.outputs.bucket }}

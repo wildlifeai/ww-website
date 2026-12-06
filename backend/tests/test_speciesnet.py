@@ -335,12 +335,13 @@ def test_bioclip_floor_comes_from_settings_unless_the_run_overrides():
     assert bioclip_min_score({"confidence_threshold": 0.2, "bioclip_min_score": 0.3}) == 0.3
 
 
-def test_delete_superseded_ai_observations_scopes_and_cleans_crops():
+def test_delete_superseded_ai_observations_scopes_and_cleans_crops(monkeypatch):
     """Replace-on-rerun deletes only this model's machine rows for the given
     media (never human-reviewed ones) and removes their orphaned crops."""
     from unittest.mock import MagicMock
 
     from app.domain.pipeline import delete_superseded_ai_observations
+    from app.services import storage
 
     captured = {}
     table = MagicMock()
@@ -358,7 +359,7 @@ def test_delete_superseded_ai_observations_scopes_and_cleans_crops():
     svc = MagicMock()
     svc.table.return_value = table
     removed = {}
-    svc.storage.from_.return_value.remove.side_effect = lambda paths: removed.update(paths=paths)
+    monkeypatch.setattr(storage, "remove_renditions", lambda paths: removed.update(paths=paths))
 
     delete_superseded_ai_observations(svc, ["m1", "m2"], "speciesnet-v4.0.1a")
 

@@ -81,19 +81,21 @@ production's since 2026-11-29 (see the
    │  Supabase          │◀──────▶│  API Gateway HTTP API        │
    │  • Postgres + RLS  │ service│  → Lambda ww-<env>-api       │
    │  • Auth (JWT)      │  role  │    (FastAPI: EXIF, uploads)  │
-   │  • Storage:        │        │  → Lambda ww-<env>-cpu       │
-   │    media-renditions│        │    (jobs, AI results ingest) │
-   │    (public bucket) │        └──────────────────────────────┘
-   │  • api_jobs        │             │        ▲
-   │  • pgvector        │             │        │ lease work,
-   └────────────────────┘             ▼        │ send results (HTTPS)
+   │  • api_jobs        │        │  → Lambda ww-<env>-cpu       │
+   │  • pgvector        │        │    (jobs, AI results ingest) │
+   └────────────────────┘        └──────────────────────────────┘
+                                      │        ▲
+                                      │        │ lease work,
+                                      ▼        │ send results (HTTPS)
                           ┌───────────────┐ ┌──┴─────────────┐
                           │ S3 bucket     │ │ REANNZ cluster │
                           │ • upload      │ │ GPU batches:   │
                           │   buffer      │ │ SpeciesNet,    │
                           │ • originals   │ │ BioCLIP,       │
                           │ • export ZIPs │ │ DINOv3         │
-                          └───────────────┘ └────────────────┘
+                          │ • renditions  │ └────────────────┘
+                          │   (CloudFront)│
+                          └───────────────┘
 
    iNaturalist ──▶ taxa autocomplete + lineage, observation publish + community-ID sync
    TTN ──▶ ww-backend lorawan-ingest edge function ──▶ Supabase (the website only reads)
@@ -105,7 +107,7 @@ production's since 2026-11-29 (see the
 1. Browser (Cloudflare) gets a presigned POST per image from the API (`POST /api/uploads/presign`), sends the images **straight to the S3 bucket**, then calls `POST /api/exif/parse` with their keys.
 2. The API parses EXIF, matches the deployment and enqueues the upload job on the `cpu` function.
 3. The job **archives the originals in S3** (`originals/<project>/<deployment>/`, keyed by content hash) → **inserts `media` rows in Supabase** (`file_path = s3://…`) → deletes the buffered upload.
-4. Thumbnails/previews are generated and stored in the **public Supabase `media-renditions` bucket**, that's what the grid displays (originals are never on the hot path).
+4. Thumbnails/previews are generated and stored under **`renditions/` in the S3 bucket**, served by CloudFront, and that's what the grid displays (originals are never on the hot path).
 5. The **AI run** waits in `api_jobs` for the next REANNZ batch: the cluster leases the photos over HTTPS and runs SpeciesNet → crop → classify, and the `cpu` function ingests the results as `observations`; DINOv3 embeddings go to **Supabase pgvector**.
 
 The browser reads observations **directly from Supabase** (RLS-scoped by the user's JWT) and only calls the **API** for privileged/heavy work. **iNaturalist** is contacted when reviewers publish observations or look up taxa.

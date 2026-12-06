@@ -78,11 +78,10 @@ The jobs:
   deployment a 240-minute ping and takes its camera's DevEUI for the run, and puts both back as it
   found them; a run that dies first leaves them changed until the next run or reset. The upload's media rows cannot carry a tag (the backend names them),
   so they are the rows created since the run started in a deployment whose id starts with one
-  of the fixture SD card's folder names; their observations and events go with them, and so do
-  their renditions in the `media-renditions` bucket. Renditions written since
-  [#688](https://github.com/wildlifeai/ww-website/issues/688) are under `renditions/` in S3 and
-  stay, keyed by media id, so they grow by one set per run (about 10 MB), a gap left open on
-  6 Dec 2026. The originals stay in S3 too: the `dev` environment holds no AWS credential. The archive
+  of the fixture SD card's folder names; their observations and events go with them. Their
+  renditions are under `renditions/` in S3
+  ([#688](https://github.com/wildlifeai/ww-website/issues/688)) and stay, keyed by media id, so
+  they grow by one set per run (about 10 MB), a gap left open on 6 Dec 2026. The originals stay in S3 too: the `dev` environment holds no AWS credential. The archive
   does not grow with the runs: an S3 original's key is the SHA-256 of its bytes and deployment id
   (`object_store.original_key`), so a run lands on the keys the last one wrote and
   `wildlifewatcher-dev-media` holds one copy of each fixture frame under `originals/` (the card

@@ -152,8 +152,8 @@ archived originals of a corrected deployment), `photo_preprocessing`,
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
 `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
 `public_api`, `gbf_report` + `gbif_dataset` (the GBF report and a project's GBIF dataset),
-`batch_lease` (the REANNZ batch's leases), `gpu_usage` (a part's GPU seconds on `annotation_runs`, #585), `zip_limits` (ZIP input limits), `rendition_move` (the move of the
-renditions from Supabase Storage to S3), `camera_alert_emails` (the camera alerts' emails, sent from the tick,
+`batch_lease` (the REANNZ batch's leases), `gpu_usage` (a part's GPU seconds on `annotation_runs`, #585), `zip_limits` (ZIP input limits),
+`camera_alert_emails` (the camera alerts' emails, sent from the tick,
 [#488](https://github.com/wildlifeai/ww-website/issues/488)).
 
 **The AWS path** (behind settings whose defaults are local: a directory, in-process jobs;
@@ -163,8 +163,7 @@ local directory, and the archive), `services/incoming.py` (presigned uploads),
 `services/lambda_invoke.py` (jobs to the `cpu` function); `jobs/batch_infer.py` (the cluster's
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
 `jobs/upload.py` (the upload job, one function per phase), `jobs/pipeline_run.py` (*Run AI again*),
-`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`, `jobs/rendition_move.py` (`move_renditions_job`, run by hand,
-[#688](https://github.com/wildlifeai/ww-website/issues/688)), `jobs/gps_rewrite.py` (`rewrite_gps_job`, queued by the
+`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`, `jobs/gps_rewrite.py` (`rewrite_gps_job`, queued by the
 tick for a corrected deployment, [#582](https://github.com/wildlifeai/ww-website/issues/582)).
 
 ### Adding a feature (backend)

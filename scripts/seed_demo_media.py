@@ -6,34 +6,30 @@ Populate the read-only demo project with the real sample camera-trap images in
 ``test-fixtures/camera-trap``, and their labels, so the "Try the demo" account shows
 actual data (it otherwise has a project but no images).
 
-It writes each fixture image where the public renditions are and creates a ``media`` row on a
-deployment in the demo project, its ``file_path`` the image's public URL, dated from the photo's
-EXIF ``DateTimeOriginal`` as an upload dates it. Where the photos go:
-
-- **S3** (``--renditions-url`` and ``--s3-bucket``, or ``RENDITIONS_BASE_URL`` and ``S3_BUCKET``,
-  as on AWS): the key ``renditions/demo/<deployment>/<file>`` in the environment's media bucket,
-  served by the renditions CloudFront distribution at ``<RENDITIONS_BASE_URL>/demo/<deployment>/<file>``
-  (#688). A photo a run before #688 put in Supabase Storage is written to S3 and its ``file_path``
-  rewritten, so the bucket can go (ww-backend#428).
-- **Supabase Storage** otherwise (local stacks): the public ``media-renditions`` bucket, as before. Then it gives each photo the label in
-``test-fixtures/camera-trap/demo-labels.csv`` as an ``observations`` row (``source_type``
-'imported', ``classified_by`` :data:`LABELLED_BY`), as a CamtrapDP import writes a
-labelled package's rows.
+It writes each fixture image where the public renditions are, the key
+``renditions/demo/<deployment>/<file>`` in the environment's media bucket (``--s3-bucket`` or
+``S3_BUCKET``), served by the renditions CloudFront distribution at
+``<RENDITIONS_BASE_URL>/demo/<deployment>/<file>`` (``--renditions-url`` or ``RENDITIONS_BASE_URL``,
+#688), and creates a ``media`` row on a deployment in the demo project, its ``file_path`` that
+URL, dated from the photo's EXIF ``DateTimeOriginal`` as an upload dates it. Then it gives each
+photo the label in ``test-fixtures/camera-trap/demo-labels.csv`` as an ``observations`` row
+(``source_type`` 'imported', ``classified_by`` :data:`LABELLED_BY`), as a CamtrapDP import
+writes a labelled package's rows.
 
 **Idempotent**: re-running only adds images that aren't there yet, dates rows that have no
-capture time, moves a photo still on Supabase Storage to S3 (S3 only), and writes a label only
+capture time, and writes a label only
 where the photo's row is missing or no longer says what the file says. It touches no observation it did not write, so it is safe to run on
 every change to ``test-fixtures/camera-trap`` (see .github/workflows/update-demo.yml) or after a dev DB
 reset.
 
 Usage
 -----
-    SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... python scripts/seed_demo_media.py
-    # optional: --project-id <uuid> --fixtures <dir> --labels <csv> --bucket <name> --limit N
-    # S3: RENDITIONS_BASE_URL=... S3_BUCKET=... with AWS credentials (--renditions-url, --s3-bucket)
+    SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... RENDITIONS_BASE_URL=... S3_BUCKET=... \
+        python scripts/seed_demo_media.py   # with AWS credentials for the bucket
+    # optional: --project-id <uuid> --fixtures <dir> --labels <csv> --limit N
 
-Needs ``supabase`` and ``structlog`` (the EXIF parser is the backend's,
-``backend/app/domain/exif.py``), and ``boto3`` for S3. A photo that cannot be written makes
+Needs ``supabase``, ``structlog`` (the EXIF parser is the backend's,
+``backend/app/domain/exif.py``) and ``boto3``. A photo that cannot be written makes
 the run exit 1 after the rest are done.
 
 The demo account (project_viewer) sees these via deployment -> project -> role,
@@ -69,12 +65,10 @@ SEED_ADMIN_ID = "a0000000-0000-0000-0000-000000000001"
 DEMO_BLUETOOTH_ID = "demo-cam-01"
 DEFAULT_FIXTURES = Path(__file__).resolve().parent.parent / "test-fixtures" / "camera-trap"
 DEFAULT_LABELS = DEFAULT_FIXTURES / "demo-labels.csv"
-DEFAULT_BUCKET = "media-renditions"  # public Supabase Storage bucket, until ww-backend#428 removes it
 # The S3 prefix the renditions distribution serves (backend app/services/object_store.RENDITIONS_PREFIX),
 # and the Cache-Control the renditions carry there (app/services/storage.RENDITION_CACHE_CONTROL).
 RENDITIONS_PREFIX = "renditions/"
 RENDITION_CACHE_CONTROL = "max-age=3600"
-SUPABASE_PUBLIC = "/storage/v1/object/public/"
 IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
 # observations.classified_by on every label this script writes. With source_type 'imported' it
@@ -193,30 +187,8 @@ def seed_labels(svc, deployment_id: str, media: list[dict], labels: dict[str, di
     return len(inserts), kept, len(removed)
 
 
-class SupabaseStore:
-    """The public Supabase Storage bucket, where the photos went before #688 (local stacks still)."""
-
-    in_s3 = False
-
-    def __init__(self, svc, base: str, bucket: str):
-        self.svc, self.base, self.bucket = svc, base, bucket
-
-    def url(self, path: str) -> str:
-        return f"{self.base}{SUPABASE_PUBLIC}{self.bucket}/{path}"
-
-    def put(self, path: str, content: bytes) -> None:
-        """Upload the photo; one already there is fine (storage outlives a DB reset)."""
-        try:
-            self.svc.storage.from_(self.bucket).upload(path, content, file_options={"content-type": "image/jpeg"})
-        except Exception as exc:
-            if "exists" not in str(exc).lower():
-                raise
-
-
 class S3Store:
     """``renditions/`` in the environment's media bucket, public through the renditions distribution (#688)."""
-
-    in_s3 = True
 
     def __init__(self, client, bucket: str, base_url: str):
         self.client, self.bucket, self.base_url = client, bucket, base_url.rstrip("/")
@@ -235,11 +207,6 @@ class S3Store:
             ContentMD5=md5,
             CacheControl=RENDITION_CACHE_CONTROL,
         )
-
-
-def on_supabase(file_path: str, path: str) -> bool:
-    """True when ``file_path`` is the photo at ``path`` in a public Supabase Storage bucket, as runs before #688 stored it."""
-    return SUPABASE_PUBLIC in file_path and file_path.endswith(f"/{path}")
 
 
 def ensure_deployment(svc, project_id: str) -> str:
@@ -275,9 +242,8 @@ def ensure_deployment(svc, project_id: str) -> str:
 def seed(svc, store, project_id: str, images: list[Path], labels: dict[str, dict]) -> int:
     """Write and register the images on the demo deployment, date them, then label them.
 
-    Returns how many photos could not be written. A photo still on Supabase Storage is moved
-    when ``store`` is S3: written there first, so its row is rewritten only once the file is in
-    place. A row whose ``file_path`` is anything else (an upload through the site, say) is left.
+    Returns how many photos could not be written. A photo that already has a row keeps its
+    ``file_path``, whatever it is (an upload through the site, say).
     """
     deployment_id = ensure_deployment(svc, project_id)
 
@@ -286,7 +252,7 @@ def seed(svc, store, project_id: str, images: list[Path], labels: dict[str, dict
 
     have = {r["file_name"]: r for r in read_all(media_rows)}
 
-    added = present = moved = dated = failed = 0
+    added = present = dated = failed = 0
     for img in images:
         name = img.name
         content = img.read_bytes()
@@ -295,27 +261,11 @@ def seed(svc, store, project_id: str, images: list[Path], labels: dict[str, dict
         url = store.url(path)
         row = have.get(name)
         if row:
-            changes: dict[str, str] = {}
             # Rows seeded before the script dated them: Insights counts a photo per capture day.
             if taken and not row.get("timestamp"):
-                changes["timestamp"] = taken
-            current = row.get("file_path") or ""
-            moving = store.in_s3 and current != url and on_supabase(current, path)
-            if moving:
-                try:
-                    store.put(path, content)
-                    changes["file_path"] = url
-                except Exception as exc:
-                    print(f"⚠  could not move {name} to S3: {exc}")
-                    failed += 1
-            if changes:
-                svc.table("media").update(changes).eq("id", row["id"]).execute()
-            if "timestamp" in changes:
+                svc.table("media").update({"timestamp": taken}).eq("id", row["id"]).execute()
                 dated += 1
-            if "file_path" in changes:
-                moved += 1
-            elif not moving:
-                present += 1
+            present += 1
             continue
         # Any failure means the URL would be broken, so the photo gets no media row.
         try:
@@ -335,9 +285,8 @@ def seed(svc, store, project_id: str, images: list[Path], labels: dict[str, dict
         svc.table("media").insert({k: v for k, v in media.items() if v is not None}).execute()
         added += 1
 
-    where = "S3" if store.in_s3 else "Supabase Storage"
     print(
-        f"\n✅ Demo media seeded in {where}: {added} added, {moved} moved to S3, {present} already present, "
+        f"\n✅ Demo media seeded in S3: {added} added, {present} already present, "
         f"{dated} dated, {failed} failed (deployment {deployment_id})."
     )
 
@@ -355,7 +304,6 @@ def main() -> None:
     p.add_argument("--project-id", default=os.getenv("DEMO_PROJECT_ID") or DEMO_PROJECT_ID)
     p.add_argument("--fixtures", default=str(DEFAULT_FIXTURES))
     p.add_argument("--labels", default=str(DEFAULT_LABELS), help="CSV of path, observation_type, scientific_name, vernacular_name")
-    p.add_argument("--bucket", default=os.getenv("SUPABASE_MEDIA_BUCKET") or DEFAULT_BUCKET, help="Supabase Storage bucket, without S3")
     p.add_argument("--renditions-url", default=os.getenv("RENDITIONS_BASE_URL") or "", help="The stack's RenditionsUrl")
     p.add_argument("--s3-bucket", default=os.getenv("S3_BUCKET") or "", help="The stack's BucketName")
     p.add_argument("--limit", type=int, default=0, help="Cap number of images (0 = all)")
@@ -380,8 +328,8 @@ def main() -> None:
         print(f"✗  No images found under {args.fixtures}")
         sys.exit(1)
 
-    if bool(args.renditions_url) != bool(args.s3_bucket):
-        print("✗  S3 needs both the renditions URL and the bucket (RENDITIONS_BASE_URL and S3_BUCKET)")
+    if not (args.renditions_url and args.s3_bucket):
+        print("✗  The photos go to S3: set RENDITIONS_BASE_URL and S3_BUCKET (or --renditions-url and --s3-bucket)")
         sys.exit(1)
 
     base = args.supabase_url.rstrip("/")
@@ -389,17 +337,13 @@ def main() -> None:
     print(f"🔌 Connected to {args.supabase_url}")
     print(f"📁 {len(images)} fixture image(s), {len(labels)} label(s)")
 
-    if args.s3_bucket:
-        try:
-            import boto3
-        except ImportError:
-            print("Missing dependency (boto3). Install with:  pip install boto3")
-            sys.exit(1)
-        store = S3Store(boto3.client("s3"), args.s3_bucket, args.renditions_url)
-        print(f"🪣 Photos to S3, served at {store.base_url}/demo/")
-    else:
-        store = SupabaseStore(svc, base, args.bucket)
-        print(f"🪣 Photos to Supabase Storage, bucket {args.bucket}")
+    try:
+        import boto3
+    except ImportError:
+        print("Missing dependency (boto3). Install with:  pip install boto3")
+        sys.exit(1)
+    store = S3Store(boto3.client("s3"), args.s3_bucket, args.renditions_url)
+    print(f"🪣 Photos to S3, served at {store.base_url}/demo/")
 
     if seed(svc, store, args.project_id, images, labels):
         sys.exit(1)

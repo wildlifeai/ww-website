@@ -88,10 +88,9 @@ Where each runs, as of 2026-11-29:
   Nothing reads or writes Google Drive since #586.
 * Renditions (thumbnails, previews, crops) go through `services/storage.upload_rendition`, never
   straight to a bucket: to `renditions/` in `S3_BUCKET`, served by the stack's CloudFront
-  distribution, when `RENDITIONS_BASE_URL` is set (AWS, #688, and a local backend with the
-  fetched `.env`), else to the public Supabase bucket (CI, a local Supabase stack, a `.env`
-  without it) until ww-backend#428. A reader of a rendition URL accepts both forms, as
-  `batch_lease._public_rendition` does, until the rendition move has rewritten the old ones.
+  distribution at `RENDITIONS_BASE_URL` (AWS, #688, and a local backend with the fetched
+  `.env`). Without it (CI, a `.env` without it) none is written; the Supabase bucket that took
+  them before went with ww-backend#428.
 
 Rules:
 
@@ -148,7 +147,7 @@ Rules:
   `_finalize_wanted` and the holder checks again (`finalize_if_complete`, #684). Any new lock taken in a `cpu` job
   follows the same rule: `wait=False`, and a message to whoever holds it.
 * A `cpu` job that queues its own next call passes `next_call_queued=True` to the `update_job`
-  just before its `enqueue_job` (`jobs/rendition_move.py`, `jobs/gps_rewrite.py`): the event can
+  just before its `enqueue_job` (`jobs/gps_rewrite.py`): the event can
   wait over an hour for an instance, and without the record the reaper fails the job at 60
   minutes (#730).
 * On Lambda a task left running in the process (`enqueue_local_job`, `asyncio.create_task`)

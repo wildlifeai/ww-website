@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Deletes what a `full` E2E run left in the dev database and storage. The
+ * Deletes what a `full` E2E run left in the dev database. The
  * workflow runs it after every full run, pass or fail (.github/workflows/e2e.yml).
  *
  * Two kinds of leftovers, each found by a marker the run owns:
@@ -12,13 +12,10 @@
  *    so nothing the spec sends can tag them. A run's media rows are the ones
  *    created since the run started (E2E_RUN_STARTED_AT) in a deployment whose
  *    id starts with one of the fixture SD card's folder names. Full runs never
- *    overlap (the workflow's `e2e-full` concurrency group). Their observations,
- *    observation events and renditions in the `media-renditions` bucket go
- *    first. The originals stay in the S3 bucket (`s3://` on AWS dev): the run
- *    holds no AWS credential, and the archive keys an original by its content
- *    and deployment, so repeated runs reuse the same originals rather than add
- *    copies. Renditions written since #688 are in that bucket too, under
- *    `renditions/`, and stay for the same reason (e2e/README.md).
+ *    overlap (the workflow's `e2e-full` concurrency group). Their observations
+ *    and observation events go first. The originals and renditions stay in the
+ *    S3 bucket (`s3://` on AWS dev, renditions under `renditions/`): the run
+ *    holds no AWS credential (e2e/README.md).
  *
  * Refuses to touch anything but the dev Supabase project.
  *
@@ -34,8 +31,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 /** Dev project ref, from documentation/resources/cloud-infrastructure.md. Production is nuhwmubvygxyddkycmpa. */
 export const DEV_PROJECT_REF = 'qegeovogqxiouqbrxmnh'
 export const MARKER_PREFIX = 'e2e-'
-/** Rendition bucket, backend/app/config.py SUPABASE_MEDIA_BUCKET. */
-export const RENDITION_BUCKET = 'media-renditions'
 const STALE_MARKER_MS = 60 * 60 * 1000
 const MAX_RUN_AGE_MS = 6 * 60 * 60 * 1000
 const PAGE = 1000
@@ -106,12 +101,6 @@ export function isRunMedia(row, { startedAt, prefixes }) {
   if (Number.isNaN(created.getTime()) || created < startedAt) return false
   const dep = (row.deployment_id || '').toLowerCase()
   return prefixes.some((p) => dep.startsWith(p))
-}
-
-/** Rendition paths the media registry writes for one media row (backend/app/domain/media_registry.py). */
-export function renditionPaths(row) {
-  const { id, deployment_id: dep } = row
-  return [`thumbnails/${dep}/${id}.jpg`, `previews/${dep}/${id}.jpg`, `crops/${dep}/${id}.jpg`]
 }
 
 const chunks = (xs, n = CHUNK) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n))
@@ -185,22 +174,6 @@ async function main() {
   await step('observations of the media', () => del('observations', 'media_id', ids))
   await step('observations of their events', () => del('observations', 'observation_event_id', eventIds))
   await step('observation_events', () => del('observation_events', 'id', eventIds))
-  await step(`${RENDITION_BUCKET} objects`, async () => {
-    const paths = []
-    for (const m of media) {
-      paths.push(...renditionPaths(m))
-      const { data } = await sb.storage.from(RENDITION_BUCKET).list(`crops/${m.deployment_id}/${m.id}`)
-      for (const f of data || []) paths.push(`crops/${m.deployment_id}/${m.id}/${f.name}`)
-    }
-    if (dryRun || !paths.length) return paths.length
-    let n = 0
-    for (const c of chunks(paths)) {
-      const { data, error } = await sb.storage.from(RENDITION_BUCKET).remove(c)
-      if (error) throw new Error(error.message)
-      n += (data || []).length
-    }
-    return n
-  })
   await step('media (assets, embeddings, evidence cascade)', () => del('media', 'id', ids))
 
   const lines = [

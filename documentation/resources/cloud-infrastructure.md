@@ -194,9 +194,9 @@ queued and runs it too, as long as it can still run before the job's deadline ([
 
 Regions read 2026-11-28: a timing measured against the dev database overstates production's.
 
-Each holds Postgres (+ RLS, the access model), Auth (GoTrue), and Storage (the public `media-renditions`
-bucket, which holds the renditions written before [#688](https://github.com/wildlifeai/ww-website/issues/688): on AWS they go to S3 since, and the
-move rewrites the old URLs; local stacks and CI still write there until [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428) removes it). Schema is owned by [`ww-backend`](https://github.com/wildlifeai/ww-backend)
+Each holds Postgres (+ RLS, the access model), Auth (GoTrue), and Storage (the `firmware`,
+`ai-models` and `deployment-photos` buckets; renditions are in S3 since [#688](https://github.com/wildlifeai/ww-website/issues/688), and the public bucket that held them
+went with [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428)). Schema is owned by [`ww-backend`](https://github.com/wildlifeai/ww-backend)
 (`db:change` workflow). **Dev DB resets every deploy; staging/prod persists.** The chosen cloud vector
 store is **pgvector in these projects** (see deployment-guide → Vector Store).
 

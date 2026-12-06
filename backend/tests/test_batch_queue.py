@@ -1053,8 +1053,9 @@ async def test_items_page_needs_a_paged_job_of_the_lease(leased, monkeypatch, tm
 
 
 async def test_embed_leases_hand_out_public_crops_and_proxy_the_rest(monkeypatch):
+    monkeypatch.setattr(settings, "RENDITIONS_BASE_URL", "https://d111abcdef8.cloudfront.net")
     crops = [
-        {"id": "m1", "deployment_id": DEP, "crop_url": f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/public/media-renditions/c1.jpg"},
+        {"id": "m1", "deployment_id": DEP, "crop_url": "https://d111abcdef8.cloudfront.net/crops/c1.jpg"},
         {"id": "m2", "deployment_id": DEP, "crop_url": "https://example.org/c2.jpg"},
     ]
     monkeypatch.setattr("app.domain.wildlife_brain._fetch_crops", AsyncMock(return_value=crops))

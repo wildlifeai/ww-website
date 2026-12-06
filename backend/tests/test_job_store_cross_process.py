@@ -182,7 +182,7 @@ async def test_reap_stale_jobs(monkeypatch):
 
 
 async def test_the_reaper_keeps_a_job_whose_own_next_call_waits_for_an_instance(monkeypatch):
-    """A rendition move or a GPS rewrite queues its next call itself, and an event waited 6,141 s
+    """A GPS rewrite queues its next call itself, and an event waited 6,141 s
     for a ``cpu`` instance on dev: the job is kept until that event is over, then the 60-minute
     rule applies, as it does once the call has written and to a job with no record (#730)."""
     from app.jobs.ingest import event_over_after
@@ -200,18 +200,17 @@ async def test_the_reaper_keeps_a_job_whose_own_next_call_waits_for_an_instance(
         return {"job_data": jd}
 
     rows = {
-        "move-waiting": row("rendition_move", ago(90), ago(90)),
         "gps-waiting": row("gps_rewrite", ago(90), ago(90)),
-        "move-event-over": row("rendition_move", ago(over + 1), ago(over + 1)),
-        "move-call-ran": row("rendition_move", ago(70), ago(80)),  # the call started, wrote, and stopped
-        "move-no-record": row("rendition_move", ago(90)),  # queued by the code before #730
+        "gps-event-over": row("gps_rewrite", ago(over + 1), ago(over + 1)),
+        "gps-call-ran": row("gps_rewrite", ago(70), ago(80)),  # the call started, wrote, and stopped
+        "gps-no-record": row("gps_rewrite", ago(90)),  # queued by the code before #730
     }
     recorded: list = []
     monkeypatch.setattr(store, "create_service_client", lambda: _db_client(rows, recorded))
 
     assert await store.reap_stale_jobs(max_age_minutes=60) == 3
     failed = sorted(rid for (_, rid, payload) in recorded if payload.get("status") == "failed")
-    assert failed == ["move-call-ran", "move-event-over", "move-no-record"]
+    assert failed == ["gps-call-ran", "gps-event-over", "gps-no-record"]
 
 
 async def test_the_write_before_a_queued_next_call_records_it_at_its_own_time(monkeypatch):

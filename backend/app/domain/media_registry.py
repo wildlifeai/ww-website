@@ -3,12 +3,11 @@
 """Media Registry: rendition generation.
 
 Generation (thumbnails, previews, animal crops) writes the small derivatives through
-``services/storage.upload_rendition`` (S3 behind CloudFront on AWS, the public Supabase
-bucket on local stacks, #688) and records the URLs in the ``media_assets`` side table
-(1:1 with ``media``), keeping the mobile-synced ``media`` table lean. Originals stay in
-the archive, S3.
+``services/storage.upload_rendition`` (S3 behind CloudFront, #688) and records the URLs in
+the ``media_assets`` side table (1:1 with ``media``), keeping the mobile-synced ``media``
+table lean. Originals stay in the archive, S3.
 
-Layering: domain orchestration here; Pillow + Supabase Storage live in services.
+Layering: domain orchestration here; Pillow and storage live in services.
 No FastAPI imports.
 """
 

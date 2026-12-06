@@ -357,7 +357,7 @@ minutes in production, 15 on dev; the reaper loop locally) queues `rewrite_gps_j
 deployment of a GPS-recording project corrected in the last 30 days since its last rewrite, an
 `api_jobs` row of kind `gps_rewrite` (`domain/gps_rewrite.py`). The job reads each of the
 deployment's originals in its own S3 folder and writes back, at the same key, the photos whose GPS
-is off, in calls of at most 10 minutes like the rendition move; a second tick finds nothing to do.
+is off, in calls of at most 10 minutes, each queuing the next; a second tick finds nothing to do.
 Every original is in S3 since [#465](https://github.com/wildlifeai/ww-website/issues/465) copied those on Google Drive; a path anywhere else, or in
 another deployment's folder, is left and counted as `not_in_s3` in the job's result. A failed job is tried again an hour later, three times per
 correction. Overwriting an original moved to Glacier Instant Retrieval (after 90 days) costs its
@@ -413,6 +413,6 @@ instant in the **deployment's** timezone at display time.
 
 ## Supabase resources expected
 
-- **Storage buckets**: `firmware`, `ai-models` (private); `media-renditions` (public: thumbnails/previews written before [#688](https://github.com/wildlifeai/ww-website/issues/688) and where `RENDITIONS_BASE_URL` is empty, as in CI; on AWS, and locally with the fetched `.env`, they are in S3 behind CloudFront, see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
+- **Storage buckets**: `firmware`, `ai-models` (private). Thumbnails, previews and crops are in S3 behind CloudFront ([#688](https://github.com/wildlifeai/ww-website/issues/688), see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
 - **Auth providers**: GitHub + Google OAuth.
 - **Realtime**: `lorawan_messages` and `lorawan_parsed_messages` in the `supabase_realtime` publication (ww-backend migration `20260711043000`), for the website's Realtime page.

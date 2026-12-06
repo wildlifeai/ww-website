@@ -37,7 +37,7 @@ export interface MediaRecord {
   file_public: boolean
   media_comments: string | null
   exif_metadata: Record<string, unknown> | null
-  // 1:1 rendition row (MEDIA_PREP): public Supabase Storage URLs for the grid.
+  // 1:1 rendition row (MEDIA_PREP): public rendition URLs (CloudFront, #688) for the grid.
   // PostgREST returns this to-one embed as a single object (media_id is the PK),
   // but tolerate an array too in case the relationship is ever re-detected.
   media_assets: MediaAssetRecord | MediaAssetRecord[] | null
