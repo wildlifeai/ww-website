@@ -10,8 +10,8 @@ ww-website/
 ├── docker-compose.yml         # full-stack run (lean API image)
 ├── docker-compose.dev.yml     # dev overlay: ML image, always use BOTH files
 ├── documentation/             # all docs (onboarding / resources / development reports)
-├── scripts/                   # dev utilities (seed-fixture generator, demo seeding, exports, …)
-├── test-fixtures/             # camera-trap SD-card fixtures for upload testing (see its README)
+├── scripts/                   # dev utilities (seed-fixture generator, demo seeding, detection smoke, exports, …)
+├── test-fixtures/             # camera-trap SD-card fixtures for upload testing, detection-smoke image set (see their READMEs)
 ├── e2e/                       # Playwright browser flows, run in CI (see its README)
 ├── infra/aws/                 # SAM templates for the AWS stacks (shared.yaml, template.yaml)
 ├── cluster/reannz/            # the REANNZ cluster's cron, GPU job and image pull scripts

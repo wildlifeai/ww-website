@@ -1,9 +1,9 @@
 name: Update demo sample data
 
 # Keeps the read-only demo account's images, and their labels (test-fixtures/camera-trap/
-# demo-labels.csv), in sync with test-fixtures.
-# Auto-runs when the fixtures (or the seeder) change, targeting the environment
-# that matches the branch:
+# demo-labels.csv), in sync with test-fixtures/camera-trap.
+# Auto-runs when those fixtures (or the seeder) change, not the rest of test-fixtures,
+# targeting the environment that matches the branch:
 #   • push to `dev`  → dev Supabase
 #   • push to `main` → staging/prod Supabase
 # …and on demand for either environment. Idempotent — re-running only adds
@@ -29,7 +29,7 @@ on:
       - dev
       - main
     paths:
-      - 'test-fixtures/**'
+      - 'test-fixtures/camera-trap/**'
       - 'scripts/seed_demo_media.py'
       - '.github/workflows/update-demo.yml'
   workflow_dispatch:

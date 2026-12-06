@@ -134,6 +134,7 @@ npm run dev
 | Signed-in nav | log in | top tabs: **Toolkit · Media · Insights** (the Media tab is `/annotations` in the code) (plus **Realtime**, greyed out unless the selected projects have a camera deployed with LoRaWAN) |
 | Data reads | open **Insights** | your projects / deployments |
 | Upload path | log in as a [seed user](../resources/testing-with-seed-users.md) and drag a folder from [`test-fixtures/camera-trap/sdcard/dev-sdcard/MEDIA/`](../../test-fixtures/camera-trap/README.md) into **Upload Data** | pipeline reaches **✅ Done**; the images appear in **Media** |
+| Detection | with the Docker stack up (both compose files, `AWS_PROFILE` set) and an AI step on in `.env` (`FF_SPECIESNET_ENABLED=true`), from the backend's venv: `python scripts/detection_smoke.py fetch`, then `python scripts/detection_smoke.py run --project-id <project>` ([the image set and what it needs](../../test-fixtures/detection-smoke/README.md)) | `27 of 27 photos match`; a `DIFFERS` line names the photo, the expected label and the AI's |
 
 If observation edits fail with `permission denied for table observations`, the database is missing
 write GRANTs for the `authenticated` role — that's a `ww-backend` migration, see
