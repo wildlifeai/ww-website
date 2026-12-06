@@ -153,7 +153,7 @@ no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that f
 | Var | Enables |
 |-----|---------|
 | `FF_INAT_ENABLED` + `INAT_TOKEN_KEY` | iNaturalist publish and sync. Steps: [iNaturalist](#inaturalist). |
-| `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` / `SENDGRID_API_KEY` | Notification email. |
+| `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` | Notification email: species detections and camera alerts. Steps: [Notification email](#notification-email). |
 | `SENTRY_DSN`, `LOG_LEVEL` | Error tracking / log verbosity. |
 
 > **Quick audit** of an environment's parameters (names only, no values):
@@ -264,6 +264,67 @@ wrong (`services/inat_oauth.py`). The frontend needs nothing: it asks `/api/inat
 Before production, check the three tables exist there (read-only):
 `select to_regclass('public.inat_observations'), to_regclass('public.inat_observation_media'), to_regclass('public.inat_tokens');`
 They exist on dev (checked 25 Oct 2026).
+
+### Notification email
+
+Two kinds of email go out through [Resend](https://resend.com) (chosen 6 Dec 2026, #488), both to
+the people whose notification rule for the project ticks Email: species detections, when an AI run
+finds the rule's species (`services/notifications_service.py`), and the camera alerts, *Camera went
+silent* and *Camera fault* ([#488](https://github.com/wildlifeai/ww-website/issues/488),
+`domain/camera_alert_emails.py`). Off until `EMAIL_PROVIDER` names the provider: with `none`, the
+default, no email leaves (dev and production on 6 Dec 2026).
+
+The database writes each camera alert into `notifications` with the rule's channels
+([ww-backend#433](https://github.com/wildlifeai/ww-backend/issues/433)). The tick (every 5 minutes
+in production, 15 on dev; the reaper loop locally) emails the rows with `email` among their
+`channels` and no `emailed_at`, by the rule's `digest`:
+
+- `immediate`: one email per alert, at the next tick;
+- `daily`: one email per person at the first tick after 19:00 UTC (8 am New Zealand daylight
+  time), of the alerts written in the day before.
+
+Then it sets the row's `emailed_at`. A failed send is tried again at each tick until the alert is
+a day old, or its digest's day has passed, so switching email on, or an outage, never sends a
+backlog. One run at a time (the `camera-alert-emails` lock); an email whose `emailed_at` was not
+saved goes again at the next tick. The links go to the first origin in `ALLOWED_ORIGINS`, the
+site's own. The Notifications tab in Settings sets no `digest`, so a rule is `immediate` unless
+changed in the database.
+
+**1. Resend**, once: an account; the sending domain under *Domains*, with the DNS records Resend
+lists (SPF and DKIM) added where the domain's DNS is managed, until Resend shows it verified; an API
+key with *Sending access*.
+
+**2. Set the parameters in `/ww/<env>/`**, dev first. The camera alerts go from the `api`
+function's tick and the species emails from the `cpu` function's ingest; both read the same
+parameters.
+
+| Var | Value |
+|---|---|
+| `EMAIL_PROVIDER` | `resend` |
+| `EMAIL_FROM` | an address on the verified domain, for example `Wildlife Watcher <alerts@example.org>` |
+| `RESEND_API_KEY` | the key, kept secret |
+
+```bash
+aws ssm put-parameter --name /ww/<env>/EMAIL_PROVIDER --type SecureString --value resend --profile ww-<env>
+aws ssm put-parameter --name /ww/<env>/EMAIL_FROM --type SecureString --value "<from address>" --profile ww-<env>
+aws ssm put-parameter --name /ww/<env>/RESEND_API_KEY --type SecureString --value "<the key>" --profile ww-<env>
+```
+
+Then restart both functions ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). A named
+provider without its sender or key logs `camera_alert_emails_unconfigured` once per cold start and
+sends no camera alert email. A run that has something to send logs `camera_alert_emails` with
+`sent`, `failed` and `left`.
+
+**3. Test on dev**, as a project member: Settings, the project, *Notifications*, tick Email for
+*Camera went silent*. Let a LoRaWAN camera go silent: with its deployment's ping at 5 minutes,
+turn the camera's LoRaWAN off (`AI setop 32 0`, [the LoRaWAN test](lorawan-dev-testing.md#the-camera))
+or switch it off. After three ping periods the database writes the alert (its job runs every 15
+minutes) and the next tick emails it. Read-only, the row has its `emailed_at`:
+
+```sql
+SELECT type, title, channels, emailed_at, created_at FROM public.notifications
+ WHERE 'email' = ANY(channels) ORDER BY created_at DESC LIMIT 10;
+```
 
 ---
 

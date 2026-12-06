@@ -10,7 +10,8 @@ Mounted only on Lambda (``WW_LAMBDA_ROLE`` set). Two kinds:
   (``services/deadline.py``), which the adapter passes in the ``x-amzn-lambda-context``
   header as ``deadline``, milliseconds since the epoch;
 - the scheduled tick, ``{"ww-tick": true}`` from EventBridge Scheduler: the stale-job reaper,
-  the nightly label checks (``jobs/label_checks.py``, once a day), a ``batch_queue`` log event
+  the nightly label checks (``jobs/label_checks.py``, once a day), the camera alert emails
+  (``domain/camera_alert_emails.py``, once a provider is configured), a ``batch_queue`` log event
   and one Embedded Metric Format line (queued jobs, oldest age) that CloudWatch turns into the
   metric of the "oldest queued" alarm. That line is printed, not logged, so it stays a bare JSON
   object on its own line. Harmless if called over HTTP, so any role accepts it.
@@ -98,7 +99,8 @@ def emf_line(oldest_minutes: float, queued_jobs: int) -> str:
 
 
 async def run_tick() -> dict:
-    """The reaper, the nightly jobs, and the queue's age for the alarm."""
+    """The reaper, the nightly jobs, the camera alert emails, and the queue's age for the alarm."""
+    from app.domain import camera_alert_emails
     from app.domain.batch_lease import pending_summary
     from app.jobs import grouping_fill_in
     from app.jobs.label_checks import maybe_queue_nightly
@@ -107,6 +109,7 @@ async def run_tick() -> dict:
     reaped = await reap_stale_jobs(max_age_minutes=60)
     await maybe_queue_nightly()
     await grouping_fill_in.maybe_queue_nightly()
+    await camera_alert_emails.send_due()
     summary = await pending_summary() if settings.WORKER_BACKEND == "lambda" else {"jobs": 0, "oldest_minutes": 0}
     logger.info("batch_queue", queued_jobs=summary["jobs"], oldest_minutes=summary["oldest_minutes"], reaped=reaped)
     print(emf_line(float(summary["oldest_minutes"]), int(summary["jobs"])), flush=True)
