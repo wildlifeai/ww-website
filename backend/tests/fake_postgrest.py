@@ -530,3 +530,18 @@ class FakeDB:
 
     def client(self) -> "FakeDB":
         return self
+
+
+# What PostgREST sends for a statement timeout (500): the code in Proxy-Status, as a HEAD answer has no body (#670).
+STATEMENT_TIMEOUT = {"Proxy-Status": "PostgREST; error=57014"}
+
+
+def postgrest_answering(status: int, headers: dict | None = None, content: bytes = b""):
+    """A real postgrest client whose PostgREST answers every request with ``status``, ``headers``
+    and ``content``: the errors postgrest itself raises for that answer, where FakeDB has none."""
+    import httpx
+    from postgrest import SyncPostgrestClient
+
+    url = "https://test.supabase.co/rest/v1"
+    transport = httpx.MockTransport(lambda request: httpx.Response(status, headers=headers or {}, content=content))
+    return SyncPostgrestClient(url, http_client=httpx.Client(base_url=url, transport=transport))
