@@ -44,3 +44,6 @@ service-account.json
 
 # FiftyOne
 backend/MEDIA/fiftyone_cache/
+
+# Detection smoke check (#437): photos fetched from LILA BC, never committed
+test-fixtures/detection-smoke/images/

@@ -99,7 +99,7 @@ every deploy** while **staging/prod is not**.
 | Piece | How |
 |-------|-----|
 | Demo **user** + **viewer role** + **project** | Seeded in `ww-backend/supabase/seeds/dev/data.sql`. Dev deploys do a destructive `supabase db reset` + re-seed, so these are recreated every deploy. |
-| Demo **media** and **labels** | The [`update-demo.yml`](../../.github/workflows/update-demo.yml) workflow runs `seed_demo_media.py` on any push to `dev` that touches `test-fixtures/**` or the seeder, and on demand (the workflow targets dev or staging by branch/input, see below). |
+| Demo **media** and **labels** | The [`update-demo.yml`](../../.github/workflows/update-demo.yml) workflow runs `seed_demo_media.py` on any push to `dev` that touches `test-fixtures/camera-trap/**` or the seeder, and on demand (the workflow targets dev or staging by branch/input, see below). |
 
 > ⚠️ Because the dev DB reset wipes the `media` and `observations` rows, re-run
 > `update-demo.yml` after a `ww-backend` dev deploy, or it waits for the next fixtures change:
@@ -130,7 +130,7 @@ and persists. Steps, against the staging/prod Supabase project and the `ww-prod`
    existing project yourself.)
 2. **Seed the images.** [`update-demo.yml`](../../.github/workflows/update-demo.yml)
    runs `seed_demo_media.py` against **staging** on any push to **`main`** that touches
-   `test-fixtures/**`, and on demand (`workflow_dispatch` → environment `staging`). It needs the
+   `test-fixtures/camera-trap/**`, and on demand (`workflow_dispatch` → environment `staging`). It needs the
    `staging` GitHub environment's `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` secrets and a
    `DEMO_PROJECT_ID` **var** (the staging demo project), and, for S3, the environment's
    `AWS_DEPLOY_ROLE_ARN` and `AWS_REGION`, which `deploy-aws.yml` already uses (stack

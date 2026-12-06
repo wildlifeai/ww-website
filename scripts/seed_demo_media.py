@@ -23,7 +23,7 @@ labelled package's rows.
 **Idempotent**: re-running only adds images that aren't there yet, dates rows that have no
 capture time, moves a photo still on Supabase Storage to S3 (S3 only), and writes a label only
 where the photo's row is missing or no longer says what the file says. It touches no observation it did not write, so it is safe to run on
-every change to ``test-fixtures`` (see .github/workflows/update-demo.yml) or after a dev DB
+every change to ``test-fixtures/camera-trap`` (see .github/workflows/update-demo.yml) or after a dev DB
 reset.
 
 Usage
