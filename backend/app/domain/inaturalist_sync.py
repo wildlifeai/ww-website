@@ -2,18 +2,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Sync community identifications from iNaturalist back into Wildlife Watcher.
 
-Polls the public iNat API for the current taxon + quality_grade of observations
-we published (tracked in inat_observations), then:
-  1. Updates the inat_observations mapping (sync_status, quality_grade,
-     community_taxon, last_synced_at) — this drives the thumbnail iNat badge.
-  2. Writes the community taxon back into WW `observations` as a
-     source_type='consensus' record on each photo in the burst (idempotent),
-     so the community ID flows into the science data.
+Polls the public iNat API for the quality grade and community taxon of the observations
+we published (tracked in inat_observations), and updates each mapping row: sync_status,
+quality_grade, community_taxon (the name) and community_taxon_id (the local ``taxa`` row of
+that name, when there is one), last_synced_at. That drives the thumbnail iNat badge.
 
-Reconciliation uses the stored mapping (inat_observation_id -> our row -> media
-via inat_observation_media), so no scraping or original_filename guesswork is
-needed. Runs with the service role (bypasses RLS) — intended to be triggered by
-POST /api/inat/sync, which runs it as ``sync_inat_job`` (``jobs/inat_sync.py``), or a scheduled job.
+Nothing is written to ``observations`` yet (#123). Victor decided on 6 Dec 2026 that a
+community identification becomes its own non-human row, shown apart from human labels and
+never counted as a human verdict. The ``source_type='consensus'`` row this module used to
+write would have been ``consensus_approved`` at research grade, a human verdict, and that
+write never ran because the poll read a field v1 does not return. The new row waits on a
+ww-backend change (a source_type of its own, kept out of the photo verdict's SQL port).
+
+Reconciliation uses the stored mapping (inat_observation_id -> our row), so no scraping or
+original_filename guesswork is needed. Runs with the service role (bypasses RLS), started by
+POST /api/inat/sync, which runs it as ``sync_inat_job`` (``jobs/inat_sync.py``).
 """
 
 from __future__ import annotations
@@ -30,7 +33,6 @@ from app.services.supabase_client import create_service_client
 
 logger = structlog.get_logger()
 
-_CONSENSUS_BY = "iNaturalist community"
 _OPEN_STATES = ["uploaded", "needs_id", "research", "disagreement"]
 
 
@@ -76,7 +78,7 @@ async def sync_inat_identifications(
         "updated": 0,
         "research": 0,
         "disagreement": 0,
-        "observations_written": 0,
+        "community_ids": 0,
     }
     if not rows:
         return result
@@ -84,6 +86,8 @@ async def sync_inat_identifications(
     inat_ids = [r["inat_observation_id"] for r in rows if r.get("inat_observation_id")]
     polled = await batch_poll_observations(inat_ids)
     poll_by_id = {p["id"]: p for p in polled}
+    names = sorted({p["community_taxon"] for p in polled if p.get("community_taxon")})
+    local_taxa = await asyncio.to_thread(_local_taxa, svc, names) if names else {}
     now = datetime.now(timezone.utc).isoformat()
 
     for done, r in enumerate(rows):
@@ -102,78 +106,29 @@ async def sync_inat_identifications(
                     "sync_status": new_status,
                     "quality_grade": quality,
                     "community_taxon": community,
+                    "community_taxon_id": local_taxa.get(community.lower()) if community else None,
                     "last_synced_at": now,
                 }
             ).eq("id", r["id"]).execute()
 
         await asyncio.to_thread(_update)
         result["updated"] += 1
+        if community:
+            result["community_ids"] += 1
         if new_status == "research":
             result["research"] += 1
         elif new_status == "disagreement":
             result["disagreement"] += 1
 
-        if community:
-            result["observations_written"] += await _write_consensus(
-                svc,
-                r,
-                community,
-                research=(quality == "research"),
-                now=now,
-            )
-
     logger.info("inat_sync_complete", user_id=user_id, **result)
     return result
 
 
-async def _write_consensus(svc, row, community: str, research: bool, now: str) -> int:
-    """Write/refresh a consensus observation per photo in the burst (idempotent)."""
-
-    def _media_ids() -> List[str]:
-        data = svc.table("inat_observation_media").select("media_id").eq("inat_observation_id", row["id"]).execute().data or []
-        return [d["media_id"] for d in data]
-
-    def _resolve_taxon() -> Optional[str]:
-        data = svc.table("taxa").select("id").ilike("scientific_name", community).limit(1).execute().data or []
-        return data[0]["id"] if data else None
-
-    media_ids, taxon_id = await asyncio.to_thread(lambda: (_media_ids(), _resolve_taxon()))
-    written = 0
-    review_status = "consensus_approved" if research else "ai_reviewed"
-
-    for media_id in media_ids:
-
-        def _upsert(media_id=media_id):
-            existing = (
-                svc.table("observations")
-                .select("id")
-                .eq("media_id", media_id)
-                .eq("source_type", "consensus")
-                .eq("classified_by", _CONSENSUS_BY)
-                .is_("deleted_at", "null")
-                .limit(1)
-                .execute()
-                .data
-                or []
-            )
-            payload = {
-                "deployment_id": row["deployment_id"],
-                "media_id": media_id,
-                "observation_level": "media",
-                "observation_type": "animal",
-                "source_type": "consensus",
-                "review_status": review_status,
-                "classified_by": _CONSENSUS_BY,
-                "classification_timestamp": now,
-                "scientific_name": community,
-                "taxon_id": taxon_id,
-            }
-            if existing:
-                svc.table("observations").update(payload).eq("id", existing[0]["id"]).execute()
-                return 0
-            svc.table("observations").insert(payload).execute()
-            return 1
-
-        written += await asyncio.to_thread(_upsert)
-
-    return written
+def _local_taxa(svc: Any, names: List[str]) -> Dict[str, str]:
+    """The local ``taxa`` id of each scientific name that has one, keyed by the lower-cased name."""
+    found: Dict[str, str] = {}
+    for name in names:
+        rows = rows_of(svc.table("taxa").select("id, scientific_name").ilike("scientific_name", name).limit(1).execute())
+        if rows:
+            found[name.lower()] = rows[0]["id"]
+    return found

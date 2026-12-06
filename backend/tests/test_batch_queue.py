@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -13,11 +14,13 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from postgrest.exceptions import APIError
 
 from app.config import settings
 from app.domain import batch_lease
 from app.jobs import dispatch, store
 from app.services import lambda_invoke, locks, object_store
+from tests.fake_postgrest import STATEMENT_TIMEOUT, postgrest_answering
 
 REAL_PRESIGN_GET = object_store.presign_get
 
@@ -31,6 +34,12 @@ DEP = "d0000000-0000-4000-8000-000000000001"
 def _no_shared_locks(monkeypatch):
     """No database behind services.locks: the cross-process lock is a no-op here."""
     monkeypatch.setattr(locks, "_lease_client", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_archived_projects(monkeypatch):
+    """No project is archived here; tests/test_project_archive.py covers archived ones (#657, #682)."""
+    monkeypatch.setattr(batch_lease, "_archived_deployments", lambda deployment_ids: set())
 
 
 def _iso(minutes_ago: float = 0) -> str:
@@ -433,7 +442,15 @@ async def test_claim_returns_none_when_the_queue_is_empty(monkeypatch):
     assert await batch_lease.claim() is None
 
 
-@pytest.mark.parametrize(("error", "failed"), [(httpx.ReadTimeout("stalled"), False), (ValueError("a bad dispatch"), True)])
+@pytest.mark.parametrize(
+    ("error", "failed"),
+    [
+        (httpx.ReadTimeout("stalled"), False),
+        (APIError({"code": "57014", "message": "canceling statement due to statement timeout"}), False),  # #670
+        (ValueError("a bad dispatch"), True),
+        (APIError({"code": "42703", "message": "column media.x does not exist"}), True),
+    ],
+)
 async def test_a_database_that_does_not_answer_fails_no_job(leasing, monkeypatch, error, failed):
     """#628: the lease says ask again, in the form an older GPU image follows too; a job that cannot be prepared still fails."""
 
@@ -444,6 +461,37 @@ async def test_a_database_that_does_not_answer_fails_no_job(leasing, monkeypatch
     answer = await batch_lease.lease_answer(paged=True)
     assert answer == ({"lease_id": None} if failed else {"lease_id": None, "retry_after_seconds": batch_lease.RETRY_AFTER_SECONDS})
     assert any(status == store.JobStatus.FAILED for _, _, status in leasing) is failed
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "content"),
+    [
+        (500, STATEMENT_TIMEOUT, b""),  # production, 4 Dec 2026: no body, the code in Proxy-Status
+        (500, STATEMENT_TIMEOUT, b"canceling statement due to statement timeout"),  # a body that is not JSON
+        (502, {}, b"<html>Bad Gateway</html>"),  # a proxy's page
+    ],
+)
+async def test_a_count_the_database_was_too_busy_for_asks_again(leasing, monkeypatch, status, headers, content):
+    """#670: the photo count of a queued job timed out under an ingest and the lease answered 500,
+    which ended the GPU run with 5.4 hours left. The lease says ask again, logs why, and fails no job."""
+    from structlog.testing import capture_logs
+
+    monkeypatch.setattr(batch_lease, "create_service_client", lambda: postgrest_answering(status, headers, content))
+    monkeypatch.setattr(batch_lease, "awaiting_grouping", AsyncMock(return_value=batch_lease.GroupingWait()))
+    with capture_logs() as logs:
+        answer = await batch_lease.lease_answer(slurm_job_id="11345968", paged=True, deadline=_deadline(5 * 3600))
+    assert answer == {"lease_id": None, "retry_after_seconds": batch_lease.RETRY_AFTER_SECONDS}
+    (unanswered,) = [e for e in logs if e["event"] == "batch_lease_database_unanswered"]
+    assert unanswered["cause"] == ("57014" if headers else str(status)) and unanswered["slurm_job_id"] == "11345968"
+    assert leasing == []  # no job written: none failed, none leased
+
+
+async def test_a_count_asked_a_wrong_question_is_still_an_error(leasing, monkeypatch):
+    """A question that fails the same way each time is a 500, so a run does not ask it until its deadline."""
+    monkeypatch.setattr(batch_lease, "create_service_client", lambda: postgrest_answering(400, {"Proxy-Status": "PostgREST; error=42703"}))
+    monkeypatch.setattr(batch_lease, "awaiting_grouping", AsyncMock(return_value=batch_lease.GroupingWait()))
+    with pytest.raises(APIError):
+        await batch_lease.lease_answer(slurm_job_id="77", paged=True, deadline=_deadline(3600))
 
 
 # ── a lease sized to the Slurm job's time left (#619) ────────────────
@@ -534,6 +582,31 @@ async def test_the_grouping_never_counts_more_than_the_deployment_photos(queue):
     dispatch = _queued_row(args=[["d0000000-0000-4000-8000-000000000000"], "u1"])["job_data"]["dispatch"]
     sources = [{"id": str(i)} for i in range(80)]
     assert await batch_lease._sent_cost(dispatch, sources, (300.0, 100)) == (80 * batch_lease.SECONDS_PER_PHOTO_BUDGET, 100)
+
+
+async def test_a_job_over_its_deployments_is_counted_once(queue):
+    """#670: a job's photos and its grouping's came from two count queries of the same deployments,
+    on every lease call and every cron check, and one timed out under an ingest. One serves both,
+    and the run is sized as before."""
+    queue.add(300)
+    queue.add(200, kind="embed")
+    summary = await batch_lease.pending_summary()
+    # 500 photos at 3 s; then a 40-photo part's ingest at 12 s and DINOv3 on the annotate job's 300 at 1.2 s.
+    assert summary["photos"] == 500 and summary["time_limit_minutes"] == 10 + math.ceil((1500 + 480 + 360) / 60)
+    assert len(queue.counted) == 2
+    queue.counted.clear()
+    assert len(_leased_jobs(await batch_lease.claim(slurm_job_id="77", deadline=_deadline(6 * 3600)))) == 2
+    assert len(queue.counted) == 2
+
+
+def test_a_selection_counts_its_deployments_for_its_grouping_only(monkeypatch):
+    counted: list[list[str]] = []
+    monkeypatch.setattr(batch_lease, "_count_media", lambda deps: counted.append(deps) or 50)
+    selection = {"name": "annotate_deployments_job", "kind": "annotate", "args": [[DEP], "u1", False, ["m1", "m2", "m3"]]}
+    assert batch_lease._job_photos(selection) == (3, 50) and counted == [[DEP]]
+    assert batch_lease._job_cost(selection) == (3 * batch_lease.SECONDS_PER_PHOTO_BUDGET, 50)
+    grouping = {"name": "embed_deployments_job", "kind": "embed", "args": [[DEP], "u1"]}
+    assert batch_lease._job_photos(grouping) == (50, 0) and len(counted) == 3
 
 
 async def test_without_a_deadline_the_lease_is_sized_by_photos_as_before(queue):

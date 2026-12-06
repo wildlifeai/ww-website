@@ -17,7 +17,8 @@
  *    first. The originals stay in the S3 bucket (`s3://` on AWS dev): the run
  *    holds no AWS credential, and the archive keys an original by its content
  *    and deployment, so repeated runs reuse the same originals rather than add
- *    copies.
+ *    copies. Renditions written since #688 are in that bucket too, under
+ *    `renditions/`, and stay for the same reason (e2e/README.md).
  *
  * Refuses to touch anything but the dev Supabase project.
  *

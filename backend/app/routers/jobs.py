@@ -5,7 +5,6 @@
 GET /api/jobs            → the authenticated user's jobs, filtered and paged (processing history)
 POST /api/jobs/status    → several of the caller's jobs at once (the upload dock's poll)
 GET /api/jobs/{id}       → current status + progress
-GET /api/jobs/{id}/result → download or signed URL (when completed)
 """
 
 from typing import List, Optional
@@ -92,32 +91,5 @@ async def get_job_status(job_id: str, request: Request, user=Depends(get_current
 
     return ApiResponse(
         data=job.model_dump(),
-        meta=ApiMeta(request_id=getattr(request.state, "request_id", None)),
-    )
-
-
-@router.get("/{job_id}/result")
-async def get_job_result(job_id: str, request: Request, user=Depends(get_current_user)):
-    """Get the result of a completed job (download URL or streamed file)."""
-    job = await get_job(job_id)
-
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    _authorize_job(job, user)
-
-    if job.status.value not in ("completed", "completed_with_errors"):
-        raise HTTPException(
-            status_code=409,
-            detail=f"Job is not completed (current status: {job.status.value})",
-        )
-
-    if not job.result_url:
-        raise HTTPException(
-            status_code=404,
-            detail="Job completed but result is no longer available",
-        )
-
-    return ApiResponse(
-        data={"result_url": job.result_url},
         meta=ApiMeta(request_id=getattr(request.state, "request_id", None)),
     )

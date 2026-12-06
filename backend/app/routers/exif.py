@@ -43,8 +43,6 @@ async def parse_exif(
     deployment_id: Optional[str] = Form(None),
     assigned_deployment_id: Optional[str] = Form(None),
     archive: bool = Form(False),
-    # The old name of `archive`, for a page still on the previous release: remove in #564's Docs step.
-    upload_to_drive: bool = Form(False, deprecated=True),
     run_ai: bool = Form(True),
     auto_create_deployment: bool = Form(False),
     authorization: Optional[str] = Header(None),
@@ -67,12 +65,11 @@ async def parse_exif(
         User-selected deployment ID the photos belong to.
     archive : bool, optional
         Whether to store the photos: enqueue the upload job, which archives the originals
-        (default ``False``). ``upload_to_drive`` is its old name, accepted for one release.
+        (default ``False``).
     run_ai : bool, optional
         Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).
-        ``False`` uploads/archives only — no SpeciesNet/embedding.
+        ``False`` uploads/archives only, no SpeciesNet/embedding.
     """
-    archive = archive or upload_to_drive
     user = await get_optional_user(authorization)
 
     # ── 0. Per-request image cap (anti-abuse), counted before any key is read ──

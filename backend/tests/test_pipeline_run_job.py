@@ -516,7 +516,7 @@ async def test_the_lease_sends_only_the_selected_photos(lease_env):
 
     assert [kw["media_ids"] for _steps, kw in lease_env] == [["m1", "m2", "m3"], ["m1", "m2", "m3"]]
     assert all(kw["only_unannotated"] is False for _steps, kw in lease_env)
-    assert len(work["sources"]) == 2 and batch_lease._estimate_photos(dispatch) == 3
+    assert len(work["sources"]) == 2 and batch_lease._named_photos(dispatch) == 3
 
 
 async def test_an_upload_lease_is_unchanged(lease_env):

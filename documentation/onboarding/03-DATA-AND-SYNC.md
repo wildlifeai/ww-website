@@ -48,7 +48,7 @@ permissions, verify against the **live** DB, not just the migrations.
 | `observations` | Annotations modal (confirm/correct/blank/box/add) | RLS — `authenticated` needs INSERT/UPDATE GRANT |
 | `taxa`, view `project_species` | SpeciesPicker (local search; the projects' species before typing, ww-backend #338) | RLS read |
 | `user_roles`, `project_invitations` | members panel, invitation banner; the user's own roles in Settings and the move picker | RPCs only, via `frontend/src/lib/projectMembers.ts` (see below); a user reads only their own `user_roles` rows directly |
-| `media_embeddings` | the grid's *Needs review first* order (embedded in the `media` query, ww-backend #337); Wildlife Brain | RLS read for project viewers; writes service-role |
+| `media_embeddings` | Wildlife Brain | RLS read for project viewers; writes service-role |
 | `embedding_runs`, `annotation_runs` | Wildlife Brain / provenance | service-role |
 | `devices`, `lorawan_*`, `firmware`, `ai_models`, `api_jobs` | LoRaWAN, manifests, models, jobs | service-role |
 
@@ -108,8 +108,9 @@ policy as Details, so the ids missing from the answer are the ones refused. An a
 leaves the project picker (`useProjectSelection`, which then falls back to the default project if
 nothing selected is left) and Home; Settings lists it under Show archived. The API refuses new
 photos and AI work in it with `409 PROJECT_ARCHIVED` ([API reference](../resources/api-reference.md#archived-projects)).
-A batch job queued before the archive is completed with that message at the claim, and a job
-spanning projects runs without the archived ones' deployments (`backend/app/domain/batch_lease.py`);
+A batch job queued before the archive is completed with that message, by the cron's queue check
+or at the claim, so a queue of only such jobs starts no GPU run (#682), and a job spanning projects
+runs without the archived ones' deployments (`backend/app/domain/batch_lease.py`);
 the nightly grouping fill-in skips archived projects (`embedding_lifecycle.ungrouped_deployments`).
 A deployment cannot move into an archived project (below).
 
@@ -392,6 +393,6 @@ instant in the **deployment's** timezone at display time.
 
 ## Supabase resources expected
 
-- **Storage buckets**: `firmware`, `ai-models` (private); `media-renditions` (public — thumbnails/previews, see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
+- **Storage buckets**: `firmware`, `ai-models` (private); `media-renditions` (public: thumbnails/previews written before [#688](https://github.com/wildlifeai/ww-website/issues/688) and on local stacks; on AWS they are in S3 behind CloudFront, see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
 - **Auth providers**: GitHub + Google OAuth.
 - **Realtime**: `lorawan_messages` and `lorawan_parsed_messages` in the `supabase_realtime` publication (ww-backend migration `20260711043000`), for the website's Realtime page.

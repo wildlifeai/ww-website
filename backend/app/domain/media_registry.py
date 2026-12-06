@@ -1,15 +1,12 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Media Registry — storage-agnostic URL resolution + rendition generation.
+"""Media Registry: rendition generation.
 
-The UI never reads ``storage_key`` or guesses where a file lives. It calls
-``resolve_url`` (a thumbnail/preview URL served from the public Supabase Storage
-bucket, or a public original) and lets the registry hide the storage provider.
-
-Generation (thumbnails, previews, animal crops) writes the small derivatives to
-the public ``media-renditions`` Supabase Storage bucket and records the URLs in
-the ``media_assets`` side table (1:1 with ``media``), keeping the mobile-synced
-``media`` table lean. Originals stay in the archive, S3.
+Generation (thumbnails, previews, animal crops) writes the small derivatives through
+``services/storage.upload_rendition`` (S3 behind CloudFront on AWS, the public Supabase
+bucket on local stacks, #688) and records the URLs in the ``media_assets`` side table
+(1:1 with ``media``), keeping the mobile-synced ``media`` table lean. Originals stay in
+the archive, S3.
 
 Layering: domain orchestration here; Pillow + Supabase Storage live in services.
 No FastAPI imports.
@@ -40,7 +37,7 @@ class RenditionUploadError(RuntimeError):
     """A rendition could not be written to storage."""
 
 
-# ── URL resolution (pure) ────────────────────────────────────────────
+# ── Renditions on a row (pure) ───────────────────────────────────────
 
 
 def _assets(media_row: dict) -> dict:
@@ -55,49 +52,6 @@ def has_renditions(media_row: dict) -> bool:
     """True when the row's embedded ``media_assets`` holds both its thumbnail and its preview."""
     a = _assets(media_row)
     return bool(a.get("thumbnail_url") and a.get("preview_url"))
-
-
-def _public_original_url(media_row: dict) -> Optional[str]:
-    """The original's URL when it is public (http/https), else None.
-
-    A private original (``s3://`` and the like) is only reachable through the
-    auth-gated ``/api/media/{id}/image`` proxy, which a plain ``<img>`` cannot load
-    (no Authorization header, #305), so the registry never hands that URL out. A
-    client that holds a token fetches the proxy itself.
-    """
-    file_path = media_row.get("file_path") or ""
-    if file_path.startswith(("http://", "https://")):
-        return file_path
-    return None
-
-
-def resolve_url(media_row: dict, size: str = "thumbnail") -> Optional[str]:
-    """Resolve a media row to a URL a plain ``<img>`` can load, or None.
-
-    Fallback chains:
-    - ``thumbnail`` → thumbnail_url → preview_url → public original
-    - ``preview``   → preview_url   → public original (never the tiny thumbnail)
-    - ``original``  → public original
-
-    None means there is no rendition yet and the original is private: the UI shows
-    its no-thumbnail placeholder.
-    """
-    assets = _assets(media_row)
-    if size == "thumbnail":
-        return assets.get("thumbnail_url") or assets.get("preview_url") or _public_original_url(media_row)
-    if size == "preview":
-        return assets.get("preview_url") or _public_original_url(media_row)
-    return _public_original_url(media_row)
-
-
-def with_resolved_urls(media_row: dict) -> dict:
-    """Return the row plus pre-resolved thumbnail/preview/original URLs, each possibly None."""
-    return {
-        **media_row,
-        "thumbnail_url": resolve_url(media_row, "thumbnail"),
-        "preview_url": resolve_url(media_row, "preview"),
-        "original_url": resolve_url(media_row, "original"),
-    }
 
 
 # ── Rendition generation (orchestration) ─────────────────────────────
@@ -145,8 +99,8 @@ async def prepare_media_assets(media_row: dict) -> dict:
     preview_url = await upload_rendition(f"previews/{deployment_id}/{media_id}.jpg", preview)
 
     # NOTE: storage_provider/storage_key describe the *original* file's location and must
-    # be set as a pair (chk_storage_complete). Renditions live in Supabase Storage and are
-    # addressed by the *_url columns, so we leave both NULL here rather than half-populating.
+    # be set as a pair (chk_storage_complete). Renditions are addressed by the
+    # *_url columns, so we leave both NULL here rather than half-populating.
     patch = {
         "media_id": media_id,
         "thumbnail_url": thumb_url,

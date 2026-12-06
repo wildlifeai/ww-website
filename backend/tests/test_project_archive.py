@@ -265,6 +265,55 @@ async def test_the_claim_leases_the_active_deployments_of_a_job_that_spans_both(
     assert ended == [("job-archived", MESSAGE, store.JobStatus.COMPLETED)]
 
 
+@pytest.fixture
+def pending(monkeypatch):
+    """``batch_lease.pending_summary`` over the given queued rows, the deployments in ``_db()``, one
+    photo a deployment, one photo enough to start a GPU run, and the job writes captured."""
+    rows: list[dict] = []
+    patches: list[tuple] = []
+
+    async def patch_job_data(job_id, patch, status=None):
+        patches.append((job_id, patch, status))
+        return patch
+
+    monkeypatch.setattr(batch_lease, "_batch_rows", lambda status: rows)
+    monkeypatch.setattr(batch_lease, "create_service_client", _db().client)
+    monkeypatch.setattr(batch_lease, "patch_job_data", patch_job_data)
+    monkeypatch.setattr(batch_lease, "_count_media", lambda deployment_ids: len(deployment_ids))
+    monkeypatch.setattr(settings, "BATCH_MIN_PHOTOS", 1)
+    return SimpleNamespace(rows=rows, patches=patches)
+
+
+async def test_a_queue_of_only_archived_projects_jobs_starts_no_gpu_run_and_ends_them(pending):
+    pending.rows.append(_queued_row("job-archived", [DEP_ARCHIVED]))
+    summary = await batch_lease.pending_summary()
+    assert (summary["submit"], summary["jobs"], summary["photos"]) == (False, 0, 0)
+    assert pending.patches == [("job-archived", {"progress": 1.0, "message": MESSAGE}, store.JobStatus.COMPLETED)]
+
+
+async def test_a_job_with_active_deployments_too_is_counted_as_before(pending):
+    pending.rows.extend([_queued_row("job-archived", [DEP_ARCHIVED]), _queued_row("job-mixed", [DEP_ARCHIVED, DEP_ACTIVE])])
+    summary = await batch_lease.pending_summary()
+    # Every photo of the mixed job's deployments, as _job_cost counts it; the claim sends the active ones.
+    assert (summary["submit"], summary["jobs"], summary["photos"]) == (True, 1, 2)
+    assert [job_id for job_id, _patch, _status in pending.patches] == ["job-archived"]
+
+
+async def test_a_claim_holding_the_queue_ends_the_archived_jobs_itself(pending):
+    pending.rows.append(_queued_row("job-archived", [DEP_ARCHIVED]))
+    async with locks.exclusive("batch-claim"):
+        summary = await batch_lease.pending_summary()
+    assert summary["jobs"] == 0 and pending.patches == []
+
+
+async def test_a_project_unarchived_before_the_lock_leaves_its_job_queued(pending, monkeypatch):
+    pending.rows.append(_queued_row("job-archived", [DEP_ARCHIVED]))
+    answers = iter([{DEP_ARCHIVED}, set()])
+    monkeypatch.setattr(batch_lease, "_archived_deployments", lambda deployment_ids: next(answers))
+    summary = await batch_lease.pending_summary()
+    assert summary["jobs"] == 0 and pending.patches == []
+
+
 def test_the_nightly_fill_in_skips_archived_projects():
     db = _db()
     db.rows("media").clear()

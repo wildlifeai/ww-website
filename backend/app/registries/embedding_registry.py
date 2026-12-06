@@ -4,7 +4,7 @@
 
 Defines the DINOv3 variants, their **per-variant** vector space
 (``embedding_runs.vector_space``), the exact image preprocessing/pooling constants, and the HDBSCAN /
-UMAP / active-learning parameters used across the v4 pipeline.
+UMAP parameters used across the v4 pipeline.
 
 Per-variant dims (important): the server variant (ViT-H/16+) emits 1280-d; the
 local WebGPU variant (ViT-S/16) emits 384-d. They are **different vector spaces**,
@@ -191,16 +191,6 @@ def purity_bucket(purity: float) -> str:
     if purity >= PURITY_SAMPLE_THRESHOLD:
         return "medium"
     return "low"
-
-
-# ── Active learning score weights (Phase 8) ──────────────────────────
-
-ACTIVE_LEARNING_WEIGHTS = {
-    "novelty": 0.35,
-    "uncertainty": 0.35,
-    "disagreement": 0.20,
-    "outlier_boost": 0.10,
-}
 
 
 # ── Frontend / WebGPU export ─────────────────────────────────────────

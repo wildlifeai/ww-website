@@ -8,7 +8,8 @@ GPU jobs dispatched under ``WORKER_BACKEND=lambda`` wait in ``api_jobs`` with a
 :func:`heartbeat`, uploads results parts (:func:`part_target`, :func:`store_part`),
 announces each (:func:`part_complete`, which starts ingest) and ends with :func:`finish`.
 A queued job of an archived project is completed at the claim instead of leased, and a job that
-spans several projects leaves out the deployments of the archived ones (#657).
+spans several projects leaves out the deployments of the archived ones (#657). :func:`pending_summary`
+leaves such a job out of its count and completes it too, so it starts no GPU run (#682).
 It asks for more until :func:`lease_answer` says nothing more can come, which waits for the
 groupings its own annotate jobs queue once ingested (#572). Each request carries the Slurm job's
 deadline, and :func:`claim` leases only the jobs that fit before it (:class:`TimeLeft`, #619),
@@ -68,7 +69,7 @@ from app.schemas.job import JobStatus
 from app.services import object_store
 from app.services.db_utils import rows_of
 from app.services.inference_cache import INFERENCE_CONTRACT
-from app.services.supabase_client import create_service_client, did_not_answer
+from app.services.supabase_client import create_service_client, did_not_answer, unanswered_cause
 
 if TYPE_CHECKING:
     from app.jobs.pipeline_run import AnnotateRun
@@ -196,13 +197,12 @@ def _count_media(deployment_ids: list[str]) -> int:
     return int(getattr(resp, "count", 0) or 0)
 
 
-def _estimate_photos(dispatch: dict) -> int:
+def _named_photos(dispatch: dict) -> Optional[int]:
+    """The photos a job names (``media_ids``, a selection); None for a job over its deployments' photos."""
     kwargs = dispatch.get("kwargs") or {}
     args = dispatch.get("args") or []
     media_ids = kwargs.get("media_ids") or (args[3] if dispatch.get("name") == "annotate_deployments_job" and len(args) > 3 else None)
-    if media_ids:
-        return len(media_ids)
-    return _count_media(_job_deployments(dispatch))
+    return len(media_ids) if media_ids else None
 
 
 def queues_grouping(dispatch: dict) -> bool:
@@ -216,27 +216,41 @@ def _grouping_photos(dispatch: dict) -> int:
     return _count_media(_job_deployments(dispatch)) if queues_grouping(dispatch) else 0
 
 
+def _job_photos(dispatch: dict) -> tuple[int, int]:
+    """A job's photos, an upper bound on its work (the selection it names, else every photo of its
+    deployments), and those its grouping embeds (:func:`_grouping_photos`). Where both are the
+    deployments' photos, one count serves both (#670). Blocking."""
+    named = _named_photos(dispatch)
+    grouping = queues_grouping(dispatch)
+    counted = _count_media(_job_deployments(dispatch)) if named is None or grouping else 0
+    return (counted if named is None else named), (counted if grouping else 0)
+
+
 def _grouping_budget(photos: int) -> float:
     """Slurm time for groupings over ``photos`` photos: the last part's ingest, then DINOv3 on each."""
     return settings.BATCH_PART_MAX_PHOTOS * INGEST_SECONDS_PER_PHOTO_BUDGET + photos * EMBED_SECONDS_PER_PHOTO_BUDGET if photos else 0.0
 
 
-def _grouping_seconds(dispatches: list[dict]) -> float:
-    """Slurm time for the groupings these jobs queue once finalised. Blocking."""
-    return _grouping_budget(sum(_grouping_photos(d) for d in dispatches))
-
-
 async def pending_summary() -> dict:
-    """What the cron needs: whether to submit a Slurm job, which image, and for how long."""
+    """What the cron needs: whether to submit a Slurm job, which image, and for how long.
 
-    def _run() -> dict:
+    A ready job whose every deployment is in an archived project is left out (#682): the claim
+    would only complete it (:func:`_prepare`), so it is completed here, and a queue of nothing else
+    starts no GPU run. A job with active deployments too is counted as before, every photo of its
+    deployments, as :func:`_job_cost` counts it.
+    """
+
+    def _run() -> tuple[dict, list[str]]:
         now = _now()
-        rows = [r for r in _batch_rows(JobStatus.QUEUED) if _ready(r, now)]
-        photos = sum(_estimate_photos((r.get("job_data") or {}).get("dispatch") or {}) for r in rows)
+        ready = [r for r in _batch_rows(JobStatus.QUEUED) if _ready(r, now)]
+        archived = _archived_jobs(ready)
+        rows = [r for r in ready if r["id"] not in archived]
+        counts = [_job_photos((r.get("job_data") or {}).get("dispatch") or {}) for r in rows]
+        photos = sum(c[0] for c in counts)
         oldest = min((str((r.get("job_data") or {}).get("dispatch", {}).get("queued_at") or "") for r in rows), default="")
         oldest_minutes = (now - datetime.fromisoformat(oldest)).total_seconds() / 60 if oldest else 0.0
         submit = bool(rows) and (photos >= settings.BATCH_MIN_PHOTOS or oldest_minutes >= settings.BATCH_MAX_WAIT_MINUTES)
-        grouping = _grouping_seconds([(r.get("job_data") or {}).get("dispatch") or {} for r in rows])
+        grouping = _grouping_budget(sum(c[1] for c in counts))
         minutes = TIME_LIMIT_OVERHEAD_MINUTES + math.ceil((photos * SECONDS_PER_PHOTO_BUDGET + grouping) / 60)
         return {
             "jobs": len(rows),
@@ -246,16 +260,43 @@ async def pending_summary() -> dict:
             "image": settings.GPU_IMAGE,
             "time_limit_minutes": max(TIME_LIMIT_MIN_MINUTES, min(minutes, TIME_LIMIT_MAX_MINUTES)),
             "contract": INFERENCE_CONTRACT,
-        }
+        }, archived
 
-    return await asyncio.to_thread(_run)
+    summary, archived = await asyncio.to_thread(_run)
+    if archived:
+        await _complete_archived_jobs(archived)
+    return summary
+
+
+async def _complete_archived_jobs(job_ids: list[str]) -> None:
+    """Complete the queued jobs among ``job_ids`` that are still queued and in archived projects only.
+
+    Under the ``batch-claim`` lock, so no claim leases one meanwhile, and each read again inside it:
+    a project unarchived since leaves its job queued. When a claim holds the lock, that claim
+    completes them itself (:func:`_prepare`), so this one leaves them to it.
+    """
+    from app.services.locks import LockBusy, exclusive
+
+    try:
+        async with exclusive("batch-claim", wait=False, ttl_seconds=120):
+
+            def _still() -> list[str]:
+                rows = [r for r in _batch_rows(JobStatus.QUEUED) if r["id"] in job_ids]
+                return _archived_jobs(rows)
+
+            for job_id in await asyncio.to_thread(_still):
+                logger.info("batch_pending_job_archived", job_id=job_id)
+                await _complete_archived(job_id)
+    except LockBusy:
+        logger.info("batch_pending_archived_left_to_claim", jobs=len(job_ids))
 
 
 def _job_cost(dispatch: dict) -> tuple[float, int]:
     """A batch job's GPU seconds and the photos its grouping embeds, counted as :func:`pending_summary`
     counts them: its photos (an upper bound) at :data:`SECONDS_PER_PHOTO_BUDGET`, or an embed job's
-    at :data:`EMBED_SECONDS_PER_PHOTO_BUDGET`, DINOv3 alone. Blocking, count queries only."""
-    return _estimate_photos(dispatch) * _photo_seconds(dispatch), _grouping_photos(dispatch)
+    at :data:`EMBED_SECONDS_PER_PHOTO_BUDGET`, DINOv3 alone. Blocking, one count query at most."""
+    photos, grouping = _job_photos(dispatch)
+    return photos * _photo_seconds(dispatch), grouping
 
 
 def _photo_seconds(dispatch: dict) -> float:
@@ -337,6 +378,12 @@ def _media_item(lease_id: str, media: dict, projects: dict[str, frozenset[str]])
 
 
 def _public_rendition(url: str) -> bool:
+    """True for a crop anyone can fetch: one served from ``RENDITIONS_BASE_URL`` (#688), or one
+    still in a public Supabase bucket until the rendition move rewrites it."""
+    from app.services.storage import rendition_url, renditions_in_s3
+
+    if renditions_in_s3() and url.startswith(rendition_url("")):
+        return True
     return url.startswith(f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/public/")
 
 
@@ -416,6 +463,19 @@ def _archived_deployments(deployment_ids: list[str]) -> set[str]:
     return archived_deployment_ids(create_service_client(), deployment_ids) if deployment_ids else set()
 
 
+def _archived_jobs(rows: list[dict]) -> list[str]:
+    """The ids of the job rows whose every deployment is in an archived project: one read of the
+    deployments of all of them (#682). Blocking."""
+    covers = {r["id"]: _job_deployments((r.get("job_data") or {}).get("dispatch") or {}) for r in rows}
+    archived = _archived_deployments(list(dict.fromkeys(d for deps in covers.values() for d in deps)))
+    return [job_id for job_id, deps in covers.items() if deps and archived.issuperset(deps)]
+
+
+async def _complete_archived(job_id: str) -> None:
+    """Close a job queued before its project was archived, with the message the API answers such a request with."""
+    await patch_job_data(job_id, {"progress": 1.0, "message": ARCHIVED_MESSAGE}, status=JobStatus.COMPLETED)
+
+
 async def _annotate_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> Optional[dict]:
     """The photos (``sources``) and models of one annotate job, or None when the pipeline has nothing
     to run. The deployments in ``skip`` are left out."""
@@ -480,7 +540,7 @@ async def _prepare(job_id: str, dispatch: dict) -> Optional[dict]:
         skip = frozenset(await asyncio.to_thread(_archived_deployments, deployments))
         if deployments and skip.issuperset(deployments):
             logger.info("batch_claim_job_archived", job_id=job_id)
-            await patch_job_data(job_id, {"progress": 1.0, "message": ARCHIVED_MESSAGE}, status=JobStatus.COMPLETED)
+            await _complete_archived(job_id)
             return _ARCHIVED
         return await (_embed_work(dispatch, skip) if dispatch.get("kind") == "embed" else _annotate_work(dispatch, skip))
     except Exception as exc:  # noqa: BLE001 - one bad job must not block the queue
@@ -805,9 +865,11 @@ async def lease_answer(max_photos: Optional[int] = None, slurm_job_id: str = "",
     The jobs are read before the queue: a job finalised in between has queued its grouping
     already, so :func:`claim` finds it, and a bare null never leaves a grouping behind.
 
-    When the database does not answer, ``lease_id`` null with ``retry_after_seconds`` too, which an
-    older GPU image also follows (#628). A claim it stopped part way leaves the jobs it had marked
-    to its lease, which no heartbeat renews: the reaper requeues them once it expires.
+    When the database does not answer (:func:`did_not_answer`, a statement timeout included, #670),
+    ``lease_id`` null with ``retry_after_seconds`` too, which an older GPU image also follows
+    (#628), logged with its cause. A claim it stopped part way leaves the jobs it had marked to its
+    lease, which no heartbeat renews: the reaper requeues them once it expires. Any other error is
+    a 500, which ends the run: one that repeats on every call would keep it asking until its deadline.
     """
     try:
         wait = await awaiting_grouping(slurm_job_id, deadline)
@@ -815,7 +877,7 @@ async def lease_answer(max_photos: Optional[int] = None, slurm_job_id: str = "",
     except Exception as exc:
         if not did_not_answer(exc):
             raise
-        logger.warning("batch_lease_database_unanswered", slurm_job_id=slurm_job_id, error=str(exc))
+        logger.warning("batch_lease_database_unanswered", slurm_job_id=slurm_job_id, cause=unanswered_cause(exc), error=str(exc))
         return {"lease_id": None, "retry_after_seconds": RETRY_AFTER_SECONDS}
     if manifest:
         return manifest

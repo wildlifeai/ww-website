@@ -106,6 +106,7 @@ function WithoutGpsList({ deployments, labels, onEdited }: {
   onEdited: () => void
 }) {
   const roles = useProjectRoles()
+  const { isDemo } = useAuth()
   const [editingId, setEditingId] = useState<string | null>(null)
   if (deployments.length === 0) return null
   return (
@@ -116,7 +117,7 @@ function WithoutGpsList({ deployments, labels, onEdited }: {
           {deployments.map(d => (
             <li key={d.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.3rem 0', borderTop: '1px solid var(--border)' }}>
               <span>{labels.get(d.id) ?? d.id.slice(0, 8)}</span>
-              {!roles.loading && roles.canWrite(d.project_id) && (
+              {!isDemo && !roles.loading && roles.canWrite(d.project_id) && (
                 <button onClick={() => setEditingId(d.id)} style={LINK_BTN}>
                   <MapPin size={12} aria-hidden />Edit location
                 </button>

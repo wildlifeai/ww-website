@@ -11,10 +11,14 @@
  *   deployment's project (project_viewer and up) and ww_admin, so every role sees the same list.
  * - Supabase Realtime does not resend changes missed while disconnected, so the page reads the
  *   newest page again after a reconnect and on return to the tab; `withNewestPage` merges it.
+ * - Each message's signal (`rssi`, `snr`, `gateway_count`, ww-backend#414) is read only where
+ *   `lorawan_messages` has those columns (`withOptionalColumns`): until ww-backend's promotion,
+ *   production's does not.
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { chunk } from './readAllPages'
 import { ID_CHUNK } from './realtimeReads'
+import { withOptionalColumns } from './optionalColumns'
 
 export const FEED_PAGE = 50
 export const FEED_CAP = 500
@@ -38,6 +42,10 @@ export interface FeedRow {
   opIndex: number | null
   opValue: number | null
   opError: number | null
+  /** The best gateway's RSSI (dBm) and SNR (dB), and how many gateways heard the message. */
+  rssi: number | null
+  snr: number | null
+  gatewayCount: number | null
 }
 
 interface ParsedValues {
@@ -56,12 +64,17 @@ export interface MessageRow {
   id: string
   deployment_id: string | null
   received_at: string | null
+  /** Absent where `lorawan_messages` has no signal columns yet (ww-backend#414). */
+  rssi?: number | null
+  snr?: number | null
+  gateway_count?: number | null
   lorawan_parsed_messages: ParsedValues[]
 }
 
-export const FEED_SELECT =
-  'id, deployment_id, received_at, lorawan_parsed_messages!inner(kind, nn_detections, battery_mv, battery_level, sd_free_pct, '
+const PARSED_SELECT = 'lorawan_parsed_messages!inner(kind, nn_detections, battery_mv, battery_level, sd_free_pct, '
   + 'self_test_bits, op_index, op_value, op_error)'
+export const FEED_SELECT = `id, deployment_id, received_at, ${PARSED_SELECT}`
+export const FEED_SIGNAL_SELECT = `id, deployment_id, received_at, rssi, snr, gateway_count, ${PARSED_SELECT}`
 
 export function isFeedKind(kind: string): boolean {
   return FEED_KINDS.includes(kind)
@@ -75,6 +88,7 @@ export function toFeedRow(m: MessageRow): FeedRow | null {
     id: m.id, deploymentId: m.deployment_id, receivedAt: m.received_at, kind: p.kind, detections: p.nn_detections,
     batteryMv: p.battery_mv, batteryPct: p.battery_level, sdFreePct: p.sd_free_pct, selfTestBits: p.self_test_bits,
     opIndex: p.op_index, opValue: p.op_value, opError: p.op_error,
+    rssi: m.rssi ?? null, snr: m.snr ?? null, gatewayCount: m.gateway_count ?? null,
   }
 }
 
@@ -114,6 +128,35 @@ export function batteryText(r: { batteryMv: number | null; batteryPct: number | 
 
 export function sdFreeText(r: { sdFreePct: number | null }): string {
   return r.sdFreePct == null ? '-' : `${r.sdFreePct}%`
+}
+
+/**
+ * "-97 dBm, 7.5 dB": the RSSI and SNR of the gateway that heard the message best; a dash for a
+ * message with no gateway list. A message here, a camera's newest with a signal on the Cameras tab.
+ */
+export function signalText(r: { rssi: number | null; snr: number | null }): string {
+  const parts = [
+    r.rssi != null && `${r.rssi} dBm`,
+    r.snr != null && `${Math.round(r.snr * 10) / 10} dB`,
+  ]
+  return parts.filter(Boolean).join(', ') || '-'
+}
+
+/** "Heard by 2 gateways", for the hover; undefined when the count is not known. */
+export function gatewaysText(r: { gatewayCount: number | null }): string | undefined {
+  if (r.gatewayCount == null) return undefined
+  return `Heard by ${r.gatewayCount} gateway${r.gatewayCount === 1 ? '' : 's'}`
+}
+
+/**
+ * The hover on a camera's signal: how many gateways heard the message, and, when it is not the
+ * camera's newest (that one came with no gateway list), how long ago it came.
+ */
+export function cameraSignalHover(
+  t: { gatewayCount: number | null; signalAt: string | null; lastSeen: string | null }, now = Date.now(),
+): string | undefined {
+  const older = t.signalAt != null && t.signalAt !== t.lastSeen ? `from its message ${agoLabel(t.signalAt, now)}` : null
+  return [gatewaysText(t), older].filter(Boolean).join(', ') || undefined
 }
 
 /** Newest first, as the database orders them: by time, then id. */
@@ -199,9 +242,9 @@ export async function fetchFeedPage(
   { before, limit = FEED_PAGE }: { before?: FeedRow; limit?: number } = {},
 ): Promise<FeedPage> {
   if (deploymentIds.length === 0 || limit <= 0) return { rows: [], full: false }
-  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => {
+  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => withOptionalColumns('lorawan_signal', signal => {
     let q = db.from('lorawan_messages')
-      .select(FEED_SELECT)
+      .select(signal ? FEED_SIGNAL_SELECT : FEED_SELECT)
       .in('deployment_id', ids)
       .in('lorawan_parsed_messages.kind', FEED_KINDS)
       // DESC puts a message with no time first.
@@ -211,7 +254,7 @@ export async function fetchFeedPage(
       q = q.or(`received_at.lt.${t},and(received_at.eq.${t},id.lt.${before.id})`)
     }
     return q.order('received_at', { ascending: false }).order('id', { ascending: false }).limit(limit)
-  }))
+  })))
   const rows: FeedRow[] = []
   for (const { data, error } of reads) {
     if (error) throw new Error(error.message)
@@ -226,11 +269,11 @@ export async function fetchFeedPage(
 
 /** One message as a feed row, read when its decoded row arrives live; null when it does not show. */
 export async function fetchFeedMessage(db: SupabaseClient, messageId: string): Promise<FeedRow | null> {
-  const { data, error } = await db.from('lorawan_messages')
-    .select(FEED_SELECT)
+  const { data, error } = await withOptionalColumns('lorawan_signal', signal => db.from('lorawan_messages')
+    .select(signal ? FEED_SIGNAL_SELECT : FEED_SELECT)
     .eq('id', messageId)
     .in('lorawan_parsed_messages.kind', FEED_KINDS)
-    .limit(1)
+    .limit(1))
   if (error) throw new Error(error.message)
   const m = (data ?? [])[0] as unknown as MessageRow | undefined
   return m ? toFeedRow(m) : null

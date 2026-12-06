@@ -86,7 +86,11 @@ How the accounts are laid out and how a person signs in:
 * `deploy-aws.yml` deploys as the role `ww-gha-deploy` (`infra/aws/shared.yaml`), and
   CloudFormation acts with its rights, which it cannot widen itself. A new resource type in
   `template.yaml` needs its actions added to that role in `shared.yaml` first, deployed from a
-  workstation, or the next `deploy-aws.yml` run fails.
+  workstation, or the next `deploy-aws.yml` run fails. Every role it creates carries the permissions
+  boundary `ww-<env>-function-boundary` from `shared.yaml` (#498), so an AWS action a function gains
+  in `template.yaml` goes into that boundary first too, or the call is denied at run time. How to
+  deploy `shared.yaml`, and its `EnforceBoundary` parameter: the deployment guide's
+  [Changing `ww-shared`](../../../documentation/resources/deployment-guide.md#changing-ww-shared).
 * A changed `/ww/<env>/` parameter reaches a function only at its next cold start
   (`app/aws_params.py`): restart both functions before testing it, with the configuration update in
   the deployment guide's
@@ -106,7 +110,9 @@ How the accounts are laid out and how a person signs in:
   when dev and production both have it on, as `FF_SPECIESNET_ENABLED` did in #563), so a local
   backend's uploads need
   `AWS_PROFILE` set in the shell that starts it; `.env` cannot
-  set it, as pydantic-settings does not export to `os.environ`, where boto3 looks.
+  set it, as pydantic-settings does not export to `os.environ`, where boto3 looks. That is a venv
+  backend: the compose stack passes no `S3_*` setting and no AWS sign-in, so it stores no upload
+  and reads no original from S3. Either way it writes to cloud dev's database and bucket.
 * Deploying from a workstation, including the Windows ECR login trap: the "Setting up step 1"
   table in the
   [migration report](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).

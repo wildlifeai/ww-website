@@ -4,8 +4,7 @@
 
 Thin HTTP layer (envelope responses); the logic is in domain/wildlife_brain.py, the pgvector
 vector store, domain/human_verdicts.py for the label writes (cluster confirm and undo,
-review) and domain/cluster_labels.py for the species a cluster mixes. The active-learning
-routes are behind ``FF_ACTIVE_LEARNING_ENABLED``; the rest have no flag (#563).
+review) and domain/cluster_labels.py for the species a cluster mixes. No flag (#563).
 """
 
 from __future__ import annotations
@@ -20,7 +19,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from app.authz import (
     WRITE_REFUSED,
     accessible_deployment_ids,
-    assert_access,
     media_org_deployment_ids,
     require_cluster_write,
     require_deployment_access,
@@ -31,7 +29,6 @@ from app.authz import (
     require_system_admin,
     writable_media_ids,
 )
-from app.config import settings
 from app.dependencies import get_current_user, get_verified_user, require_not_demo
 from app.domain import cluster_labels, embedding_lifecycle, human_verdicts
 from app.domain.pipeline import read_by_media
@@ -46,15 +43,13 @@ from app.schemas.brain import (
     ReviewBatchRequest,
     ReviewDecisionRequest,
 )
-from app.schemas.common import ApiError, ApiMeta, ApiResponse, feature_disabled
+from app.schemas.common import ApiError, ApiMeta, ApiResponse
 from app.services.db_utils import read_all, row_of, rows_of
 from app.services.supabase_client import create_service_client
 
 logger = structlog.get_logger()
 
 router = APIRouter(prefix="/api/brain", tags=["brain"])
-
-ACTIVE_LEARNING_OFF = "Active learning is disabled (FF_ACTIVE_LEARNING_ENABLED)."
 
 
 @router.post("/embed/{deployment_id}", dependencies=[Depends(require_deployment_write)])
@@ -396,62 +391,6 @@ async def reprocess_all_endpoint(request: Request, body: ReprocessAllRequest | N
     job_id = await create_job(user_id=user.id, kind="ai_reprocess", label="Reprocess all deployments")
     await enqueue_job("reprocess_all_job", job_id, body.model_name)
     return ApiResponse(data={"job_id": job_id, "status": "queued", "scope": "global"}, meta=ApiMeta(request_id=req_id))
-
-
-@router.get("/compare-runs")
-async def compare_runs_endpoint(request: Request, run_a: str = Query(...), run_b: str = Query(...), user=Depends(get_current_user)):
-    """Compare cluster assignments between two embedding runs."""
-    req_id = getattr(request.state, "request_id", None)
-
-    # Object-level authz: both runs (query params) resolve to a deployment the
-    # caller must be able to access.
-    svc = create_service_client()
-
-    def _run_deployment(run_id: str):
-        resp = svc.table("embedding_runs").select("deployment_id").eq("id", run_id).limit(1).execute()
-        rows = rows_of(resp)
-        return rows[0]["deployment_id"] if rows else None
-
-    for _rid in (run_a, run_b):
-        await assert_access(user.id, deployment_id=await asyncio.to_thread(_run_deployment, _rid))
-
-    from app.domain.embedding_lifecycle import compare_runs
-
-    result = await compare_runs(run_a, run_b)
-    return ApiResponse(data=result, meta=ApiMeta(request_id=req_id))
-
-
-# ── Active learning + review queue (Phase 8) ─────────────────────────
-
-
-@router.post("/recalculate-al-scores/{deployment_id}", dependencies=[Depends(require_deployment_write), Depends(require_not_demo)])
-async def recalculate_al_scores(request: Request, deployment_id: str, user=Depends(get_current_user)):
-    """Enqueue an active-learning score recompute for a deployment."""
-    req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_ACTIVE_LEARNING_ENABLED:
-        return feature_disabled(req_id, ACTIVE_LEARNING_OFF)
-
-    from app.jobs.dispatch import enqueue_job
-    from app.jobs.store import create_job
-
-    job_id = await create_job(
-        user_id=user.id, kind="active_learning", label=f"Recompute AL scores {deployment_id[:8]}", deployment_ids=[deployment_id]
-    )
-    await enqueue_job("recompute_al_job", job_id, deployment_id)
-    return ApiResponse(data={"job_id": job_id, "status": "queued", "deployment_id": deployment_id}, meta=ApiMeta(request_id=req_id))
-
-
-@router.get("/review-queue/{deployment_id}", dependencies=[Depends(require_deployment_access)])
-async def review_queue(request: Request, deployment_id: str, limit: int = Query(50, ge=1, le=200), user=Depends(get_current_user)):
-    """Media ranked by active_learning_score DESC, with AI label + score reasons."""
-    req_id = getattr(request.state, "request_id", None)
-    if not settings.FF_ACTIVE_LEARNING_ENABLED:
-        return feature_disabled(req_id, ACTIVE_LEARNING_OFF)
-
-    from app.domain.active_learning import get_review_queue
-
-    rows = await get_review_queue(deployment_id, limit)
-    return ApiResponse(data={"queue": rows, "count": len(rows)}, meta=ApiMeta(request_id=req_id))
 
 
 # Registered before /review/{media_id}, which would otherwise take "batch" for a photo id.

@@ -16,11 +16,6 @@ from app.config import settings
 from app.domain import embedding_lifecycle, wildlife_brain
 from app.services import dinov3
 
-
-def test_active_learning_stays_off_by_default():
-    assert type(settings).model_fields["FF_ACTIVE_LEARNING_ENABLED"].default is False
-
-
 # ── unavailable_reason ───────────────────────────────────────────────
 
 
@@ -194,10 +189,3 @@ def test_embed_route_queues_a_job(brain_client, monkeypatch):
     assert r.status_code == 200
     assert r.json()["data"]["job_id"] == "job1"
     assert queued == [("embed_deployment_job", ("job1", "d1", None))]
-
-
-def test_review_queue_with_active_learning_off_is_feature_disabled(brain_client, monkeypatch):
-    monkeypatch.setattr(settings, "FF_ACTIVE_LEARNING_ENABLED", False)
-    r = brain_client.get("/api/brain/review-queue/d1")
-    assert r.status_code == 200
-    assert r.json()["error"]["code"] == "FEATURE_DISABLED"

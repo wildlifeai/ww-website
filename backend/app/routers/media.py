@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from app.authz import WRITE_REFUSED, require_deployment_access, require_media_access, require_media_write, writable_media_ids
 from app.config import settings
 from app.dependencies import get_current_user, get_user_client, get_verified_user, require_not_demo
-from app.domain.media_registry import BoxCropRefused, RenditionUploadError, resolve_url, with_resolved_urls, write_box_crop
+from app.domain.media_registry import BoxCropRefused, RenditionUploadError, write_box_crop
 from app.domain.media_resolver import MediaRef, serve_media
 from app.domain.pipeline import PipelineBusyError
 from app.domain.project_archive import refuse_if_archived
@@ -27,14 +27,11 @@ from app.jobs.pipeline_run import start_selected_run
 from app.schemas.common import ApiError, ApiMeta, ApiResponse, feature_disabled
 from app.schemas.pipeline import PipelineStepType
 from app.services import supabase_client
-from app.services.db_utils import row_of, rows_of
+from app.services.db_utils import row_of
 
 logger = structlog.get_logger()
 
 router = APIRouter(prefix="/api/media", tags=["media"])
-
-# Columns the grid + resolver need (media + its 1:1 media_assets renditions).
-_REGISTRY_SELECT = "id, file_path, file_name, timestamp, deployment_id, media_assets(thumbnail_url, preview_url, animal_crop_url, storage_provider)"
 
 
 @router.get("/{media_id}/image", dependencies=[Depends(require_media_access)])
@@ -87,32 +84,6 @@ async def get_media_image(
     )
 
 
-# ── Media Registry (Phase 6) ─────────────────────────────────────────
-
-
-@router.get("/{media_id}/resolve", dependencies=[Depends(require_media_access)])
-async def resolve_media_url(
-    request: Request,
-    media_id: str,
-    size: Literal["thumbnail", "preview", "original"] = Query("thumbnail"),
-    user=Depends(get_current_user),
-):
-    """Return a URL a plain ``<img>`` can load for a media item, regardless of storage provider.
-
-    ``url`` is null when the photo has no rendition yet and its original is private.
-    """
-    req_id = getattr(request.state, "request_id", None)
-    client = supabase_client.create_anon_client()
-    row = row_of(client.table("media").select(_REGISTRY_SELECT).eq("id", media_id).maybe_single().execute())
-    if not row:
-        return ApiResponse(error=ApiError(code="NOT_FOUND", message="Media not found"), meta=ApiMeta(request_id=req_id))
-
-    return ApiResponse(
-        data={"media_id": media_id, "size": size, "url": resolve_url(row, size)},
-        meta=ApiMeta(request_id=req_id),
-    )
-
-
 @router.post(
     "/{media_id}/observations/{observation_id}/crop",
     dependencies=[Depends(require_media_write), Depends(require_not_demo)],
@@ -131,34 +102,6 @@ async def box_crop(request: Request, media_id: str, observation_id: str, user=De
     except RenditionUploadError as e:
         return ApiResponse(error=ApiError(code="CROP_FAILED", message=str(e), retryable=True), meta=ApiMeta(request_id=req_id))
     return ApiResponse(data={"observation_id": observation_id, "crop_url": url}, meta=ApiMeta(request_id=req_id))
-
-
-@router.get("/registry/{deployment_id}", dependencies=[Depends(require_deployment_access)])
-async def media_registry(
-    request: Request,
-    deployment_id: str,
-    page: int = Query(1, ge=1),
-    page_size: int = Query(200, ge=1, le=500),
-    user=Depends(get_current_user),
-):
-    """Paginated media list with pre-resolved URLs, null where only the private original exists."""
-    req_id = getattr(request.state, "request_id", None)
-    offset = (page - 1) * page_size
-    client = supabase_client.create_anon_client()
-    result = (
-        client.table("media")
-        .select(_REGISTRY_SELECT)
-        .eq("deployment_id", deployment_id)
-        .is_("deleted_at", "null")
-        .order("timestamp", desc=False)
-        .range(offset, offset + page_size - 1)
-        .execute()
-    )
-    rows = [with_resolved_urls(r) for r in rows_of(result)]
-    return ApiResponse(
-        data={"media": rows, "page": page, "page_size": page_size, "count": len(rows)},
-        meta=ApiMeta(request_id=req_id),
-    )
 
 
 @router.post("/thumbnails/{deployment_id}", dependencies=[Depends(require_deployment_access)])

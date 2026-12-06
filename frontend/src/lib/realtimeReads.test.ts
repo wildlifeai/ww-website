@@ -1,14 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   fetchDeploymentUpdate, fetchFieldDeployments, fetchLatestTelemetry, fetchLorawanDetections, firmwareText,
   hasLorawanCameras, isLorawanCamera, startOfLocalDay, sumDetections, temperatureText, withEntry, withLastSeen, DETECTION_HOURS, ID_CHUNK, NO_MESSAGE,
+  TELEMETRY_COLUMNS, TELEMETRY_SIGNAL_COLUMNS,
 } from './realtimeReads'
 import { batteryText, sdFreeText } from './lorawanFeed'
+import { resetOptionalColumns } from './optionalColumns'
 import { PAGE_SIZE } from './liveObservations'
 
 type Call = [string, ...unknown[]]
-type Answer = { data: unknown[] | null; error: { message: string } | null }
+type Answer = { data: unknown[] | null; error: { message: string; code?: string } | null }
 
 /**
  * A client that records each query's calls and answers in turn. A query ends at `range`, or
@@ -49,13 +51,20 @@ const detected = (deployment: string, ...counts: (number | null)[]) => ({
   deployment_id: deployment, lorawan_parsed_messages: counts.map(nn_detections => ({ nn_detections })),
 })
 
+/** PostgREST's answer to a select naming a column production's view does not have yet. */
+const NO_SIGNAL_COLUMN = { message: 'column deployment_latest_lorawan.rssi does not exist', code: '42703' }
+const selectOf = (calls: Call[]) => calls.find(c => c[0] === 'select')?.[1] as string
+
+beforeEach(resetOptionalColumns)
+
 describe('fetchLatestTelemetry', () => {
   it('reads the view once for the deployments and maps each row', async () => {
     const { db, queries } = fakeDb(() => ({ data: [latest('d1', 't1'), latest('d3', 't2', null)], error: null }))
     expect(await fetchLatestTelemetry(db, ['d1', 'd2', 'd3'])).toEqual({ d1: seen('t1'), d3: seen('t2', null) })
     expect(queries).toEqual([[
       ['from', 'deployment_latest_lorawan'],
-      ['select', 'deployment_id, received_at, battery_level, battery_mv, sd_free_pct, temperature_c, health_state, health_reasons'],
+      ['select', 'deployment_id, received_at, battery_level, battery_mv, sd_free_pct, temperature_c, health_state, health_reasons, '
+        + 'rssi, snr, gateway_count, signal_received_at'],
       ['in', 'deployment_id', ['d1', 'd2', 'd3']],
     ]])
   })
@@ -64,15 +73,32 @@ describe('fetchLatestTelemetry', () => {
     const row = {
       ...latest('d1', 't1'), battery_mv: 5612, sd_free_pct: 8, temperature_c: -2,
       health_state: 'fault', health_reasons: ['self_test_bit_9', 'sd_low'],
+      rssi: -97, snr: 7.5, gateway_count: 2, signal_received_at: 't0',
     }
     const { db, queries } = fakeDb(() => ({ data: [row], error: null }))
     expect(await fetchLatestTelemetry(db, ['d1'])).toEqual({
       d1: {
         lastSeen: 't1', batteryMv: 5612, batteryPct: 80, sdFreePct: 8, temperatureC: -2,
-        health: 'fault', healthReasons: ['self_test_bit_9', 'sd_low'],
+        health: 'fault', healthReasons: ['self_test_bit_9', 'sd_low'], rssi: -97, snr: 7.5, gatewayCount: 2, signalAt: 't0',
       },
     })
     expect(JSON.stringify(queries)).not.toContain('sd_card_used_capacity')
+  })
+
+  it('reads without the signal where the view has no such columns yet, and asks that way once', async () => {
+    // Production's view until ww-backend#414 is promoted.
+    const { db, queries } = fakeDb(calls => (selectOf(calls).includes('rssi')
+      ? { data: null, error: NO_SIGNAL_COLUMN }
+      : { data: [latest('d1', 't1')], error: null }))
+    expect(await fetchLatestTelemetry(db, ['d1'])).toEqual({ d1: seen('t1') })
+    expect(await fetchLatestTelemetry(db, ['d1'])).toEqual({ d1: seen('t1') })
+    expect(queries.map(selectOf)).toEqual([TELEMETRY_SIGNAL_COLUMNS, TELEMETRY_COLUMNS, TELEMETRY_COLUMNS])
+  })
+
+  it('throws any other refusal of the read with the signal, without asking again', async () => {
+    const { db, queries } = fakeDb(() => ({ data: null, error: { message: 'permission denied', code: '42501' } }))
+    await expect(fetchLatestTelemetry(db, ['d1'])).rejects.toThrow('permission denied')
+    expect(queries).toHaveLength(1)
   })
 
   it('reads an unknown health_state as none', async () => {

@@ -11,7 +11,15 @@ The rule is in [AGENTS.md](../../../AGENTS.md#non-negotiables): every schema cha
 1. File an issue in `ww-backend` with the exact change (columns, constraints, grants,
    `push_changes`), why, and when it is done. Website work does not edit `ww-backend`'s code,
    docs or skills; its maintainers make the change through their schema workflow
-2. Update this repository only after the change is on `dev`
+2. Update this repository only after the change is on `dev`. Production reads staging, which
+   gets the change only at ww-backend's next promotion, and the website may release first. A
+   read that names a new column goes through `withOptionalColumns` (`frontend/src/lib/optionalColumns.ts`):
+   on a 42703 it reads again without the column, for the rest of the session, so the page shows
+   nothing new there instead of failing. A page that can do without a new function or table says
+   its figures are not available yet on PGRST202 (no such function) or PGRST205 (no such table),
+   as `isUnavailable` in `frontend/src/lib/projectUsage.ts` does, and a backend insert can drop a
+   new nullable column on PGRST204, as `insert_run` in `backend/app/domain/gpu_usage.py` does.
+   Anything else, such as a write the feature needs, waits for the promotion
 
 **No live database is changed by hand, from here or anywhere.** Dev and staging, which serves
 wildlifewatcher.ai, change only through ww-backend migrations, merged to its `dev` first and then

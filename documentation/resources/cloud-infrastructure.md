@@ -13,7 +13,7 @@ or orphaned, and both are bugs.
 | Provider | What it hosts |
 |----------|---------------|
 | **Azure** | Nothing since 2026-12-06, when `WW-AE` was deleted; a soft-deleted Key Vault until 2027-03-05 ([Azure](#azure)) |
-| **Supabase** | Postgres + RLS, Auth, Storage (renditions), the system of record — **two projects** (dev / prod) |
+| **Supabase** | Postgres + RLS, Auth, Storage (the renditions written before [#688](https://github.com/wildlifeai/ww-website/issues/688)), the system of record, **two projects** (dev / prod) |
 | **Cloudflare** | Frontend (Pages, builds of `main` and `dev` only), DNS for `wildlifewatcher.ai`, CDN |
 | **Google Drive** | Nothing since [#586](https://github.com/wildlifeai/ww-website/issues/586); a service account and the old `Data` folders wait to be deleted ([Google Drive](#google-drive)) |
 | **AWS** | Dev and production: the `ww-dev` stacks, which the dev site calls since 2026-11-26, and the `ww-prod` stacks, which the production site calls since 2026-11-29 ([AWS](#aws)) |
@@ -38,7 +38,6 @@ What is left:
 | What | Until |
 |---|---|
 | Key Vault `ww-kv-dev-ae`, soft-deleted, with the old shared dev `.env`; nothing reads it since [#466](https://github.com/wildlifeai/ww-website/issues/466) | Azure purges it on 2027-03-05 |
-| The prod Supabase pooler password, which the GPU worker's KEDA rule held in its `pg-conn` secret | Rotated, as #564 asks |
 
 How the worker was built: the archived
 [runbook](../development%20reports/_archive/prod-worker-provisioning-runbook.md).
@@ -63,8 +62,9 @@ How the worker was built: the archived
 | Region | Asia Pacific (New Zealand), `ap-southeast-6`, in every account | An opt-in region: a new account starts with it off ([Adding an account](#adding-an-aws-account)). It has no Lambda Function URLs and no CloudFormation budget resource (checked 2026-11-20), so the API sits behind an API Gateway HTTP API and the budget is set by hand |
 | IAM Identity Center | Single-Region instance in Auckland, its own user directory | Multi-Region would copy users to US West (Oregon) and needs a KMS key |
 | Permission set | `AdministratorAccess`, 8-hour sessions, assigned on `ww-dev` and `ww-prod` | |
-| Deploy role `ww-gha-deploy` | In `ww-shared`, deployed with `Env=<env>`. Any job of this repository that runs in the account's GitHub environment (`dev`, or `staging` for `ww-prod`) can assume it; only `deploy-aws.yml` does. `staging` deploys only from `main` (a branch policy), `dev` from any branch, and neither has reviewer rules (2026-12-01). It pushes to `ww-backend`, writes `/ww/<env>/GPU_IMAGE`, and runs `sam deploy` on stack `ww-<env>`: functions, roles, log groups, queue, topic and alarms named `ww-<env>-*`, the settings of bucket `wildlifewatcher-<env>-media` but not its objects, the region's HTTP APIs and default-group schedules. It cannot change itself or `ww-shared`, delete the stack or the bucket, or touch any other SSM parameter | Least privilege, reviewed on 2026-11-26 against CloudTrail of the workstation deploys ([#468](https://github.com/wildlifeai/ww-website/issues/468)). `sam deploy` passes no service role, so CloudFormation acts with this role's rights: a new resource type in `template.yaml` needs its actions in `shared.yaml` first, and a change to `ww-shared` is deployed from a workstation |
+| Deploy role `ww-gha-deploy` | In `ww-shared`, deployed with `Env=<env>`. Any job of this repository that runs in the account's GitHub environment (`dev`, or `staging` for `ww-prod`) can assume it; `deploy-aws.yml` and `update-demo.yml` do. `staging` deploys only from `main` (a branch policy), `dev` from any branch, and neither has reviewer rules (2026-12-01). It pushes to `ww-backend`, writes `/ww/<env>/GPU_IMAGE`, and runs `sam deploy` on stack `ww-<env>`: functions, roles, log groups, queue, topic and alarms named `ww-<env>-*`, the settings and policy of bucket `wildlifewatcher-<env>-media` but none of its objects except the demo's photos, which `update-demo.yml` writes under `renditions/demo/` (write only, [#688](https://github.com/wildlifeai/ww-website/issues/688)), the account's CloudFront distributions, origin access controls and response headers policies (for the renditions, [#688](https://github.com/wildlifeai/ww-website/issues/688)), the region's HTTP APIs and default-group schedules. Every role it creates carries the permissions boundary `ww-<env>-function-boundary`, also in `ww-shared` ([#498](https://github.com/wildlifeai/ww-website/issues/498)): the bucket's objects, invoking `ww-<env>-*` functions, sending to `ww-<env>-*` queues, reading `/ww/<env>/` with SSM's key, and the functions' log groups. It creates a role, or adds a policy to one, only with that boundary, and cannot remove it. It cannot change itself or `ww-shared`, delete the stack or the bucket, or touch any other SSM parameter | Least privilege, reviewed on 2026-11-26 against CloudTrail of the workstation deploys ([#468](https://github.com/wildlifeai/ww-website/issues/468)). `sam deploy` passes no service role, so CloudFormation acts with this role's rights: a new resource type in `template.yaml` needs its actions in `shared.yaml` first, and a change to `ww-shared` is deployed from a workstation ([Changing `ww-shared`](deployment-guide.md#changing-ww-shared)). The boundary stops a changed template from giving a role more than that, so an AWS action a function gains goes into the boundary first |
 | Buckets | `wildlifewatcher-dev-media`, `wildlifewatcher-prod-media` | Each environment's stack creates its own; both names were free on 2026-11-19 |
+| Renditions | One CloudFront distribution per environment stack, made by its first `deploy-aws.yml` run after [#688](https://github.com/wildlifeai/ww-website/issues/688): it reads only `renditions/` in the bucket, through origin access control and the bucket policy, so the bucket stays private. Every answer carries `Access-Control-Allow-Origin: *` from its own response headers policy ([why not SimpleCORS](../../.agents/skills/references/gotchas.md#cloudfront-serves-the-first-origins-cors-answer-to-everyone)). Its `*.cloudfront.net` address is the stack's `RenditionsUrl` output and the functions' `RENDITIONS_BASE_URL` | Every photo file in AWS ([the decision](../development%20reports/2026-10_aws-reannz-migration/README.md#where-the-build-departs-from-approach-bmd)). The URLs in the database name that address, so a custom domain later means rewriting them |
 
 Account IDs and the access portal address are not written in this repository, which is public.
 They are in the access portal and the Identity Center dashboard, and GitHub keeps the ones CI
@@ -194,8 +194,9 @@ queued and runs it too, as long as it can still run before the job's deadline ([
 
 Regions read 2026-11-28: a timing measured against the dev database overstates production's.
 
-Each holds Postgres (+ RLS, the access model), Auth (GoTrue), and Storage (public `media-renditions`
-bucket). Schema is owned by [`ww-backend`](https://github.com/wildlifeai/ww-backend)
+Each holds Postgres (+ RLS, the access model), Auth (GoTrue), and Storage (the public `media-renditions`
+bucket, which holds the renditions written before [#688](https://github.com/wildlifeai/ww-website/issues/688): on AWS they go to S3 since, and the
+move rewrites the old URLs; local stacks and CI still write there until [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428) removes it). Schema is owned by [`ww-backend`](https://github.com/wildlifeai/ww-backend)
 (`db:change` workflow). **Dev DB resets every deploy; staging/prod persists.** The chosen cloud vector
 store is **pgvector in these projects** (see deployment-guide → Vector Store).
 
@@ -240,6 +241,27 @@ Data/          1jIWV3OjSEnBK4Z64syHd2ugoRuXdVrK5   ← shared parent; NOT an upl
 ├── Production/ 1apf13KX075Fv4K0A2nbaTqOmCwZ9vJzr  ← production before 2026-11-29, on Azure
 └── (ad-hoc human folders: AE_photos_charles, temp_Tommy_WW_footage)
 ```
+
+---
+
+## The monthly cost split
+
+Admin > Usage, Projects, shares each UTC month's hosting bill across projects and users by usage
+([#585](https://github.com/wildlifeai/ww-website/issues/585)): an estimate for pricing, not an
+invoice. A system admin types four amounts in NZ$ for the month, after the bills for it are in:
+
+| Line | Where the amount comes from | Shared out by |
+|---|---|---|
+| AWS S3 storage | AWS Billing and Cost Management, the month's bill for the `ww-prod` account: S3's storage charges | GB of originals held at the month's end |
+| AWS, everything else | The rest of that bill (Lambda, API Gateway, CloudFront, S3 requests and transfer, CloudWatch) | Photos uploaded in the month |
+| GPU (REANNZ) | REANNZ's charge for `wildlife04955` for the month, from its invoice or usage report | GPU seconds measured on the cluster |
+| Platform | Everything else: Supabase's two projects, the `ww-dev` AWS account, Cloudflare, fixed plans | Not split |
+
+AWS bills in US$: type the NZ$ the month cost. The GPU seconds are each results part's model
+calls, loading left out, written to `annotation_runs.gpu_seconds` at ingest
+(`backend/app/domain/gpu_usage.py`); a Slurm job's model loading and image pull are not counted,
+so they are spread by share. The S3 figure is `media_assets.file_size_bytes`, which media prep
+writes for every photo whose thumbnails it makes.
 
 ---
 

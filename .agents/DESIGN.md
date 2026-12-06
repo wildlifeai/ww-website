@@ -200,8 +200,7 @@ project → deployment → media → observations:
 - **Explore/triage surfaces**: Media (`/annotations`, the `MediaBrowser`), Cluster Review:
   thumbnail grids with status badges plus filters.
 - **Analysis surfaces**: Insights (one deployment is its Reports tab with
-  `?deployment=`), Dataset Health, UMAP Explorer: charts and tables over the
-  same data.
+  `?deployment=`), UMAP Explorer: charts and tables over the same data.
 - **Field/ops surfaces**: Upload Data, Realtime (`/field`), Manifest, Live View
   (`/live-view`), Toolkit: task-driven forms and progress docks.
 - **Long-form**: Guides and FAQ render markdown via the `.guide-markdown`

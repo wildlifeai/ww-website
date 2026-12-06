@@ -53,7 +53,7 @@ Two house rules an agent must follow here:
 - **Frontend**: React 19 + TypeScript + Vite 8, React Router 7, TanStack Query 5
 - **Backend**: FastAPI (Python 3.11+); async jobs on Lambda with REANNZ GPU batches on AWS, in-process locally
 - **Database / Auth / Storage**: Supabase (PostgreSQL + RLS, Auth, Storage)
-- **AI**: SpeciesNet ensemble (detector + species classifier); DINOv3 "Wildlife Brain" embeddings → HDBSCAN clustering → active-learning review
+- **AI**: SpeciesNet ensemble (detector + species classifier); DINOv3 "Wildlife Brain" embeddings → HDBSCAN clustering → cluster review
 - **Charts / Maps**: Vega-Lite (`vega-embed`), Leaflet (`react-leaflet`)
 - **Hosting**: Cloudflare Pages (frontend) + AWS (backend: Lambda, S3, GPU batches on the REANNZ cluster), the dev site since 2026-11-26 and production since 2026-11-29
 - **External services**: iNaturalist, Sentry (DINOv3 embedding vectors live in Supabase via **pgvector**)
@@ -236,7 +236,12 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 The dev API is tagged **`ww-website-api-dev`** (distinct from the base `ww-website-api`) so a
 base-only `docker compose up` can't clobber the ~10 GB ML image, which was the recurring cause of
-`No module named 'speciesnet'`.
+`No module named 'speciesnet'`. After `docker compose down`, a host-wide `docker image prune -a`
+deletes that image, and the next start builds it again.
+
+This stack has no AWS access: compose passes no `S3_*` setting and no AWS sign-in, so it stores
+no upload and reads no original from S3. The local path that does is the venv backend
+([00-GETTING-STARTED](./documentation/onboarding/00-GETTING-STARTED.md#2-backend-fastapi)).
 
 **Enable the flags** in `.env`: `FF_SPECIESNET_ENABLED` and `FF_BIOCLIP_ENABLED`, both off by
 default; the Wildlife Brain has no flag, and skips the embed without `HF_TOKEN`. What each does:
@@ -313,7 +318,7 @@ All documentation lives under [`documentation/`](./documentation), see the
 | [01-TECHNOLOGY-STACK.md](./documentation/onboarding/01-TECHNOLOGY-STACK.md) | Every dependency and integration, and why |
 | [02-CODEBASE-GUIDE.md](./documentation/onboarding/02-CODEBASE-GUIDE.md) | Repo layout, frontend pages/nav/routes, backend layered architecture |
 | [03-DATA-AND-SYNC.md](./documentation/onboarding/03-DATA-AND-SYNC.md) | Supabase, RLS + GRANT model, the async job system |
-| [04-AI-PIPELINE.md](./documentation/onboarding/04-AI-PIPELINE.md) | SpeciesNet pipeline, blank handling, the DINOv3 Wildlife Brain & active learning |
+| [04-AI-PIPELINE.md](./documentation/onboarding/04-AI-PIPELINE.md) | SpeciesNet pipeline, blank handling, the DINOv3 Wildlife Brain |
 | [05-ANNOTATION-WORKFLOW.md](./documentation/onboarding/05-ANNOTATION-WORKFLOW.md) | Media tab, ribbon, full-screen labeling modal, review provenance |
 
 ### Reference Guides & Development Reports

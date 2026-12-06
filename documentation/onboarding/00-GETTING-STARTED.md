@@ -56,6 +56,11 @@ of the same name (the script names each one it replaced):
 - The AI is off: every flag that starts a model run is `false` (the pipeline steps, model
   training). To test one, set it to `true` by hand; a `--force` rerun turns it off again. The
   Wildlife Brain has no flag: its embed skips a process without the ML stack or `HF_TOKEN`.
+- Everything else is cloud dev's own: its database, its Storage and its bucket. An upload or an
+  edit made locally is made on dev, where everyone who uses dev sees it, so sign in as a
+  [seed user](../resources/testing-with-seed-users.md) and work in a test project. A local
+  Supabase from `ww-backend` is what the integration tests run against (the header of each
+  `*.integration.test.ts` says how), not a target for the app.
 
 The frontend needs no `VITE_*` lines, see below. Without `VITE_GOOGLE_CLIENT_ID`, which only the
 production build has, `/login` and `/signup` offer no Google sign-in, only the email forms. Google
@@ -100,6 +105,14 @@ pip install -r requirements.txt
 pip install -r requirements-dev.txt   # optional: tests + linting
 uvicorn app.main:app --reload --port 8000
 ```
+
+Run the backend this way, in a venv, with `AWS_PROFILE` set as above: it is the one local path that
+stores uploads and reads originals like cloud dev. The Docker stack
+([Running the AI/ML pipeline locally](../../readme.md#running-the-aiml-pipeline-locally)) passes
+the container no `S3_*` setting and no AWS sign-in, so an upload there is parsed and stores
+nothing, and a run cannot read an original from S3; the comment in `docker-compose.yml` says what
+it would need. With both running, the container takes the requests meant for the venv server
+([Troubleshooting](../../readme.md#troubleshooting)).
 
 ## 3. Frontend (React/Vite)
 

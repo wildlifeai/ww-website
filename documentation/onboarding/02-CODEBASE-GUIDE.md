@@ -36,7 +36,7 @@ src/
 │   ├── toolkit/            # GenerateManifest, UploadModel, PipelineStatusBox
 │   └── common/             # nav/shared bits
 ├── contexts/UploadContext.tsx  # global upload store (survives navigation)
-├── hooks/                  # useAuth, useJob, useBrain, useIntelligence, useGridBulkActions, …
+├── hooks/                  # useAuth, useJob, useBrain, useGridBulkActions, …
 ├── lib/                    # apiClient (fetch + Supabase JWT), observations (provenance helpers),
 │                           #   projectMembers (membership + invitation RPCs)
 ├── config/supabase.ts      # Supabase client init
@@ -86,7 +86,7 @@ password) or uses Forgot password.
 | `/toolkit` | `ToolkitPage` | Motion live view, privileged model upload, iNaturalist, CamtrapDP export, GBF contribution report, SD-card prep |
 | `/annotations` | `AnnotationsPage` | Filter/browse media; click a photo → full-screen labeling modal |
 | `/insights` | `InsightsPage` | Projects/Deployments, charts, maps |
-| `/field` | `FieldPage` | Realtime: LoRaWAN cameras deployed now, and those that ended today, read-only. A deployment shows when its ping period is over 0 or it has sent a message (`isLorawanCamera`); one with no period recorded and no message is left out. With no GPS position among them, a line says there is no map. Cameras tab: each one's newest LoRaWAN check-in, battery, SD free, temperature and health (`health_state`, `health_reasons`) from the `deployment_latest_lorawan` view, its ping period and firmware versions from the deployment, and its own detection count (`lib/realtimeReads.ts`). The state (Finished, LoRaWAN off, Silent after 3 ping periods, Awaiting, Fault, Warning, Stale, OK, or Checking in for a camera that sends no health report) and the reasons in words are `lib/cameraState.ts` only (#427). Messages tab: their LoRaWAN messages, live, check-ins, detections and the answers to settings sent by downlink, each with its health report's self-test in words (`lib/lorawanFeed.ts`, `hooks/useFieldLive.ts`); "Download log" saves the messages of the shown deployments or one camera, between two dates, uncapped, with each one's raw frame (port, counter, payload hex, best gateway's signal, read as paths into `raw_payload`), as CSV (`lib/lorawanLog.ts`). Nothing navigates away |
+| `/field` | `FieldPage` | Realtime: LoRaWAN cameras deployed now, and those that ended today, read-only. A deployment shows when its ping period is over 0 or it has sent a message (`isLorawanCamera`); one with no period recorded and no message is left out. With no GPS position among them, a line says there is no map. Cameras tab: each one's newest LoRaWAN check-in, battery, SD free, temperature, health (`health_state`, `health_reasons`) and signal (`rssi`, `snr`, `gateway_count`, `signal_received_at`, #578) from the `deployment_latest_lorawan` view, its ping period and firmware versions from the deployment, and its own detection count (`lib/realtimeReads.ts`). The state (Finished, LoRaWAN off, Silent after 3 ping periods, Awaiting, Fault, Warning, Stale, OK, or Checking in for a camera that sends no health report) and the reasons in words are `lib/cameraState.ts` only (#427). Messages tab: their LoRaWAN messages, live, check-ins, detections and the answers to settings sent by downlink, each with its health report's self-test in words and its signal (`lib/lorawanFeed.ts`, `hooks/useFieldLive.ts`). Columns a ww-backend change adds are read only where the database has them, so production keeps working until the promotion (`lib/optionalColumns.ts`); "Download log" saves the messages of the shown deployments or one camera, between two dates, uncapped, with each one's raw frame (port, counter, payload hex, best gateway's signal, read as paths into `raw_payload`), as CSV (`lib/lorawanLog.ts`). Nothing navigates away |
 | `/upload-data` | `UploadDataPage` (→ `UploadFlow`) | The single upload surface (the header **Upload** button, Home and the guide link here; demo users get `RequireNotDemo`) |
 | `/manifest` | `ManifestPage` | Firmware `MANIFEST.zip` builder |
 | `/live-view` | `LiveViewPage` | A bench tool for a WW500 on its USB cable through Web Serial (Chrome or Edge on a computer), no backend: the live picture with the motion grid and wake status, and Controls (run modes, Save frame, frame interval, motion ops, Keep awake), Console (commands, session log) and Device tabs. The console protocol is `lib/liveView.ts` and `lib/liveViewSession.ts`, ported from the firmware's `live_view.py` and `live_preview.md` (#400) |
@@ -94,11 +94,10 @@ password) or uses Forgot password.
 | `/clusters/:id` | `ClusterReviewPage` | Bulk-confirm HDBSCAN clusters, unconfirmed and biggest first, ten per page; a confirm offers Undo; a cluster that mixes species is marked and its confirm warns first (#450); with no groups yet, says why (#652) |
 | `/review/:id` | `ReviewQueuePage` | Retired Review Queue: redirects to `/annotations?deployment=:id` |
 | `/umap/:id` | `UmapExplorerPage` | Embedding-space map of a deployment; a click opens that photo in the grid |
-| `/intelligence/:id` | `DatasetHealthPage` | Dataset health + QA agreement (per project), behind `FF_INTELLIGENCE_ENABLED`. Links to a flagged page show only when `useFeatureEnabled` says the feature answers |
 | `/processing` | `ProcessingHistoryPage` | Upload & pipeline job history, filtered by status in the read, 50 at a time ("Load more"), without the sign-in iNaturalist sync; `?job=<id>` opens that job's row |
 | `/notifications` | `NotificationsPage` | Notification inbox, read **direct from Supabase** via `useNotifications` (there is no `/api/notifications` router), filtered in the query and paged with "Load more"; the unread count (a server-side count) drives the nav badge. Delivery/email config (`EMAIL_PROVIDER`, `RESEND_API_KEY`, …): [deployment-guide](../resources/deployment-guide.md#full-pipeline-config-checklist-per-subsystem) |
-| `/settings` | `SettingsPage` | Projects (a row opens its settings in a slide-over; ticked rows archive or unarchive, #657), the account (change password) and integrations (iNaturalist, organisation API keys) |
-| `/admin/usage` | `AdminUsagePage` | Per-user usage limits (platform admin) |
+| `/settings` | `SettingsPage` | Projects (a row opens its settings in a slide-over, with a Usage tab for project admins, #585; ticked rows archive or unarchive, #657), the account (change password) and integrations (iNaturalist, organisation API keys) |
+| `/admin/usage` | `AdminUsagePage` | Usage (platform admin): Projects, a UTC month's hosting bill shared out by project and user (`components/admin/ProjectUsageView`, `lib/projectUsage`, #585); Users, per-user totals and soft limits |
 | `/admin/devices` | `AdminDevicesPage` | Every device with its latest deployment and that project's organisation; the platform admin sets or corrects a camera's LoRaWAN DevEUI there (`lib/deviceEui.ts`, #525) |
 
 **Redirects / legacy**: `/results` → `/insights`, `/other` → `/toolkit`, `/my-data` → `/insights`,
@@ -115,6 +114,12 @@ full-screen modal (see [05-ANNOTATION-WORKFLOW](./05-ANNOTATION-WORKFLOW.md)). `
 
 **Fallback**: any unmatched path renders `FourZeroFourPage` (404) — the wildcard `*` route at the
 end of `App.tsx`. Client-side only: the Cloudflare Pages SPA fallback still serves HTTP 200.
+
+**Edit location** (`components/data/EditLocationDialog.tsx`, #582) opens from `/insights` (the
+Deployments **Actions**, and the map's list without GPS) and from a camera picked on `/field`, for
+any member of the deployment's project outside the demo: a pin map (`LocationPinMap`, loaded
+lazily), a warning beyond 500 m, "Back to the phone's fix" from `location_data`, and who changed
+it last. The save is `PATCH /api/deployments/{id}/location` (`lib/deploymentLocation.ts`).
 
 ## Backend (`backend/app/`)
 
@@ -136,18 +141,17 @@ route whose flag is off answers `FEATURE_DISABLED`, #559): `auth` (demo session)
 `reports` (the GBF report, `FF_GBF_REPORT_ENABLED`), `models`, `media`, `public_api`,
 `inaturalist` (`FF_INAT_ENABLED`), `uploads` (presigned S3 uploads), `label_checks` (a project's
 label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp` (the import),
-`pipeline` (AI runs, events, effort), `brain`
-(embeddings/clusters/UMAP/similarity), `qa` (AI-vs-human agreement,
-`FF_ACTIVE_LEARNING_ENABLED`), `intelligence` (dataset health/alerts, `FF_INTELLIGENCE_ENABLED`),
+`pipeline` (AI runs), `brain` (embeddings/clusters/UMAP/similarity),
 `worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), and
 `lambda_events` (`/events`, mounted only under `WW_LAMBDA_ROLE`).
 
-**Key domain modules**: `exif`, `photo_preprocessing`, `pipeline` (SpeciesNet steps), `events`,
-`wildlife_brain` + `embedding_lifecycle` + `active_learning` (the DINOv3 "Brain"),
+**Key domain modules**: `exif`, `photo_preprocessing`, `pipeline` (SpeciesNet steps),
+`wildlife_brain` + `embedding_lifecycle` (the DINOv3 "Brain"),
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
-`intelligence`, `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
+`media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
 `public_api`, `gbf_report` + `gbif_dataset` (the GBF report and a project's GBIF dataset),
-`batch_lease` (the REANNZ batch's leases), `zip_limits` (ZIP input limits).
+`batch_lease` (the REANNZ batch's leases), `gpu_usage` (a part's GPU seconds on `annotation_runs`, #585), `zip_limits` (ZIP input limits), `rendition_move` (the move of the
+renditions from Supabase Storage to S3).
 
 **The AWS path** (behind settings whose defaults are local: a directory, in-process jobs;
 [settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)): `app/aws_params.py` (SSM
@@ -156,7 +160,8 @@ local directory, and the archive), `services/incoming.py` (presigned uploads),
 `services/lambda_invoke.py` (jobs to the `cpu` function); `jobs/batch_infer.py` (the cluster's
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
 `jobs/upload.py` (the upload job, one function per phase), `jobs/pipeline_run.py` (*Run AI again*),
-`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`.
+`jobs/camtrapdp_import.py`, `jobs/inat_sync.py`, `jobs/rendition_move.py` (`move_renditions_job`, run by hand,
+[#688](https://github.com/wildlifeai/ww-website/issues/688)).
 
 ### Adding a feature (backend)
 

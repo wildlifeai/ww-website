@@ -164,6 +164,14 @@ class BioCLIPService:
             self._custom_models[key] = CustomLabelsClassifier(list(labels), device=self._resolve_device())
         return self._custom_models[key]
 
+    def load(self, labels: Optional[Sequence[str]] = None) -> None:
+        """Load the classifier ``predict`` will use for ``labels`` now, so a timed call does not
+        (``jobs/batch_infer.py``). Blocking."""
+        if labels:
+            self._get_custom_model(labels)
+        else:
+            self._get_tol_model()
+
     async def predict(
         self,
         image_paths: Sequence[str],

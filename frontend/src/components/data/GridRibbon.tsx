@@ -3,9 +3,8 @@
 //
 // GridRibbon: the review grid's sticky command bar. The menu bar holds the pager (one count, the
 // filtered total, 02 #5, #24), the Photo / Labels toggle, the thumbnail size and "All on page";
-// the sub-bar the selection's actions. The tabs, in order: Review (the review order, the
-// Wildlife Brain's cluster review and map, and "Needs a second look", opened first), Filter (the
-// query) and Group.
+// the sub-bar the selection's actions. The tabs, in order: Review (the Wildlife Brain's cluster
+// review and map, and "Needs a second look", opened first), Filter (the query) and Group.
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, ChevronsDownUp, ChevronsUpDown, Hourglass, Search, SlidersHorizontal, X } from 'lucide-react'
@@ -40,8 +39,6 @@ interface Props {
     onClearAdvanced: () => void
   }
   review: {
-    /** "Needs review first", when the active-learning flag is on. */
-    order: { value: '' | 'review'; onChange: (v: '' | 'review') => void } | null
     /** The Wildlife Brain's pages. */
     brain: { singleDeployment: string | null; embeddingRunId: string | null; loading: boolean }
     /** "Needs a second look" (#448), when label checks are on: the flagged photos' count. */
@@ -74,10 +71,6 @@ export function GridRibbon({ pager, view, onSelectAll, bulkBar, filter, review, 
   const brain = review.brain
   const secondLook = review.secondLook
   const reviewGroups = [
-    ...(review.order ? [{ id: 'order', title: 'Order', content: (
-      <FilterSelect value={review.order.value} onChange={v => review.order?.onChange(v === 'review' ? 'review' : '')} placeholder="Newest first"
-        options={[{ value: 'review', label: 'Needs review first' }]} />
-    ) }] : []),
     { id: 'brain', title: 'Wildlife Brain', content: (
       brain.singleDeployment ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>

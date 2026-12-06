@@ -53,7 +53,7 @@ EXPECTED_PARAM_DIFFS: dict[str, str] = {
         for name in ("FF_BIOCLIP_ENABLED", "FF_GEMINI_PRESENCE_ENABLED", "FF_LABEL_CHECKS_ENABLED", "FF_PUBLIC_API_ENABLED")
     },
     "GEMINI_API_KEY": "Gemini is held off in production since 2026-12-04 (deployment-guide.md, Gemini row)",
-    "INAT_CLIENT_SECRET": "dev only: an OAuth app secret with no INAT_CLIENT_ID; it keys nothing while INAT_TOKEN_KEY is set",
+    "INAT_CLIENT_SECRET": "dev only and unused: it keys nothing while INAT_TOKEN_KEY is set; to delete (#562)",
 }
 # Settings in both whose values differ by design (compared with --values).
 EXPECTED_VALUE_DIFFS: dict[str, str] = {

@@ -54,7 +54,6 @@ const UploadDataPage = lazyPage(() => import('./pages/UploadDataPage'), 'UploadD
 const ClusterReviewPage = lazyPage(() => import('./pages/ClusterReviewPage'), 'ClusterReviewPage')
 const UmapExplorerPage = lazyPage(() => import('./pages/UmapExplorerPage'), 'UmapExplorerPage')
 const ReviewQueuePage = lazyPage(() => import('./pages/ReviewQueuePage'), 'ReviewQueuePage')
-const DatasetHealthPage = lazyPage(() => import('./pages/DatasetHealthPage'), 'DatasetHealthPage')
 const AnnotationsPage = lazyPage(() => import('./pages/AnnotationsPage'), 'AnnotationsPage')
 const InsightsPage = lazyPage(() => import('./pages/InsightsPage'), 'InsightsPage')
 const ToolkitPage = lazyPage(() => import('./pages/ToolkitPage'), 'ToolkitPage')
@@ -213,7 +212,7 @@ function AccountMenu({ email, isOrgManager, isAdmin, onLogout, unreadCount, rece
           </MenuLink>
           <MenuLink to="/processing" icon={History} onClose={close}>Processing history</MenuLink>
           <MenuLink to="/settings" icon={Settings} onClose={close}>Settings</MenuLink>
-          {isAdmin && <MenuLink to="/admin/usage" icon={ChartColumn} onClose={close}>User usage</MenuLink>}
+          {isAdmin && <MenuLink to="/admin/usage" icon={ChartColumn} onClose={close}>Usage</MenuLink>}
           {isAdmin && <MenuLink to="/admin/devices" icon={RadioTower} onClose={close}>Devices</MenuLink>}
           {isOrgManager && <MenuLink to="/upload-model" icon={Bot} onClose={close}>Upload model</MenuLink>}
           <MenuLink to="/guides" icon={CircleHelp} onClose={close}>Help</MenuLink>
@@ -506,7 +505,6 @@ export default function App() {
 
 
               {/* Analysis / reporting deep-links (preserved) */}
-              <Route path="/intelligence/:project_id" element={<RequireAuth><DatasetHealthPage /></RequireAuth>} />
               <Route path="/analysis/:deployment_id"  element={<RedirectToReports />} />
               <Route path="/reporting/:deployment_id" element={<RedirectToReports />} />
 

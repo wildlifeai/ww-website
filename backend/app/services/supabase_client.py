@@ -103,15 +103,32 @@ def is_dropped_connection(exc: BaseException) -> bool:
 
 # PostgREST's own answers when it cannot reach the database or take a pooled connection.
 _NO_DATABASE_CODES = frozenset({"PGRST000", "PGRST001", "PGRST002", "PGRST003"})
+# Postgres too busy to answer, not a wrong question: a statement or lock timeout, a serialisation
+# failure or deadlock, a shutdown or failover, and (by class) no connection or no resources to spare.
+_BUSY_CODES = frozenset({"57014", "55P03", "40001", "40P01", "57P01", "57P02", "57P03"})
+_BUSY_CLASSES = ("08", "53")
 
 
 def did_not_answer(exc: BaseException) -> bool:
     """Supabase did not answer: a timeout or a dropped connection, a proxy's 5xx in front of
-    PostgREST, or PostgREST without its database. Worth asking again later, never a reason to
-    fail the work (#628)."""
+    PostgREST, PostgREST without its database, or Postgres too busy (:data:`_BUSY_CODES`). Worth
+    asking again later, never a reason to fail the work (#628).
+
+    PostgREST answers a statement timeout 500 under the code ``57014``, and a count's HEAD answer
+    has no body, so postgrest takes that code from the ``Proxy-Status`` header, else the HTTP
+    status (#670). Any other code is a question that fails the same way when asked again.
+    """
     if isinstance(exc, httpx.TransportError) or is_dropped_connection(exc):
         return True
     if not isinstance(exc, APIError):
         return False
     code = str(exc.code or "")
+    if len(code) == 5 and (code in _BUSY_CODES or code.startswith(_BUSY_CLASSES)):
+        return True
     return code in _NO_DATABASE_CODES or (len(code) == 3 and code.startswith("5"))
+
+
+def unanswered_cause(exc: BaseException) -> str:
+    """What :func:`did_not_answer` saw, for a log line: PostgREST's or Postgres's code, else the error's type."""
+    code = exc.code if isinstance(exc, APIError) else None
+    return str(code) if code else type(exc).__name__

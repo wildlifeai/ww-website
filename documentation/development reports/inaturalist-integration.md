@@ -23,7 +23,7 @@ WW user ──▶ /api/inat/token  select photos in Annotations         schedule
         ──▶ stored encrypted  ── consolidate bursts (Δt)            ── batch-poll public iNat API
             or OAuth app, §3  ── drop by-catch (human/vehicle/blank)── quality_grade + community_taxon
                               ── create obs + proxy-upload photos    ── update inat_observations (badge)
-                              ── record inat_observations(+media)    ── write consensus obs into WW
+                              ── record inat_observations(+media)    ── no observations row yet (§6)
 ```
 
 Every authenticated call sends a 24 h **JWT** from `/users/api_token`
@@ -138,29 +138,34 @@ thumbnail toggles selection (green ✓) instead of opening the modal.
 
 `domain/inaturalist_sync.py → sync_inat_identifications(user_id=None, limit=200)`, run for the
 current user by `sync_inat_job` (`jobs/inat_sync.py`), which **`POST /api/inat/sync`** starts and
-answers with `{ job_id }` (#455): 200 observations, each an update and a few reads and writes, can
+answers with `{ job_id }` (#455): 200 observations, each a Supabase update, can
 outrun API Gateway's 30 s. On AWS the job runs on the `cpu` function, elsewhere in the API process
 (`IN_PROCESS_JOBS`), never on the GPU worker. It reads iNaturalist's public API only, so it carries
 the user's id and no token. The same function with no user filter is what a scheduled job calls
 for everyone.
 
-1. Load non-terminal `inat_observations`; **batch-poll the public iNat API** for `quality_grade`
-   + `community_taxon` (reconciled via the stored mapping — no scraping / `original_filename` needed).
+1. Load non-terminal `inat_observations`; **batch-poll the public iNat API**
+   (`GET /v1/observations?id=…`, one request for up to 200) for `quality_grade` and the community
+   taxon, reconciled via the stored mapping, so no scraping or `original_filename` is needed. v1 has
+   no `community_taxon` object: it gives `community_taxon_id` beside the observation's own `taxon`
+   and its `identifications`. The name is `taxon.name` when `taxon.id` is the community taxon's,
+   else that of a current identification of it, else one `GET /v1/taxa/{ids}` per 30 taxa still
+   unnamed, as when two species IDs settle on their genus (`domain/inaturalist.py::community_taxon_of`).
 2. **Update the mapping** → `sync_status` (`_derive_status`: `research` if community confirms,
    `disagreement` if the community taxon differs from `species_guess`, else `needs_id`),
-   `quality_grade`, `community_taxon`, `last_synced_at`. This flips the badge colour.
-3. **Write back into WW** → a `source_type='consensus'` observation **per photo** in the burst
-   (`classified_by='iNaturalist community'`, `review_status='consensus_approved'` at research grade),
-   resolving `taxon_id` from the local `taxa` table. **Idempotent** (updates the existing consensus row
-   rather than duplicating). Runs under the service role (RLS-bypassing; the schema grants it).
+   `quality_grade`, `community_taxon` (the name), `community_taxon_id` (the local `taxa` row of that
+   name, matched ignoring case, null when there is none), `last_synced_at`. This flips the badge
+   colour. Runs under the service role (RLS-bypassing; the schema grants it).
+3. **No row in `observations` yet**: it waits on a ww-backend change, below.
 
 The job's `message` gives the progress (`Checked n of m observations…`) and ends with `checked`,
-`updated`, `research`, `disagreement` and `observations_written` in a sentence, which Settings
-shows (`lib/inatSync.ts`).
+`updated`, `research`, `disagreement` and `community_ids` (how many have a community taxon) in a
+sentence, which Settings shows (`lib/inatSync.ts`).
 
 ### What happens today (checked 25 Oct 2026, #123)
 
-The round trip stops at the badge: no identification from iNaturalist reaches `observations`.
+The round trip stops at `inat_observations`: no identification from iNaturalist reaches
+`observations`.
 
 - **When it runs.** `InatAutoSync` (mounted in `App.tsx`) calls `POST /api/inat/sync` once per
   browser session for a signed-in user whose `/api/inat/status` says connected, and does not follow
@@ -171,20 +176,28 @@ The round trip stops at the badge: no identification from iNaturalist reaches `o
 - **What it reads.** Up to 200 of the caller's rows in `uploaded`, `needs_id`, `research` or
   `disagreement`, in no order, so past 200 which ones are polled is arbitrary. A row marked `failed`
   (any of its photos failed to upload) is never polled again.
-- **The community taxon is never read.** `batch_poll_observations` reads `community_taxon.name`,
-  but `GET /v1/observations` has no `community_taxon` object, only `community_taxon_id` and `taxon`
-  (checked against two public observations on the live API). So
-  `community_taxon` is always null: `sync_status` follows `quality_grade` alone (`research`,
-  `needs_id`, or `uploaded` for casual), which recolours the dove badge; `disagreement` never
-  happens; `_write_consensus` never runs, and *Sync now* always reports 0 community IDs written.
+- **The community taxon is read since 6 Dec 2026.** Before that `batch_poll_observations` read
+  `community_taxon.name`, but `GET /v1/observations` has no `community_taxon` object, only
+  `community_taxon_id` and `taxon` (checked against public observations on the live API, 25 Oct and
+  6 Dec 2026). So `community_taxon` was always null, `sync_status` followed `quality_grade` alone
+  and `disagreement` never happened. The sync now reads the fields v1 has (step 1 above), so
+  `community_taxon` and `community_taxon_id` are filled, a row can turn `disagreement`, and
+  *Sync now* ends with how many observations have a community ID. Nothing on the website shows the
+  community taxon yet.
 - **Nothing goes the other way.** A label changed in Wildlife Watcher after publishing is not sent to
   iNaturalist; `species_guess` stays what it was at publish.
 
-Fixing the read (`taxon.name` when `taxon.id == community_taxon_id`, else the taxon of
-`community_taxon_id`) would switch on step 3 as written. Decide first what the rows should mean: at
-research grade the row is `consensus_approved`, which `photo_verdict` and the pipeline's
-`without_human_verdicts` count as a human verdict, so the card would show iNaturalist's taxon where
-no person labelled the photo, and later pipeline runs would skip those photos.
+The sync used to be written to put the community taxon into `observations` as a
+`source_type='consensus'` row per photo, `consensus_approved` at research grade, which
+`photo_verdict` and the pipeline's `without_human_verdicts` count as a human verdict. It never ran,
+for the reason above, and it is gone (#123). Decided 6 Dec 2026: a research-grade community
+identification is its own non-human row, which the observation card shows apart from human labels
+and which never counts as a human verdict. No value the `observations` CHECKs allow says that:
+`consensus` is how the evidence-fusion row is found, `imported` is a CamtrapDP import's, and
+ww-backend's `gbf_report_counts` (its port of `photo_verdict`), `website_counts` and
+`project_species` count every live row whatever its source. The row waits on a ww-backend change,
+a `source_type` of its own left out of those three; the website writes it, and the card shows it,
+after that.
 
 ---
 
@@ -222,9 +235,9 @@ no person labelled the photo, and later pipeline runs would skip those photos.
 
 - **Scheduled sync job** — currently manual (button) + endpoint; wire onto the job runner with an
   `updated_since` watermark for bandwidth efficiency.
-- **Taxon registration on sync** — `_write_consensus` resolves `taxon_id` from local `taxa` only; if
-  absent it stores `scientific_name` with a null `taxon_id`. Could auto-register via
-  `search_and_fetch_inat_taxon` (already exists) when the community taxon isn't in `taxa`.
+- **Taxon registration on sync.** The sync resolves `community_taxon_id` from local `taxa` only;
+  when the name is not there it stays null. Could auto-register via `search_and_fetch_inat_taxon`
+  (already exists) when the community taxon isn't in `taxa`.
 - **Human-scrubbing** — only *skips* by-catch today; could optionally blur/scrub human bounding boxes
   before upload (the context's MegaDetector approach) instead of dropping the frame.
 - **v2 `original_filename` fallback** — we reconcile via the stored mapping; the authenticated v2 RISON

@@ -86,6 +86,11 @@ Where each runs, as of 2026-11-29:
   overstate production's.
 * Originals archive to S3 whenever `S3_BUCKET` is set (without it, uploads are parsed only).
   Nothing reads or writes Google Drive since #586.
+* Renditions (thumbnails, previews, crops) go through `services/storage.upload_rendition`, never
+  straight to a bucket: to `renditions/` in `S3_BUCKET`, served by the stack's CloudFront
+  distribution, when `RENDITIONS_BASE_URL` is set (AWS, #688), else to the public Supabase bucket
+  (local stacks, CI) until ww-backend#428. A reader of a rendition URL accepts both forms, as
+  `batch_lease._public_rendition` does, until the rendition move has rewritten the old ones.
 
 Rules:
 
@@ -192,8 +197,8 @@ itself with `app/authz.py` (levels and status codes:
 * Creating a project needs an active organisation role (`project_creator_org_id`).
 * A route that adds photos or starts AI work in a project also calls `refuse_if_archived`
   (`domain/project_archive.py`) after the access check, answered as `409 PROJECT_ARCHIVED` (#657).
-  A new GPU job kind needs its deployments in `batch_lease._job_deployments`, or the claim cannot
-  end it when its project is archived.
+  A new GPU job kind needs its deployments in `batch_lease._job_deployments`, or neither
+  `pending_summary` nor the claim can end it when its project is archived (#682).
 
 
 ## Feature flags

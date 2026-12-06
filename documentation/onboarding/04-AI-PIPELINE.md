@@ -1,7 +1,7 @@
 # 04 — AI Pipeline & Wildlife Brain
 
 How AI annotations are produced. Two tracks: the **SpeciesNet inference pipeline** (detect +
-classify) and the **Wildlife Brain** (DINOv3 embeddings → clustering → active learning).
+classify) and the **Wildlife Brain** (DINOv3 embeddings → clustering).
 
 > **This is the *cloud* AI pipeline** — server-side models that run when images are uploaded
 > to the website. It is distinct from the **on-device (embedded) model** that runs on the camera
@@ -30,7 +30,7 @@ makes its thumbnails in their own job). Steps run in order:
 
 | Step (`PipelineStepType`) | What it does | Flag |
 |---|---|---|
-| `MEDIA_PREP` | Generate thumbnail + preview renditions and upload them to the **public Supabase Storage bucket** (`media-renditions`), recording the URLs on `media_assets` so the grid never reads an original. Originals stay in the archive, S3. No observations. A photo whose `media_assets` already holds both renditions keeps them unless the run is forced, so a REANNZ results part's ingest remakes none (#641). A rendition upload whose connection dropped is sent once more on a fresh service client. Each photo is tried three times (1 s, then 2 s apart); a permission error (`42501`) is logged once as `media_prep_refused` and stops the step, since every other photo would be refused too. Photos left without a thumbnail are made later by the backfill (`POST /api/media/thumbnails/{deployment_id}`), which the grid starts once by itself per deployment and browser session, and again on **Retry** (#175). | none, always first |
+| `MEDIA_PREP` | Generate thumbnail + preview renditions and write them where `RENDITIONS_BASE_URL` serves them (on AWS, `renditions/` in the environment's bucket behind CloudFront, [#688](https://github.com/wildlifeai/ww-website/issues/688); on local stacks, the **public Supabase Storage bucket** `media-renditions`), recording the URLs on `media_assets` so the grid never reads an original. Originals stay in the archive, S3. No observations. A photo whose `media_assets` already holds both renditions keeps them unless the run is forced, so a REANNZ results part's ingest remakes none (#641). A rendition upload whose connection dropped is sent once more on a fresh service client. Each photo is tried three times (1 s, then 2 s apart); a permission error (`42501`) is logged once as `media_prep_refused` and stops the step, since every other photo would be refused too. Photos left without a thumbnail are made later by the backfill (`POST /api/media/thumbnails/{deployment_id}`), which the grid starts once by itself per deployment and browser session, and again on **Retry** (#175). | none, always first |
 | `GEMINI_PRESENCE` | Asks Gemini whether each frame holds an animal and writes its own `animal`/`blank` row beside SpeciesNet's, with prompt v1 (`PROMPT_VERSION` in `backend/app/services/gemini_presence.py`), because on the labelled set v2 matched v1's wildlife recall (98.8% vs 98.1% on 632 frames) at $0.35 vs $0.21 per 1,000 frames and called 68 of 82 person frames an animal; v2 and v3 stay selectable for `backend/scripts/eval_presence.py` ([false-negatives report §6](../development%20reports/2026-09_false-negatives-and-vlm-audit/README.md)). On AWS it stops sending calls `GEMINI_PRESENCE_RESERVE_SECONDS` before the `cpu` invocation's deadline, so the steps after it still run and a results part is ingested, with the photos left unasked logged ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)). | `FF_GEMINI_PRESENCE_ENABLED` |
 | `SPECIESNET` | **The core model.** Resolves each image to a temp file, runs the **SpeciesNet ensemble** (detector + species classifier in one pass), and writes media-level `observations` with bbox, detection `confidence`, species `classification_probability`, and `scientific_name`/`vernacular_name`. By default SpeciesNet classifies **one species per image**, so multiple detection boxes of the same type are collapsed into **one** observation carrying a `count` (number of boxes) + the highest-confidence box as the representative bbox — not N duplicate rows. **With `FF_PER_CROP_CLASSIFY_ENABLED` on** this collapse is skipped: each kept detection becomes its own observation (`count = 1`, its own bbox), refined per crop by the classify stage — see [Per-detection classification](#per-detection-classification-ff_per_crop_classify_enabled) below. The species is **taxonomically rolled up** by confidence (`rollup_taxon`): below `SPECIES_CONFIDENCE` (0.5) it backs off to genus, below `GENUS_CONFIDENCE` (0.35) to the most specific available higher rank — so a shaky 0.4 "Apteryx mantelli" is recorded as "Apteryx", not a false species claim. | `FF_SPECIESNET_ENABLED` |
 | `ANIMAL_CROP` | Crops the best animal detection into `media_assets.animal_crop_url` for DINOv3 / BioCLIP. No observations. | — |
@@ -163,11 +163,10 @@ detection notifications read a human verdict first, then the evidence fusion con
 `frontend/src/lib/observations.ts` and `photo_detections` in `backend/app/services/notifications_service.py`.
 A consensus animal no model named is notified as "Unidentified animal".
 
-## Wildlife Brain (embeddings → clustering → active learning)
+## Wildlife Brain (embeddings → clustering)
 
-A second, deeper track (`domain/wildlife_brain.py`, which also runs HDBSCAN, `embedding_lifecycle.py`,
-`active_learning.py`), surfaced through the `/api/brain/*`, `/api/intelligence/*`, and `/api/qa/*`
-routers. The Brain has no flag (#563); active learning is behind `FF_ACTIVE_LEARNING_ENABLED` (off).
+A second, deeper track (`domain/wildlife_brain.py`, which also runs HDBSCAN, and
+`embedding_lifecycle.py`), surfaced through the `/api/brain/*` router. The Brain has no flag (#563).
 After each run, and nightly, the label checks compare each label with the fingerprints around it
 (`domain/label_checks.py`, behind `FF_LABEL_CHECKS_ENABLED`; design and contract:
 [label checks](../development%20reports/2026-11_label-checks.md)). With that flag on, a box a person
@@ -176,12 +175,6 @@ photo's latest such crop in place of the AI's hero crop (`wildlife_brain._fetch_
 
 ```
 animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ clusters (+ outliers)
-                                   │
-                                   ▼
-   active_learning_score = f(novelty, uncertainty, disagreement, is_outlier)
-                                   │
-                                   ▼
-        review queue (highest-value images first) + QA agreement report
 ```
 
 - **Embeddings**: DINOv3 vectors per animal crop → `media_embeddings` / `embedding_runs`. The vector
@@ -202,14 +195,6 @@ animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ cluste
   **Review** tab with one deployment in view), which bulk-writes labels with cluster provenance. For small deployments the HDBSCAN `min_cluster_size` is scaled down to the
   dataset (`prepare_cluster_input` / `cluster_hdbscan`) so they still form real clusters instead of
   collapsing into one group.
-- **Active learning**: `get_review_queue()` ranks media by `active_learning_score` (novelty =
-  `1 − cluster_confidence`), served by `GET /api/brain/review-queue/{id}`. Since the Review Queue
-  was retired (October 2026) the grid's *Needs review first* order reads the score itself, from
-  `media_embeddings` in its media query (ww-backend #337); the website calls the route only to
-  learn whether the flag is on (`lib/featureFlags.ts`).
-- **QA**: `qa_report()` computes AI-vs-human agreement (a precision proxy over images carrying both
-  an AI and a human label); `qa_project_report()` does it for a whole project in one request,
-  shown on `DatasetHealthPage` (`/intelligence/:id`) via `useProjectQa`.
 
 ## Observation data model (shared by both tracks)
 

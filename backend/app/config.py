@@ -8,7 +8,7 @@ Validated at startup — the app refuses to boot if required vars are missing.
 
 from typing import Literal, Optional
 
-from pydantic import AliasChoices, Field
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 from app.aws_params import load_parameters_into_environ
@@ -68,8 +68,6 @@ class Settings(BaseSettings):
     )
     FF_BIOCLIP_ENABLED: bool = Field(False, description="Enable the BioCLIP secondary/zero-shot classifier pipeline step")
     FF_PER_CROP_CLASSIFY_ENABLED: bool = Field(False, description="One AI observation per detection (not collapsed per image)")
-    FF_ACTIVE_LEARNING_ENABLED: bool = Field(False, description="Enable active-learning review queue scoring")
-    FF_INTELLIGENCE_ENABLED: bool = Field(False, description="Enable conservation intelligence endpoints (health, alerts, shift)")
     FF_LABEL_CHECKS_ENABLED: bool = Field(
         False,
         description=(
@@ -250,9 +248,6 @@ class Settings(BaseSettings):
     # ── Uploads ──────────────────────────────────────────────────────
     UPLOAD_MAX_FILE_SIZE_MB: int = Field(
         50,
-        # GOOGLE_DRIVE_MAX_FILE_SIZE_MB is its old name, read until /ww/<env>/ holds the new one:
-        # remove in #564's Docs step.
-        validation_alias=AliasChoices("UPLOAD_MAX_FILE_SIZE_MB", "GOOGLE_DRIVE_MAX_FILE_SIZE_MB"),
         description="Largest photo in MB an upload stores; a larger one is left out of the archive",
     )
     MAX_UPLOAD_IMAGES_PER_REQUEST: int = Field(
@@ -354,10 +349,21 @@ class Settings(BaseSettings):
         ),
     )
 
-    # ── Media Registry renditions (Supabase Storage public bucket; originals are in S3) ──
+    # ── Media Registry renditions: thumbnails, previews and crops (#688) ──
+    RENDITIONS_BASE_URL: str = Field(
+        "",
+        description=(
+            "Where renditions are served from: set (the AWS template sets it to the environment's CloudFront "
+            "distribution), they are written to renditions/ in S3_BUCKET and served from this URL; empty (local "
+            "stacks, CI), they go to SUPABASE_MEDIA_BUCKET, until that bucket is removed (ww-backend#428)"
+        ),
+    )
     SUPABASE_MEDIA_BUCKET: str = Field(
         "media-renditions",
-        description="Public Supabase Storage bucket for thumbnails/previews/animal crops",
+        description=(
+            "Public Supabase Storage bucket for renditions while RENDITIONS_BASE_URL is empty, and where the "
+            "rendition move (jobs/rendition_move.py) reads the ones written before it was set"
+        ),
     )
 
     # ── iNaturalist (Phase 6) ────────────────────────────────────────
@@ -365,9 +371,7 @@ class Settings(BaseSettings):
         "",
         description="Encrypts the iNaturalist tokens this server stores: any random value of 32 characters or more",
     )
-    INAT_CLIENT_ID: str = Field("", description="The optional OAuth app's ID")
-    INAT_CLIENT_SECRET: str = Field("", description="The optional OAuth app's secret, and the token key while INAT_TOKEN_KEY is unset")
-    INAT_REDIRECT_URI: str = Field("https://wildlifewatcher.ai/inat/callback")
+    INAT_CLIENT_SECRET: str = Field("", description="The token key while INAT_TOKEN_KEY is unset (the name the key had before INAT_TOKEN_KEY)")
 
     # ── Notifications: email channel ─────────────────────────────────
     # Provider for the email notification channel. 'none' = no-op stub (logs instead of

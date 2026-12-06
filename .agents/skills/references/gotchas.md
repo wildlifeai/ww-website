@@ -92,9 +92,9 @@ CamtrapDP import gives the deployment its own placeholder device.
 `media`, through two-column keys that include `deployment_id`, with `ON DELETE SET NULL`. That
 sets every column of the key to NULL, `deployment_id` included, which is NOT NULL, so deleting an
 event or a photo that still has rows pointing at it fails the whole delete with `23502`. Clear
-the link first: `cluster_deployment_events` sets `observation_event_id` to NULL on the
-deployment's observations before it deletes the old events, which until then made every second
-clustering of a deployment fail (#458, 22 Nov 2026, checked on a local Postgres 17).
+the link first: set `observation_event_id` to NULL on the observations before deleting their
+events. Event clustering did, until #562 removed it; before that every second clustering of a
+deployment failed (#458, 22 Nov 2026, checked on a local Postgres 17).
 [ww-backend#361](https://github.com/wildlifeai/ww-backend/issues/361) changes the three keys to
 `ON DELETE SET NULL (column)`, which keeps `deployment_id`; keep the unlink until it is on every tier.
 
@@ -158,7 +158,10 @@ retry once, as the upload job enqueue (`domain/upload_intake.py`), the job store
 Lambda, and never let a transport error surface as a silent success. A call waits up to
 postgrest's 120 s, so a stalled Supabase holds a request until API Gateway cuts it at 30 s: a caller that
 asks again itself wraps its calls in `bounded_calls(seconds)` and treats `did_not_answer(exc)` as
-"ask again", as the worker routes do (`routers/worker.py`, #628).
+"ask again", as the worker routes do (`routers/worker.py`, #628). A busy database's 500 does not
+read as a 5xx: PostgREST sends a statement timeout under the code `57014`, and a count's HEAD answer
+has no body, so `APIError.code` is what `Proxy-Status` says. Add a code to `did_not_answer`'s lists,
+never treat every `APIError` as "ask again": a wrong query then loops until the caller's deadline (#670).
 
 ---
 
@@ -261,8 +264,9 @@ step directly, or two runs pick the same photos again (#284).
 
 ## `consensus_approved` means human truth
 
-`active_learning` treats `review_status='consensus_approved'` as a human verdict. Machine rows,
-the consensus row included, use `ai_reviewed`.
+`HUMAN_VERDICT_STATES` (`domain/pipeline.py`) and the frontend's `HUMAN_REVIEWED_STATES` read
+`review_status='consensus_approved'` as a person's verdict. Machine rows, the consensus row
+included, use `ai_reviewed`.
 
 ---
 
@@ -273,6 +277,19 @@ serve its buckets. boto3 presigns against that global host unless the client has
 `endpoint_url`, so a browser's presigned POST fails with `net::ERR_FAILED` and no CORS answer.
 `services/object_store.new_s3_client` sets `https://s3.<region>.amazonaws.com` with
 virtual-hosted addressing; create every S3 client through it.
+
+---
+
+## CloudFront serves the first origin's CORS answer to everyone
+
+The media bucket has a `CorsConfiguration` for presigned uploads, so S3 answers a request that
+carries an `Origin` with that origin in `Access-Control-Allow-Origin`. The renditions'
+distribution caches with CachingOptimized, which leaves `Origin` out of the cache key, so that
+first answer went to every later request for an hour, and the detail panel's `crossOrigin` image
+failed on every other origin (dev, localhost, previews; #688, 6 Dec 2026). The managed SimpleCORS
+policy does not help: it adds `*` only when the origin sent no header. `RenditionsCors` in
+`infra/aws/template.yaml` sets `OriginOverride: true`. A new distribution in front of this bucket
+needs the same.
 
 ---
 

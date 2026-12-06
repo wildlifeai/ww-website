@@ -285,6 +285,11 @@ they are collected. With no such camera in the selected projects, the tab is gre
     red when the camera's health report finds the battery low or the SD card 10% free or less.
   - **Temperature** is measured inside the camera, on its Bluetooth chip, and comes with its
     health report, so a camera whose firmware sends none shows a dash.
+  - **Signal** is how well the camera's newest message that lists its gateways was heard: the
+    RSSI in dBm and the SNR in dB at the gateway that heard it best. Hover over it to see how
+    many gateways heard it, and how long ago, when that was not the newest message. An RSSI
+    nearer 0 and a higher SNR are a stronger link; an SNR that stays well below 0 dB means the
+    camera is near the edge of what a gateway can hear. It does not change the camera's Health.
   - **Firmware** is the version the camera was deployed with.
   - **Detections 48h** is what the camera's own AI counted in the last 48 hours.
 - **Messages** lists the messages, newest first:
@@ -297,6 +302,8 @@ they are collected. With no such camera in the selected projects, the tab is gre
   - **Battery** in volts, or as a percentage from older firmware.
   - **SD free** is how much of the SD card is still free; a dash means the camera could not
     tell.
+  - **Signal**, the same for each message; hover over it to see how many gateways heard it. A
+    dash means the network server listed no gateway with it.
   - **Health** names what the message's health report found, such as **AI processor not
     responding**, or says **OK**; it is blank when the message carries no health report.
   - It opens with the newest 50 messages. **Load older** adds 50 more, up to 500.

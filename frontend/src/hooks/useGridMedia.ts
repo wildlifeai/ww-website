@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { supabase } from '../config/supabase'
-import { applyFilterOps, applyOrder, gridSortPlan, type FilterPlan, type GridSort } from '../lib/gridFilters'
+import { applyFilterOps, applyOrder, GRID_ORDER, type FilterPlan } from '../lib/gridFilters'
 import { MEDIA_SELECT, type MediaRecord } from '../lib/gridMedia'
 import { PAGE_SIZE } from '../lib/gridPage'
 
@@ -21,12 +21,11 @@ export interface GridQuery {
   /** Which photos: the picked deployments or the selected projects (`gridScopePlan`). */
   scope: FilterPlan
   plan: FilterPlan
-  sort: GridSort
   page: number
   uploadActive: boolean
 }
 
-export function useGridMedia({ user, deploymentIds, queryKey, scope, plan, sort, page, uploadActive }: GridQuery) {
+export function useGridMedia({ user, deploymentIds, queryKey, scope, plan, page, uploadActive }: GridQuery) {
   const [reloadKey, setReloadKey] = useState(0)
   // Set by the background refresh during a job: that fetch keeps the cards on screen (#286).
   const silentReload = useRef(false)
@@ -75,13 +74,12 @@ export function useGridMedia({ user, deploymentIds, queryKey, scope, plan, sort,
     const from = page * PAGE_SIZE
     const to = from + PAGE_SIZE - 1
     const wantCount = countedFor.current !== queryKey || recount.current
-    const order = gridSortPlan(sort)
 
     const query = supabase
       .from('media')
-      .select([MEDIA_SELECT, ...scope.embeds, ...plan.embeds, ...order.embeds].join(', '), wantCount ? { count: 'exact' } : undefined)
+      .select([MEDIA_SELECT, ...scope.embeds, ...plan.embeds].join(', '), wantCount ? { count: 'exact' } : undefined)
       .is('deleted_at', null)
-    applyOrder(applyFilterOps(query, [...scope.ops, ...plan.ops]), order.orders)
+    applyOrder(applyFilterOps(query, [...scope.ops, ...plan.ops]), GRID_ORDER)
       .range(from, to)
       .then(({ data, error: err, count }) => {
         if (cancelled) return
@@ -98,7 +96,7 @@ export function useGridMedia({ user, deploymentIds, queryKey, scope, plan, sort,
       })
 
     return () => { cancelled = true }
-  }, [user, deploymentIds, queryKey, scope, plan, sort, page, reloadKey])
+  }, [user, deploymentIds, queryKey, scope, plan, page, reloadKey])
 
   // While an upload is running, poll so newly-registered media appear in the grid
   // without a manual refresh, and do one final refresh when it finishes (cleanup

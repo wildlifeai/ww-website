@@ -16,6 +16,7 @@ from typing import Any
 import structlog
 
 from app.jobs.inat_sync import sync_inat_job
+from app.jobs.rendition_move import move_renditions_job
 from app.jobs.store import (
     batch_wait_phrase,
     create_job,
@@ -1046,24 +1047,6 @@ async def reprocess_all_job(job_id: str, model_name: str | None = None):
         await update_job(job_id, status=JobStatus.FAILED, error=str(e))
 
 
-async def recompute_al_job(job_id: str, deployment_id: str):
-    """Recompute active-learning scores for a deployment (Phase 8)."""
-    logger.info("job_start", job_type="recompute_al", job_id=job_id, deployment_id=deployment_id)
-    await update_job(job_id, status=JobStatus.PROCESSING, progress=0.1, message="Scoring media…")
-
-    async def _progress(pct: float, msg: str):
-        await update_job(job_id, progress=pct, message=msg)
-
-    try:
-        from app.domain.active_learning import recompute_scores
-
-        count = await recompute_scores(deployment_id, progress=_progress)
-        await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"Scored {count} media")
-    except Exception as e:
-        logger.error("job_failed", job_type="recompute_al", job_id=job_id, error=str(e))
-        await update_job(job_id, status=JobStatus.FAILED, error=str(e))
-
-
 async def embed_deployments_job(job_id: str, deployment_ids: list[str], model_name: str | None = None):
     """Embed and cluster several deployments' crops: the clustering that follows an annotate batch."""
     logger.info("job_start", job_type="embed_deployments", job_id=job_id, deployments=len(deployment_ids))
@@ -1197,7 +1180,6 @@ JOBS = [
     reprocess_deployment_job,
     reprocess_project_job,
     reprocess_all_job,
-    recompute_al_job,
     embed_deployments_job,
     ingest_results_part_job,
     finalize_batch_job,
@@ -1205,8 +1187,5 @@ JOBS = [
     label_checks_job,
     nightly_label_checks_job,
     grouping_fill_in_job,
+    move_renditions_job,
 ]
-
-# The upload job's old name: an invoke sent by an api function still on the previous release, or
-# queued before the deploy, still finds it (lambda_events.run_job_event). Remove in #564's Docs step.
-upload_drive_images_job = upload_images_job

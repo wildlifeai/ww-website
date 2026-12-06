@@ -7,13 +7,6 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
-class INatCallbackParams(BaseModel):
-    """Query params received on the OAuth redirect callback."""
-
-    code: str = Field(..., description="Authorization code from iNat")
-    state: str = Field(..., description="CSRF state token")
-
-
 class INatConnectionStatus(BaseModel):
     """Response for connection status check."""
 

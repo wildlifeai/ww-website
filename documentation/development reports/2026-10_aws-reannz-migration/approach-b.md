@@ -99,7 +99,7 @@ A leaked lease token can read the photos of queued jobs for a short window and s
 
 **Redis, KEDA, ARQ.** All three go. Locks already fall back to `api_jobs` lease rows (`services/locks.py`, #323). The job store already hydrates across processes from Supabase. Nothing runs ARQ's queue, so `GPU_PENDING_KEY` and the dual-queue drift that `gpu-worker-infra-spec.md` §12(a) calls a production-failure surface disappear with it. The stuck-GPU guard becomes structural: a job exits when its lease comes back empty, Slurm `--time` is the hard stop, and `singleton` forbids a second job.
 
-**No CloudFront, no API Gateway.** The frontend already calls the API on its provider hostname (the ACA FQDN today), so the Function URL needs no DNS change, and the renditions already sit on Supabase's CDN. Either service would add a bill line without removing a risk. Cloudflare stays for Pages and DNS.
+**No CloudFront, no API Gateway.** The frontend already calls the API on its provider hostname (the ACA FQDN today), so the Function URL needs no DNS change, and the renditions already sit on Supabase's CDN. Either service would add a bill line without removing a risk. Cloudflare stays for Pages and DNS. (Since built: an API Gateway HTTP API, and from 6 December 2026 CloudFront for the renditions, [#688](https://github.com/wildlifeai/ww-website/issues/688); [README.md](README.md#where-the-build-departs-from-approach-bmd).)
 
 **Where scale-to-zero hurts, and the choice made.**
 

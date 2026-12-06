@@ -11,6 +11,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Camera, ChartColumn, ChevronDown, FolderInput, Map as MapIcon, MapPin, Trash2, type LucideIcon } from 'lucide-react'
+import { useAuth } from '../../hooks/useAuth'
 import { useProjectSelection } from '../../hooks/useProjectSelection'
 import { useProjectRoles } from '../../hooks/useProjectRoles'
 import { apiClient } from '../../lib/apiClient'
@@ -49,6 +50,7 @@ export function DeploymentBulkActions({ selected, rows, onClear, onShowMap, onDe
   const navigate = useNavigate()
   const { clearAll, toggleProject } = useProjectSelection()
   const roles = useProjectRoles()
+  const { isDemo } = useAuth()
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -69,9 +71,10 @@ export function DeploymentBulkActions({ selected, rows, onClear, onShowMap, onDe
   const selectedRows = rows.filter(r => selected.has(r.id))
   const single = selectedRows.length === 1 ? selectedRows[0] : null
   const projectIds = [...new Set(selectedRows.map(r => r.project_id))]
-  // Nothing role-dependent while the roles load. The creator rule for Edit location stays
-  // server-side; a refusal comes back as the dialog's error.
-  const canEdit = !!single && !roles.loading && roles.canWrite(single.project_id)
+  // Nothing role-dependent while the roles load. Any member of the project may correct a location
+  // (#582); before the backend's set_deployment_location reaches a database, the server keeps the
+  // older creator-or-admin rule, and a refusal comes back as the dialog's error.
+  const canEdit = !!single && !isDemo && !roles.loading && roles.canWrite(single.project_id)
   const canMove = !!single && !roles.loading && roles.isProjectAdmin(single.project_id)
   const canDelete = !roles.loading && projectIds.length > 0 && projectIds.every(id => roles.isProjectAdmin(id))
 

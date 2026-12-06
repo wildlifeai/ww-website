@@ -1,27 +1,21 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""iNaturalist OAuth2 service — authorization code flow with PKCE.
+"""iNaturalist tokens: the personal API token a person pastes, stored encrypted.
 
-Handles the server-side OAuth dance:
-  1. Build authorization URL → user clicks → iNat login page
-  2. iNat redirects back with ?code=...&state=...
-  3. Exchange code for access_token + refresh_token
-  4. Persist encrypted tokens in Supabase
-  5. Refresh tokens transparently when expired
+The person copies the JWT from https://www.inaturalist.org/users/api_token and pastes it
+(``POST /api/inat/token``). It is checked against ``/v1/users/me``, stored encrypted in
+``inat_tokens`` and sent as is to https://api.inaturalist.org/v1. It lasts about a day and cannot
+be refreshed: once it expires the person reads as not connected and pastes a new one.
 
-Endpoints:
-  - Authorization: https://www.inaturalist.org/oauth/authorize
-  - Token:         https://www.inaturalist.org/oauth/token
-  - API Token:     https://www.inaturalist.org/users/api_token
-  - API Base:      https://api.inaturalist.org/v1
+The OAuth sign-in was removed in #562: its state lived in one process's memory, which Lambda
+does not keep between requests.
 """
 
 import base64
 import hashlib
 import json
-import secrets
 import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 
 import httpx
 import structlog
@@ -33,16 +27,11 @@ from app.services.supabase_client import create_service_client
 
 logger = structlog.get_logger()
 
-# ── iNat OAuth constants ─────────────────────────────────────────────
-
-INAT_AUTH_URL = "https://www.inaturalist.org/oauth/authorize"
-INAT_TOKEN_URL = "https://www.inaturalist.org/oauth/token"
-INAT_API_TOKEN_URL = "https://www.inaturalist.org/users/api_token"
 INAT_API_BASE = "https://api.inaturalist.org/v1"
 
 
 class INatOAuthError(Exception):
-    """Raised on OAuth flow failures."""
+    """Raised when a pasted token is missing, refused or cannot be used."""
 
     pass
 
@@ -56,7 +45,6 @@ class INatKeyError(INatOAuthError):
 # An empty or short key (settings.inat_token_key) is one anyone can derive, so tokens are neither
 # stored nor read with it (#123).
 MIN_TOKEN_KEY_CHARS = 32
-CALLBACK_PATH = "/api/inat/callback"
 _CANNOT_CONNECT = "iNaturalist accounts can't be connected on this server"
 
 
@@ -76,12 +64,9 @@ def token_key_problem() -> Optional[str]:
 
 
 def inat_settings_problems() -> list[str]:
-    """What stops iNaturalist working with this server's settings, for the startup log. A missing
-    INAT_CLIENT_ID is not one: people connect with a pasted token, the OAuth app is optional."""
-    problems = [p for p in [token_key_problem()] if p]
-    if settings.INAT_CLIENT_ID and not settings.INAT_REDIRECT_URI.rstrip("/").endswith(CALLBACK_PATH):
-        problems.append(f"INAT_REDIRECT_URI must be this API's {CALLBACK_PATH}: iNaturalist sends people back there")
-    return problems
+    """What stops iNaturalist working with this server's settings, for the startup log: only the
+    token key, since people connect with a pasted token."""
+    return [p for p in [token_key_problem()] if p]
 
 
 def _get_fernet() -> Fernet:
@@ -110,128 +95,6 @@ def decrypt_token(encrypted: str) -> Dict[str, Any]:
     f = _get_fernet()
     plaintext = f.decrypt(encrypted.encode())
     return json.loads(plaintext.decode())
-
-
-# ── PKCE helpers ─────────────────────────────────────────────────────
-
-
-def generate_pkce_pair() -> Tuple[str, str]:
-    """Generate a PKCE code_verifier and code_challenge (S256).
-
-    Returns:
-        Tuple of (code_verifier, code_challenge).
-    """
-    verifier = secrets.token_urlsafe(64)
-    digest = hashlib.sha256(verifier.encode()).digest()
-    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
-    return verifier, challenge
-
-
-# ── OAuth flow ───────────────────────────────────────────────────────
-
-
-def build_authorization_url(state: str, code_challenge: str) -> str:
-    """Build the iNaturalist OAuth authorization URL.
-
-    Args:
-        state: CSRF state token (stored in session or DB for validation).
-        code_challenge: PKCE S256 challenge.
-
-    Returns:
-        Full URL to redirect the user to.
-    """
-    params = {
-        "client_id": settings.INAT_CLIENT_ID,
-        "redirect_uri": settings.INAT_REDIRECT_URI,
-        "response_type": "code",
-        "code_challenge": code_challenge,
-        "code_challenge_method": "S256",
-        "state": state,
-    }
-
-    query = "&".join(f"{k}={v}" for k, v in params.items())
-    return f"{INAT_AUTH_URL}?{query}"
-
-
-async def exchange_code_for_token(
-    code: str,
-    code_verifier: str,
-) -> Dict[str, Any]:
-    """Exchange an authorization code for access + refresh tokens.
-
-    Args:
-        code: The authorization code from the redirect.
-        code_verifier: The PKCE verifier that matches the challenge.
-
-    Returns:
-        Token response dict with access_token, refresh_token, etc.
-
-    Raises:
-        INatOAuthError: If the exchange fails.
-    """
-    payload = {
-        "client_id": settings.INAT_CLIENT_ID,
-        "client_secret": settings.INAT_CLIENT_SECRET,
-        "code": code,
-        "redirect_uri": settings.INAT_REDIRECT_URI,
-        "grant_type": "authorization_code",
-        "code_verifier": code_verifier,
-    }
-
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.post(INAT_TOKEN_URL, data=payload)
-
-    if response.status_code != 200:
-        logger.error(
-            "inat_token_exchange_failed",
-            status=response.status_code,
-            body=response.text[:500],
-        )
-        raise INatOAuthError(f"Token exchange failed: {response.status_code}")
-
-    token_data = response.json()
-
-    # Add metadata for expiry tracking
-    token_data["obtained_at"] = int(time.time())
-    if "expires_in" not in token_data:
-        token_data["expires_in"] = 86400  # Default 24h if not specified
-
-    logger.info("inat_token_obtained")
-    return token_data
-
-
-async def refresh_access_token(refresh_token: str) -> Dict[str, Any]:
-    """Refresh an expired access token.
-
-    Args:
-        refresh_token: The refresh token from the original exchange.
-
-    Returns:
-        New token response dict.
-
-    Raises:
-        INatOAuthError: If refresh fails (user must re-authorize).
-    """
-    payload = {
-        "client_id": settings.INAT_CLIENT_ID,
-        "client_secret": settings.INAT_CLIENT_SECRET,
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token,
-    }
-
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.post(INAT_TOKEN_URL, data=payload)
-
-    if response.status_code != 200:
-        raise INatOAuthError("Token refresh failed — user must re-authorize")
-
-    token_data = response.json()
-    token_data["obtained_at"] = int(time.time())
-    if "expires_in" not in token_data:
-        token_data["expires_in"] = 86400
-
-    logger.info("inat_token_refreshed")
-    return token_data
 
 
 def is_token_expired(token_data: Dict[str, Any], buffer_seconds: int = 300) -> bool:
@@ -268,11 +131,10 @@ async def store_user_token(user_id: str, token_data: Dict[str, Any]) -> None:
 async def get_user_token(user_id: str) -> Optional[Dict[str, Any]]:
     """Retrieve and decrypt a stored iNat token.
 
-    Automatically refreshes if expired.
-
     Returns:
-        Token dict, or None if not connected. None too without a sound key (token_key_problem):
-        the routes that connect an account say why.
+        Token dict, or None if not connected, or once the token has expired: a pasted token
+        cannot be refreshed, so the person pastes a new one. None too without a sound key
+        (token_key_problem): the routes that connect an account say why.
     """
     if token_key_problem():
         return None
@@ -289,18 +151,8 @@ async def get_user_token(user_id: str) -> Optional[Dict[str, Any]]:
         logger.error("inat_token_decrypt_failed", user_id=user_id, error=str(e))
         return None
 
-    # Auto-refresh if expired
     if is_token_expired(token_data):
-        refresh_tok = token_data.get("refresh_token")
-        if not refresh_tok:
-            return None
-
-        try:
-            token_data = await refresh_access_token(refresh_tok)
-            await store_user_token(user_id, token_data)
-        except INatOAuthError:
-            # Refresh failed — user needs to re-authorize
-            return None
+        return None
 
     return token_data
 
@@ -315,41 +167,20 @@ async def revoke_user_token(user_id: str) -> bool:
     return True
 
 
-# ── API JWT helper ────────────────────────────────────────────────────
+# ── API JWT ──────────────────────────────────────────────────────────
 
 
-async def get_api_jwt(access_token: str) -> str:
-    """Exchange an iNat OAuth access token for a short-lived API JWT.
-
-    The JWT is required for write operations on api.inaturalist.org.
-    """
-    async with httpx.AsyncClient(timeout=15) as client:
-        response = await client.get(
-            INAT_API_TOKEN_URL,
-            headers={"Authorization": f"Bearer {access_token}"},
-        )
-
-    if response.status_code != 200:
-        raise INatOAuthError("Failed to obtain iNat API JWT")
-
-    return response.json().get("api_token", "")
-
-
-async def resolve_api_jwt(token_data: Dict[str, Any]) -> str:
-    """Return the api.inaturalist.org JWT for a stored token bundle.
-
-    Pathway 2 (manually-pasted personal token) stores the JWT directly as
-    ``api_token``; the OAuth path stores an ``access_token`` that must be
-    exchanged at /users/api_token. Used by every write/read against the Node API.
-    """
+def resolve_api_jwt(token_data: Dict[str, Any]) -> str:
+    """The api.inaturalist.org JWT of a stored token: the pasted ``api_token``. A token stored by
+    the OAuth sign-in (removed in #562) has none, so its owner pastes one."""
     jwt = token_data.get("api_token")
-    if jwt:
-        return jwt
-    return await get_api_jwt(token_data["access_token"])
+    if not jwt:
+        raise INatOAuthError("Reconnect iNaturalist: paste a new API token")
+    return jwt
 
 
 async def validate_api_token(api_jwt: str) -> str:
-    """Validate a manually-pasted iNaturalist API JWT (Pathway 2).
+    """Validate a pasted iNaturalist API JWT.
 
     Calls ``GET /v1/users/me`` with the JWT and returns the account login, so we
     confirm the token works AND capture a username for display before storing it.

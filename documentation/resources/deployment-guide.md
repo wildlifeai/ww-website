@@ -128,7 +128,8 @@ no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that f
 | Var | Enables |
 |-----|---------|
 | `OBJECT_STORE_BACKEND`, `S3_BUCKET` | The upload buffer, the export ZIPs and the originals in the environment's bucket. The template sets them on AWS; nothing in SSM. |
-| `SUPABASE_MEDIA_BUCKET` | Supabase Storage bucket for media. |
+| `RENDITIONS_BASE_URL` | Thumbnails, previews and crops written to `renditions/` in `S3_BUCKET` and served from this URL, the stack's CloudFront distribution ([#688](https://github.com/wildlifeai/ww-website/issues/688)). The template sets it on AWS; nothing in SSM. Empty, as on local stacks and in CI, they go to `SUPABASE_MEDIA_BUCKET`. |
+| `SUPABASE_MEDIA_BUCKET` | The public Supabase Storage bucket for renditions while `RENDITIONS_BASE_URL` is empty, and where the rendition move reads the older ones from. |
 
 **AI pipeline** — *missing → "No animals detected"; no `speciesnet`/`pipeline` log lines:*
 
@@ -151,7 +152,7 @@ no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that f
 
 | Var | Enables |
 |-----|---------|
-| `FF_INAT_ENABLED` + `INAT_TOKEN_KEY` (the optional OAuth app adds `INAT_CLIENT_ID`, `INAT_CLIENT_SECRET`, `INAT_REDIRECT_URI`) | iNaturalist publish and sync. Steps: [iNaturalist](#inaturalist). |
+| `FF_INAT_ENABLED` + `INAT_TOKEN_KEY` | iNaturalist publish and sync. Steps: [iNaturalist](#inaturalist). |
 | `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` / `SENDGRID_API_KEY` | Notification email. |
 | `SENTRY_DSN`, `LOG_LEVEL` | Error tracking / log verbosity. |
 
@@ -178,6 +179,7 @@ which `backend/app/aws_params.py` loads at each cold start. Status and design:
 | `S3_PRESIGN_GET_SECONDS` | 300 | | Lifetime of a presigned GET handed to a browser or the cluster, 30 to 3,600 |
 | `EXPORT_LINK_SECRET` | empty | SSM | HMAC key of the export download route ([API reference](api-reference.md#camtrapdp-export)) on `s3`. Empty, an export link is a plain presigned GET, which dies with the Lambda role's session |
 | `LOCAL_OBJECT_STORE_DIR` | empty, `<system temp>/ww_objects` | | The `local` backend's directory |
+| `RENDITIONS_BASE_URL` | empty, renditions go to Supabase Storage | `https://<id>.cloudfront.net`, set by the template from the stack's distribution (its `RenditionsUrl` output) | Where renditions are written (`renditions/` in `S3_BUCKET`) and served from ([#688](https://github.com/wildlifeai/ww-website/issues/688)). Not an SSM parameter: the template's environment value wins over one there |
 | `WORKER_BACKEND` | `local` | `lambda` | `local`: every job in-process. `lambda`: the jobs in `BATCH_JOBS` (`backend/app/jobs/dispatch.py`) wait in `api_jobs` for the REANNZ batch, and every other job goes to `CPU_FUNCTION_NAME` |
 | `CPU_FUNCTION_NAME` | empty, the job runs in-process | `ww-<env>-cpu` | The Lambda function for CPU jobs |
 | `WORKER_TOKEN_SHA256` | empty, `/api/worker/*` answers 404 | SSM | Hex SHA-256 of the cluster's lease token |
@@ -219,9 +221,10 @@ only; switch it on in dev first for a new environment. What publish and sync do:
 
 A person connects by pasting their personal API token from
 <https://www.inaturalist.org/users/api_token> into Toolkit, *Connect* (`POST /api/inat/token`). That
-is the normal way and needs no iNaturalist app. The token lasts about 24 hours; then the account
-shows as not connected and the person pastes a new one. Signing in through an iNaturalist OAuth app
-is an optional second path ([below](#optional-an-oauth-app)).
+is the only way, and needs no iNaturalist app. The token lasts about 24 hours; then the account
+shows as not connected and the person pastes a new one. The OAuth sign-in went in
+[#562](https://github.com/wildlifeai/ww-website/issues/562): its state lived in one process's
+memory, which Lambda does not keep, so it never worked on AWS.
 
 **1. Set the parameters in `/ww/<env>/`.** Publish runs in API requests, in rounds that each end
 inside the request time limit, and the sync, `sync_inat_job`, runs on the `cpu` function; both
@@ -262,44 +265,6 @@ Before production, check the three tables exist there (read-only):
 `select to_regclass('public.inat_observations'), to_regclass('public.inat_observation_media'), to_regclass('public.inat_tokens');`
 They exist on dev (checked 25 Oct 2026).
 
-#### Optional: an OAuth app
-
-`GET /api/inat/auth` and its callback sign a person in through an iNaturalist OAuth app instead.
-The website has no button for it: Settings, Integrations links to the Toolkit paste box (26 Nov
-2026). Without `INAT_CLIENT_ID` the route answers `500 INAT_CLIENT_ID not configured`; the startup
-log does not report a missing app, only a redirect URI that is wrong for one.
-
-**Register one app per environment** at <https://www.inaturalist.org/oauth/applications/new>, signed
-in as the iNaturalist account that will own it, confidential if the form asks. Its redirect URI is
-the API's `/api/inat/callback`, not the site, and `INAT_REDIRECT_URI` must be the same string:
-
-| Environment | Redirect URI and `INAT_REDIRECT_URI` |
-|---|---|
-| production (`ww-prod`, wildlifewatcher.ai) | none: OAuth is not set up in production and cannot work on Lambda ([#562](https://github.com/wildlifeai/ww-website/issues/562)). iNaturalist is on there (2026-12-04) with the pasted token (#123) |
-| local | `http://localhost:8000/api/inat/callback` |
-
-**Dev has no OAuth app.** `/ww/dev/` holds `FF_INAT_ENABLED` and `INAT_TOKEN_KEY` (2026-11-26), which
-the pasted token needs, but no `INAT_CLIENT_ID`. An app for dev would take the AWS dev API's
-`/api/inat/callback` as its redirect URI, but the sign-in cannot work on Lambda (the limit below).
-
-The code default, `https://wildlifewatcher.ai/inat/callback`, is the site, where no page handles the
-callback, so set the variable everywhere. After the callback the API sends the browser to the first
-`ALLOWED_ORIGINS` entry plus `/toolkit?inat=connected`, so on dev that entry must be the dev site.
-
-**Add its three settings**, in `.env` for a local backend, or in `/ww/<env>/` as in step 1:
-`INAT_CLIENT_ID` (the app's ID), `INAT_CLIENT_SECRET` (the app's secret; with `INAT_TOKEN_KEY` set it
-keys no stored token) and `INAT_REDIRECT_URI` (from the table above).
-
-**Test**: signed in, call `GET /api/inat/auth` and open its `authorization_url`: iNaturalist asks
-to authorise, then Toolkit shows *Connected as* your login.
-
-> **Known limit:** the OAuth state lives in the memory of the API replica that started the sign-in
-> (`routers/inaturalist.py::_pending_oauth`). A callback that reaches another replica, or one that
-> restarted, answers `400 Invalid or expired OAuth state`. On AWS, where dev and production run,
-> each Lambda instance has its own memory, so the sign-in fails there
-> ([#562](https://github.com/wildlifeai/ww-website/issues/562)). Connecting with a pasted token
-> does not use it.
-
 ---
 
 ## Supabase Setup
@@ -312,7 +277,7 @@ The backend expects these Supabase resources:
 |--------|---------|--------|
 | `firmware` | Config firmware, manifest results | Yes (mobile app downloads) |
 | `ai-models` | Compiled models — `{fw_id}V{ver}.TFL` + `.TXT` stored as **independent blobs, no ZIP** ([ai-model-pipeline](./ai-model-pipeline.md#storage-architecture)) | No (signed URLs) |
-| `media-renditions` | Thumbnails, previews and animal crops (`SUPABASE_MEDIA_BUCKET`); the Annotations grid reads these instead of the originals | **Yes** |
+| `media-renditions` | Thumbnails, previews and animal crops (`SUPABASE_MEDIA_BUCKET`) where `RENDITIONS_BASE_URL` is empty (local stacks, CI), and those written on AWS before [#688](https://github.com/wildlifeai/ww-website/issues/688), until the rendition move rewrites their URLs; the Annotations grid reads these instead of the originals. Removed by [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428) once the rewrite is checked | **Yes** |
 
 Create them in Supabase Dashboard → Storage → New Bucket.
 
@@ -412,6 +377,37 @@ the account ID after it signs in. It reached `main` with the 2026-11-29 release
 run [46501760332](https://github.com/wildlifeai/ww-website/actions/runs/46501760332) on 2026-12-01
 ([#468](https://github.com/wildlifeai/ww-website/issues/468)). Its settings and a deploy from a workstation:
 [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
+
+#### Changing `ww-shared`
+
+The deploy role cannot change its own stack, so a change to `infra/aws/shared.yaml` is deployed
+from a workstation, in `ww-dev` before the pull request merges and in `ww-prod` before the release,
+or that environment's next run can fail. Give the template's full path: from another folder a
+relative one fails with `Invalid template path`.
+
+```bash
+aws cloudformation deploy --template-file <checkout>/infra/aws/shared.yaml --stack-name ww-shared --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Env=dev EnforceBoundary=true --profile ww-dev --region ap-southeast-6
+```
+
+For `ww-prod`, `Env=prod` and `--profile ww-prod`. On an update `deploy` keeps the previous value
+of a parameter left out, so leave out `CreateOidcProvider` (`false` deletes the GitHub OIDC provider
+where the stack made it) and always pass `EnforceBoundary`, which a stack older than it has no value
+for.
+
+Every role the deploy role creates carries the permissions boundary `ww-<env>-function-boundary`
+([#498](https://github.com/wildlifeai/ww-website/issues/498), [what it allows](cloud-infrastructure.md#aws)).
+With `EnforceBoundary=true` the deploy role creates a role, or adds a policy to one, only with that
+boundary, and cannot remove it. An account whose roles do not have it yet takes three deploys:
+
+1. This stack with `EnforceBoundary=false`. It adds the boundary and lets the deploy role set it,
+   while still creating and changing roles without it, and removing it, so a failed next run can
+   roll back.
+2. A `deploy-aws.yml` run, which sets the boundary on the stack's three roles. `list-roles` does not
+   return a role's boundary; `get-role` does, for each `ww-<env>-` role that `list-roles` names:
+   `aws iam get-role --role-name <role> --query Role.PermissionsBoundary --profile ww-dev`.
+3. This stack with `EnforceBoundary=true`.
+
+A new account needs only the command above, because its roles are created with the boundary.
 
 ---
 

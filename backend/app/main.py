@@ -31,7 +31,6 @@ from app.routers import (
     exif,
     exports,
     inaturalist,
-    intelligence,
     jobs,
     label_checks,
     manifest,
@@ -40,7 +39,6 @@ from app.routers import (
     pipeline,
     projects,
     public_api,
-    qa,
     reports,
     uploads,
     worker,
@@ -212,8 +210,6 @@ app.include_router(label_checks.router)
 app.include_router(camtrapdp.router)
 app.include_router(pipeline.router)
 app.include_router(brain.router)
-app.include_router(qa.router)
-app.include_router(intelligence.router)
 # The REANNZ batch's lease endpoints: 404 until WORKER_TOKEN_SHA256 is set, not in the OpenAPI document.
 app.include_router(worker.router)
 # Lambda Web Adapter hands non-HTTP events (job invokes, the scheduled tick) to POST /events.

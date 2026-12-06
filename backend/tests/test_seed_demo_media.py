@@ -4,12 +4,16 @@
 
 The seeder runs against FakeDB, so every column it writes is checked against ww-backend's
 schema, and a second run proves it idempotent. The label file is checked against the fixture
-photos it labels.
+photos it labels. With S3 (#688) the photos go to ``renditions/demo/`` behind the renditions
+distribution, and the ones a run before #688 put in Supabase Storage move there.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -50,14 +54,36 @@ class FakeStorage:
         return Bucket()
 
 
+class FakeS3:
+    """A boto3 S3 client's ``put_object``: keeps each object's arguments; ``refuse`` makes it raise."""
+
+    def __init__(self, refuse: bool = False):
+        self.objects: dict[str, dict] = {}
+        self.refuse = refuse
+
+    def put_object(self, **kwargs):
+        if self.refuse:
+            raise RuntimeError("AccessDenied")
+        self.objects[kwargs["Key"]] = kwargs
+
+
+CDN = "https://d111111abcdef8.cloudfront.net"
+OLD = f"https://dev.supabase.co/storage/v1/object/public/media-renditions/demo/{DEPLOYMENT}"
+
+
+def _cat_row(file_path: str, timestamp: str | None = None) -> dict:
+    return {"id": "m-cat", "deployment_id": DEPLOYMENT, "file_path": file_path, "file_name": "A2C99A30.JPG", "timestamp": timestamp}
+
+
 def _db(**tables) -> FakeDB:
     db = FakeDB({"deployments": [{"id": DEPLOYMENT, "project_id": PROJECT, "deleted_at": None}], **tables})
     db.storage = FakeStorage()  # pyright: ignore[reportAttributeAccessIssue]
     return db
 
 
-def _seed(db: FakeDB, labels: dict[str, dict], paths=(CAT, BLACKBIRD, EMPTY)) -> None:
-    sdm.seed(db, "https://dev.supabase.co", PROJECT, [FIXTURES / p for p in paths], "media-renditions", labels)
+def _seed(db: FakeDB, labels: dict[str, dict], paths=(CAT, BLACKBIRD, EMPTY), s3: FakeS3 | None = None) -> int:
+    store = sdm.S3Store(s3, "wildlifewatcher-dev-media", CDN + "/") if s3 else sdm.SupabaseStore(db, "https://dev.supabase.co", "media-renditions")
+    return sdm.seed(db, store, PROJECT, [FIXTURES / p for p in paths], labels)
 
 
 def _labels() -> dict[str, dict]:
@@ -161,3 +187,64 @@ def test_a_doubled_label_from_an_interrupted_run_is_made_one():
     db.rows("observations").append({**db.rows("observations")[0], "id": "extra"})
     _seed(db, _labels(), paths=(CAT,))
     assert len(_ours(db)) == 1 and len(db.rows("observations")) == 1
+
+
+def test_with_s3_the_photos_go_to_renditions_demo_and_are_served_by_the_distribution():
+    db, s3 = _db(), FakeS3()
+    assert _seed(db, _labels(), s3=s3) == 0
+
+    media = {m["file_name"]: m for m in db.rows("media")}
+    assert media["A2C99A30.JPG"]["file_path"] == f"{CDN}/demo/{DEPLOYMENT}/A2C99A30.JPG"
+    assert set(s3.objects) == {f"renditions/demo/{DEPLOYMENT}/{n}" for n in ("A2C99A30.JPG", "A2C72040.JPG", "A2E1DB90.JPG")}
+    cat = s3.objects[f"renditions/demo/{DEPLOYMENT}/A2C99A30.JPG"]
+    content = (FIXTURES / CAT).read_bytes()
+    assert cat["Bucket"] == "wildlifewatcher-dev-media" and cat["Body"] == content
+    assert (cat["ContentType"], cat["CacheControl"]) == ("image/jpeg", "max-age=3600")
+    assert cat["ContentMD5"] == base64.b64encode(hashlib.md5(content).digest()).decode("ascii")
+    assert db.storage.objects == {}  # pyright: ignore[reportAttributeAccessIssue]
+    assert len(_ours(db)) == 3
+
+
+def test_with_s3_a_photo_still_on_supabase_storage_moves_and_a_second_run_writes_nothing():
+    # Staging today: the photos' rows point at Supabase Storage's media-renditions bucket.
+    db, s3 = _db(media=[_cat_row(f"{OLD}/A2C99A30.JPG")]), FakeS3()
+    assert _seed(db, _labels(), paths=(CAT,), s3=s3) == 0
+
+    row = db.rows("media")[0]
+    assert (row["id"], row["file_path"]) == ("m-cat", f"{CDN}/demo/{DEPLOYMENT}/A2C99A30.JPG")
+    assert row["timestamp"] == "2026-06-12T23:43:31"
+    assert s3.objects[f"renditions/demo/{DEPLOYMENT}/A2C99A30.JPG"]["Body"] == (FIXTURES / CAT).read_bytes()
+
+    writes, puts = len(db.writes), len(s3.objects)
+    s3.objects.clear()
+    assert _seed(db, _labels(), paths=(CAT,), s3=s3) == 0
+    assert db.writes[writes:] == [] and s3.objects == {} and puts == 1
+
+
+@pytest.mark.parametrize("file_path", ["s3://wildlifewatcher-dev-media/originals/p/d/abc.jpg", "https://example.org/A2C99A30.JPG", "x"])
+def test_with_s3_a_row_that_is_not_the_seeders_supabase_copy_is_left(file_path):
+    db, s3 = _db(media=[_cat_row(file_path, "2026-06-12T23:43:31")]), FakeS3()
+    _seed(db, _labels(), paths=(CAT,), s3=s3)
+    assert db.rows("media")[0]["file_path"] == file_path
+    assert s3.objects == {}
+
+
+def test_a_photo_s3_refuses_gets_no_row_and_one_on_supabase_keeps_its_url():
+    db = _db(media=[_cat_row(f"{OLD}/A2C99A30.JPG")])
+    assert _seed(db, _labels(), paths=(CAT, BLACKBIRD), s3=FakeS3(refuse=True)) == 2
+
+    assert [m["file_name"] for m in db.rows("media")] == ["A2C99A30.JPG"]
+    cat = db.rows("media")[0]
+    assert cat["file_path"] == f"{OLD}/A2C99A30.JPG"
+    assert cat["timestamp"] == "2026-06-12T23:43:31"  # the date still lands
+
+
+def test_main_refuses_s3_with_only_the_url_or_only_the_bucket(monkeypatch):
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "test-service-role-key")
+    monkeypatch.setenv("RENDITIONS_BASE_URL", CDN)
+    monkeypatch.delenv("S3_BUCKET", raising=False)
+    monkeypatch.setattr(sys, "argv", ["seed_demo_media.py"])
+    monkeypatch.setattr(sdm, "create_client", lambda *a: pytest.fail("connected before refusing"))
+    with pytest.raises(SystemExit) as exit_:
+        sdm.main()
+    assert exit_.value.code == 1

@@ -395,11 +395,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           const formData = new FormData()
           for (const f of chunk) formData.append('files', f)
           for (const p of chunkPaths) formData.append('paths', p)
-          if (archive) {
-            formData.append('archive', 'true')
-            // Its old name, for an API still on the previous release: remove in #564's Docs step.
-            formData.append('upload_to_drive', 'true')
-          }
+          if (archive) formData.append('archive', 'true')
           formData.append('run_ai', String(runAi))
           // Every file in this batch shares one deployment by construction (see batchPlan).
           if (plan.assigned) formData.append('assigned_deployment_id', plan.assigned)
@@ -419,9 +415,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
             )
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const data: any = response.data ?? {}
-            // drive_upload is the old name, from an API still on the previous release: remove in
-            // #564's Docs step.
-            const uploadJob = data.upload_job ?? data.drive_upload
+            const uploadJob = data.upload_job
 
             setPipelineState((prev) => {
               const logs = [...prev.logs]

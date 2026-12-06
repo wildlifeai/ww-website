@@ -11,7 +11,7 @@ spec, and validation roadmap live in the
 |---|---|---|---|
 | On-device inference | **Edge AI** | **Camera AI** | Custom int8 TFLite classifier (Edge Impulse), Vela-compiled for the Ethos-U55 NPU, running on the WW500's Himax HX6538 |
 | Cloud inference | **Cloud AI** | **Cloud AI** | SpeciesNet ensemble + optional BioCLIP second opinion, auto-run after upload, on AWS in the next REANNZ batch ([04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md)). The flag-gated **Gemini presence filter** (a hosted VLM asked "is there an animal?" per frame, `FF_GEMINI_PRESENCE_ENABLED`) is part of this layer: its rows are `ai_origin='cloud'` with `source_model_version` = the Gemini model id, so they sit beside SpeciesNet's, never over them |
-| Embedding intelligence | **Wildlife Brain** | **Wildlife Brain** | DINOv3 embeddings → clustering → active learning / QA / conservation intelligence |
+| Embedding intelligence | **Wildlife Brain** | **Wildlife Brain** | DINOv3 embeddings → clustering → cluster review, similarity and label checks |
 
 - **Species Brain** *(user-facing)* = one deployed edge model version (an `ai_models`
   row), e.g. "Rat Detection v10" — the thing a project assigns and the manifest installs.

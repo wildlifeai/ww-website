@@ -1,14 +1,15 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  batteryText, byNewest, fetchFeedMessage, fetchFeedPage, isFeedKind, isNew, isSettingsReply, mergeFeed, messageText,
-  olderLimit, sdFreeText, toFeedRow, withLiveRow, withNewestPage, withOlderPage,
-  FEED_CAP, FEED_PAGE, FEED_SELECT, type FeedRow, type FeedState, type MessageRow,
+  batteryText, byNewest, cameraSignalHover, fetchFeedMessage, fetchFeedPage, gatewaysText, isFeedKind, isNew, isSettingsReply,
+  mergeFeed, messageText, olderLimit, sdFreeText, signalText, toFeedRow, withLiveRow, withNewestPage, withOlderPage,
+  FEED_CAP, FEED_PAGE, FEED_SELECT, FEED_SIGNAL_SELECT, type FeedRow, type FeedState, type MessageRow,
 } from './lorawanFeed'
 import { ID_CHUNK } from './realtimeReads'
+import { resetOptionalColumns } from './optionalColumns'
 
 type Call = [string, ...unknown[]]
-type Answer = { data: unknown[] | null; error: { message: string } | null }
+type Answer = { data: unknown[] | null; error: { message: string; code?: string } | null }
 
 /** A client that records each query's calls; awaiting the chain answers it. */
 function fakeDb(answer: (calls: Call[], n: number) => Answer) {
@@ -47,6 +48,12 @@ const rows = (newest: number, oldest: number) =>
 const state = (rs: FeedRow[], extra: Partial<FeedState> = {}): FeedState =>
   ({ rows: rs, hasOlder: false, openedAt: rs[0]?.receivedAt ?? null, ...extra })
 
+const selectOf = (calls: Call[]) => calls.find(c => c[0] === 'select')?.[1] as string
+/** PostgREST's answer to a select naming a column production's table does not have yet. */
+const NO_SIGNAL_COLUMN = { message: 'column lorawan_messages.rssi does not exist', code: '42703' }
+
+beforeEach(resetOptionalColumns)
+
 describe('toFeedRow and its texts', () => {
   it('is a Check-in without a detection, and Detection +N with one', () => {
     expect(messageText(toFeedRow(message('m', 0))!)).toBe('Check-in')
@@ -71,8 +78,33 @@ describe('toFeedRow and its texts', () => {
       nn_detections: 2, battery_mv: 5600, battery_level: 76, sd_free_pct: 41, self_test_bits: 2,
     }))).toEqual({
       id: 'm1', deploymentId: 'd1', receivedAt: at(0), kind: 'report', detections: 2, batteryMv: 5600, batteryPct: 76,
-      sdFreePct: 41, selfTestBits: 2, opIndex: null, opValue: null, opError: null,
+      sdFreePct: 41, selfTestBits: 2, opIndex: null, opValue: null, opError: null, rssi: null, snr: null, gatewayCount: null,
     })
+  })
+
+  it('maps the signal, and reads a message without the signal columns as having none', () => {
+    const heard = { ...message('m1', 0), rssi: -97, snr: 7.5, gateway_count: 2 }
+    expect(toFeedRow(heard)).toMatchObject({ rssi: -97, snr: 7.5, gatewayCount: 2 })
+    expect(toFeedRow(message('m1', 0))).toMatchObject({ rssi: null, snr: null, gatewayCount: null })
+  })
+
+  it('shows the signal as RSSI and SNR, either alone, or a dash', () => {
+    expect(signalText({ rssi: -97, snr: 7.5 })).toBe('-97 dBm, 7.5 dB')
+    expect(signalText({ rssi: -118, snr: -12.26 })).toBe('-118 dBm, -12.3 dB')
+    expect(signalText({ rssi: -97, snr: null })).toBe('-97 dBm')
+    expect(signalText({ rssi: null, snr: 0 })).toBe('0 dB')
+    expect(signalText({ rssi: null, snr: null })).toBe('-')
+  })
+
+  it('says how many gateways heard it, and how old a camera\'s signal is when not its newest message', () => {
+    expect(gatewaysText({ gatewayCount: 1 })).toBe('Heard by 1 gateway')
+    expect(gatewaysText({ gatewayCount: 3 })).toBe('Heard by 3 gateways')
+    expect(gatewaysText({ gatewayCount: null })).toBeUndefined()
+    const now = Date.parse(at(180))
+    expect(cameraSignalHover({ gatewayCount: 2, signalAt: at(0), lastSeen: at(0) }, now)).toBe('Heard by 2 gateways')
+    expect(cameraSignalHover({ gatewayCount: 2, signalAt: at(0), lastSeen: at(120) }, now))
+      .toBe('Heard by 2 gateways, from its message 3h ago')
+    expect(cameraSignalHover({ gatewayCount: null, signalAt: null, lastSeen: at(0) }, now)).toBeUndefined()
   })
 
   it('shows check-ins and settings replies, and leaves any other kind out', () => {
@@ -208,7 +240,7 @@ describe('fetchFeedPage', () => {
     expect(page).toEqual({ rows: [row('m2', 2), row('m1', 1)], full: false })
     expect(queries).toEqual([[
       ['from', 'lorawan_messages'],
-      ['select', FEED_SELECT],
+      ['select', FEED_SIGNAL_SELECT],
       ['in', 'deployment_id', ['d1', 'd2']],
       ['in', 'lorawan_parsed_messages.kind', ['report', 'legacy', 'op_get', 'op_set']],
       ['not', 'received_at', 'is', null],
@@ -216,6 +248,15 @@ describe('fetchFeedPage', () => {
       ['order', 'id', { ascending: false }],
       ['limit', FEED_PAGE],
     ]])
+  })
+
+  it('reads without the signal where lorawan_messages has no such columns yet, and asks that way once', async () => {
+    const { db, queries } = fakeDb(calls => (selectOf(calls).includes('rssi')
+      ? { data: null, error: NO_SIGNAL_COLUMN }
+      : { data: [message('m1', 1)], error: null }))
+    expect((await fetchFeedPage(db, ['d1'])).rows).toEqual([row('m1', 1)])
+    expect(await fetchFeedMessage(db, 'm1')).toEqual(row('m1', 1))
+    expect(queries.map(selectOf)).toEqual([FEED_SIGNAL_SELECT, FEED_SELECT, FEED_SELECT])
   })
 
   it('reads before a row, the same time broken by id', async () => {
