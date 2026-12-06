@@ -187,6 +187,21 @@ function ModelOpinions({ media, selectedId, onSelectObs }: {
   )
 }
 
+// ── iNaturalist: the community's identification, apart from the verdict (#123) ─
+function InatCommunityId({ row }: { row: ObservationRecord }) {
+  return (
+    <div style={{ padding: '0 0.75rem 0.5rem' }}>
+      <div
+        title="The iNaturalist community's research-grade identification. It is not this photo's verdict and is not counted."
+        style={{ ...ROW_BTN, cursor: 'default', border: '1px solid var(--border)', backgroundColor: 'var(--surface)' }}
+      >
+        <div style={{ fontWeight: 600 }}>{observationLabel(row)}</div>
+        <div style={{ ...MUTED, fontSize: '0.7rem', marginTop: '0.15rem' }}>iNaturalist community, research grade</div>
+      </div>
+    </div>
+  )
+}
+
 // ── Media-information (capture + EXIF), read-only ────────────────────────────
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -261,6 +276,7 @@ function DetailSidebar({ media, timezone, canLabel, selectedObsId, onSelectObs, 
       <strong style={{ fontSize: '0.8125rem', padding: '0.6rem 1rem 0.35rem' }}>Verdict</strong>
       <VerdictCard media={media} selectedId={selectedObsId} onSelectObs={onSelectObs} />
       <ModelOpinions media={media} selectedId={selectedObsId} onSelectObs={onSelectObs} />
+      {media.inat_identification && <InatCommunityId row={media.inat_identification} />}
 
       <details style={{ marginTop: 'auto', borderTop: '1px solid var(--border)' }}>
         <summary style={{ cursor: 'pointer', fontSize: '0.8125rem', fontWeight: 600, padding: '0.6rem 1rem', userSelect: 'none' }}>

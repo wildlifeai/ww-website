@@ -219,6 +219,17 @@ def is_human_reviewed(o: Dict[str, Any]) -> bool:
     return not status and (o.get("classification_method") == "human" or o.get("source_type") == "human")
 
 
+# An iNaturalist community identification (#123, ww-backend#435): one row per published photo,
+# shown on the card apart from the labels and never a verdict, so every verdict and count here
+# reads a photo's other rows only. The frontend's INATURALIST_SOURCE in lib/observations.ts.
+INATURALIST_SOURCE = "inaturalist"
+
+
+def is_inaturalist_row(o: Dict[str, Any]) -> bool:
+    """The frontend's ``isInatRow``: the photo's iNaturalist community identification."""
+    return o.get("source_type") == INATURALIST_SOURCE
+
+
 def is_human_row(o: Dict[str, Any]) -> bool:
     """The frontend's ``isHumanRow``: a row a person wrote (``source_type='human'``, or an older
     row with no ``source_type`` whose label a person authored). An AI row a reviewer confirmed
@@ -234,8 +245,10 @@ def photo_verdict(obs: List[Dict[str, Any]]) -> tuple[Optional[Dict[str, Any]], 
     verdict wins. Otherwise the consensus row decides presence: blank is Empty, anything else
     takes its name from the first named per-model row. With neither, the first row. A person's
     own row (``is_human_row``) is preferred over an AI row a reviewer confirmed before decision
-    2. ``obs`` is in the order the observations were written.
+    2. ``obs`` is in the order the observations were written. An iNaturalist row
+    (``is_inaturalist_row``) is never the verdict: the photo reads as if it had none.
     """
+    obs = [o for o in obs if not is_inaturalist_row(o)]
     reviewed = [o for o in obs if is_human_reviewed(o)]
     human = next((o for o in reviewed if is_human_row(o)), None)
     if human is None:
@@ -280,7 +293,8 @@ async def list_observations(
     limit: int = 100,
     offset: int = 0,
 ) -> tuple[List[Dict[str, Any]], int]:
-    """One verdict per photo, for the organisation's live photos that carry a live observation.
+    """One verdict per photo, for the organisation's live photos that carry a live observation
+    other than an iNaturalist identification.
 
     Pages over photos in the order they were registered (``media.created_at``, then id), so a
     page boundary does not move as new photos arrive. Returns (records, total photos).
@@ -295,6 +309,8 @@ async def list_observations(
         deployments="deployments",
     )
     query = query.is_("deleted_at", "null").is_("observations.deleted_at", "null")
+    # A photo whose only row is its iNaturalist identification carries no observation here.
+    query = query.or_(f"source_type.is.null,source_type.neq.{INATURALIST_SOURCE}", reference_table="observations")
     if project_id:
         query = query.eq("deployments.project_id", project_id)
     if deployment_id:

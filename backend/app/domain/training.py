@@ -39,6 +39,7 @@ import structlog
 
 from app.config import settings
 from app.domain.label_map import BACKGROUND_ROLE, PREDICTS_TAXON, TARGET_ROLE
+from app.domain.public_api import is_inaturalist_row
 from app.schemas.model import TrainModelRequest
 
 logger = structlog.get_logger()
@@ -150,6 +151,9 @@ def assign_samples(
     """Turn media rows (with nested observations and assets) into labelled samples.
 
     Rules, in order:
+    - A photo's iNaturalist community identification (``source_type='inaturalist'``, #123) is
+      never training data: it is shown apart and never a verdict. A photo with only that row
+      is unlabelled.
     - Observations the camera itself produced (``ai_origin == 'edge'``) are never
       training data: the model would learn the mistakes of its own predecessor.
     - When a media has any human observation, only human observations count;
@@ -189,9 +193,10 @@ def assign_samples(
         animal_crop = (assets or {}).get("animal_crop_url")
         frame_ref = m.get("file_path") or ""
 
-        observations = [o for o in (m.get("observations") or []) if o.get("ai_origin") != "edge"]
+        own = [o for o in (m.get("observations") or []) if not is_inaturalist_row(o)]
+        observations = [o for o in own if o.get("ai_origin") != "edge"]
         if not observations:
-            if m.get("observations"):
+            if own:
                 summary.edge_only_ignored += 1
             else:
                 summary.skipped_unlabelled += 1

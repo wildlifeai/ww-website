@@ -22,7 +22,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
 from app.domain.gbf_report import Period, _ts
-from app.domain.public_api import is_human_reviewed, photo_verdict
+from app.domain.public_api import is_human_reviewed, is_inaturalist_row, photo_verdict
 from app.services.db_utils import read_all
 
 Row = Dict[str, Any]
@@ -80,11 +80,12 @@ class Taxa:
 
 
 def photo_of(media: Row, taxa: Taxa) -> Optional[Photo]:
-    """One photo's verdict and review facts, or None when it has no timestamp."""
+    """One photo's verdict and review facts, or None when it has no timestamp. Its iNaturalist
+    row is not read, as the function leaves ``source_type='inaturalist'`` out of every read (#435)."""
     taken = _ts(media.get("timestamp"))
     if taken is None:
         return None
-    obs = media.get("observations") or []
+    obs = [o for o in media.get("observations") or [] if not is_inaturalist_row(o)]
     label, empty = photo_verdict(obs)
     named = label if label and not empty and label.get("scientific_name") else None
     taxon = taxa.of(named) if named else None

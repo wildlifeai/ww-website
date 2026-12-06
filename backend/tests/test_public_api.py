@@ -440,6 +440,26 @@ def test_observations_are_one_verdict_per_live_photo_of_the_organisation(api):
     assert [(d["media_id"], d["scientific_name"], d["human_reviewed"]) for d in b] == [(PHOTO_B, "Mus musculus", True)]
 
 
+def test_an_inaturalist_identification_is_no_observation(api):
+    """#123: a photo's iNaturalist community ID is never its verdict, and a photo with only that
+    row carries no observation here. The one on PHOTO_RAT was written first, so a verdict that
+    read it would name it."""
+    photo_inat = _id(49)
+    inat = {"source_type": "inaturalist", "review_status": "unreviewed", "classification_method": None}
+    api.db.rows("media").append(_media(photo_inat, DEP_A, "2026-03-09T00:00:00+00:00"))
+    api.db.rows("observations").extend(
+        [
+            _obs(59, photo_inat, DEP_A, "2026-03-09T00:00:01", scientific_name="Apteryx mantelli", **inat),
+            _obs(60, PHOTO_RAT, DEP_A, "2026-03-01T00:00:00", scientific_name="Mus musculus", **inat),
+        ]
+    )
+    resp = api.call("GET", "/api/v1/observations").json()
+    assert [d["media_id"] for d in resp["data"]] == [PHOTO_RAT, PHOTO_EMPTY]
+    assert resp["meta"]["total"] == 2
+    rat = resp["data"][0]
+    assert (rat["scientific_name"], rat["observation_id"], rat["source_type"]) == ("Rattus rattus", _id(51), "ai")
+
+
 def test_observation_filters_stay_inside_the_organisation(api):
     assert api.call("GET", "/api/v1/observations", params={"deployment_id": DEP_B}).json()["data"] == []
     assert api.call("GET", "/api/v1/observations", params={"project_id": PROJECT_B}).json()["data"] == []
@@ -576,6 +596,21 @@ def test_a_human_verdict_overrules_the_consensus():
     confirmed = {**_consensus("animal"), "review_status": "human_reviewed"}
     reviewed_rat = {**RAT, "review_status": "human_reviewed"}
     assert photo_verdict([confirmed, reviewed_rat]) == (reviewed_rat, False)
+
+
+def test_an_inaturalist_row_is_never_the_verdict():
+    """#123: the community ID is shown apart; the photo reads as if it had no such row."""
+    inat = {
+        "id": "inat",
+        "source_type": "inaturalist",
+        "review_status": "unreviewed",
+        "observation_type": "animal",
+        "scientific_name": "Mus musculus",
+    }
+    assert photo_verdict([inat]) == (None, False)
+    assert photo_verdict([inat, RAT]) == (RAT, False)
+    assert photo_verdict([inat, RAT, _consensus("blank")]) == (None, True)
+    assert photo_verdict([inat, _consensus("animal"), SN_BLANK]) == (None, False)
 
 
 def test_a_persons_own_row_overrules_an_ai_row_confirmed_earlier():

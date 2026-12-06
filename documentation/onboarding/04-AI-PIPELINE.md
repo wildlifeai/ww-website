@@ -161,7 +161,8 @@ deployment **false-trigger rate**.
 detection notifications read a human verdict first, then the evidence fusion consensus row
 (`source_type='consensus'`), then the per-model rows as before: `photoVerdict` in
 `frontend/src/lib/observations.ts` and `photo_detections` in `backend/app/services/notifications_service.py`.
-A consensus animal no model named is notified as "Unidentified animal".
+A consensus animal no model named is notified as "Unidentified animal". A photo's iNaturalist
+community ID (`source_type='inaturalist'`, #123) is never the verdict: the viewer shows it apart.
 
 ## Wildlife Brain (embeddings → clustering)
 
@@ -200,7 +201,7 @@ animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ cluste
 
 | Field | Values | Purpose |
 |-------|--------|---------|
-| `source_type` | `ai · human · imported · consensus` | who originated the row |
+| `source_type` | `ai · human · imported · consensus · inaturalist` | who originated the row; `inaturalist` is a photo's iNaturalist community ID, never a verdict (#123) |
 | `review_status` | `unreviewed · ai_reviewed · human_reviewed · expert_reviewed · consensus_approved` | validation lifecycle |
 | `classification_method` | `human · machine` | who authored the label |
 | `confidence`, `classification_probability` | 0–1 | detection vs classification certainty |

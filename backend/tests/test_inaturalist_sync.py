@@ -5,11 +5,14 @@ cpu function on AWS and in the API process locally, carrying the user's id and n
 
 from __future__ import annotations
 
+import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
+from postgrest.exceptions import APIError
+from structlog.testing import capture_logs
 
 from app.config import settings
 from app.domain import inaturalist_sync
@@ -17,6 +20,7 @@ from app.domain.inaturalist import INatDomainError
 from app.jobs import dispatch, inat_sync, store
 from app.schemas.job import JobStatus
 from app.services import lambda_invoke
+from tests.fake_postgrest import FakeDB
 
 JOB = "a0000000-0000-4000-8000-000000000455"
 
@@ -184,59 +188,184 @@ async def test_sync_reports_each_observation_before_it(monkeypatch):
     assert [u["sync_status"] for u in updates] == ["needs_id", "needs_id"]
 
 
-class _Taxa:
-    """The ``taxa`` lookup by scientific name, answering from a {lower-cased name: id} map."""
+U1, D1 = "u1", "d1"
 
-    def __init__(self, taxa: dict[str, str]):
-        self.taxa, self.name = taxa, ""
-
-    def select(self, *_args):
-        return self
-
-    def ilike(self, _column, name):
-        self.name = name
-        return self
-
-    def limit(self, *_args):
-        return self
-
-    def execute(self):
-        found = self.taxa.get(self.name.lower())
-        return SimpleNamespace(data=[{"id": found, "scientific_name": self.name}] if found else [])
+# The poll of the three observations in _sync_db: two research grade, one that fell back to needs_id.
+POLL = [
+    {"id": 1, "quality_grade": "research", "community_taxon_id": 43, "community_taxon": "Rattus norvegicus"},
+    {"id": 2, "quality_grade": "research", "community_taxon_id": 50, "community_taxon": "Mus musculus"},
+    {"id": 3, "quality_grade": "needs_id", "community_taxon_id": None, "community_taxon": None},
+]
 
 
-async def test_sync_stores_the_community_taxon_and_writes_no_observation(monkeypatch):
-    """Until ww-backend gives an iNaturalist row a source_type of its own, the community ID stays
-    on inat_observations: a consensus row at research grade would count as a human verdict."""
-    rows = [
-        {"id": "r1", "deployment_id": "d1", "user_id": "u1", "inat_observation_id": 1, "species_guess": "Rattus rattus"},
-        {"id": "r2", "deployment_id": "d1", "user_id": "u1", "inat_observation_id": 2, "species_guess": None},
-        {"id": "r3", "deployment_id": "d1", "user_id": "u1", "inat_observation_id": 3, "species_guess": "Rattus rattus"},
-    ]
-    updates: list[dict] = []
-    tables: list[str] = []
+def _inat_row(row_id: str, media_id: str, name: str, deleted_at: str | None = None) -> dict:
+    return {"id": row_id, "media_id": media_id, "deployment_id": D1, "source_type": "inaturalist", "scientific_name": name, "deleted_at": deleted_at}
 
-    def table(name):
-        tables.append(name)
-        return _Taxa({"rattus norvegicus": "taxon-uuid-1"}) if name == "taxa" else _Rows(rows, updates)
 
-    monkeypatch.setattr(inaturalist_sync, "create_service_client", lambda: SimpleNamespace(table=table))
+def _sync_db(observations: list[dict]) -> FakeDB:
+    """Three published observations: r1 of photos m1 and m2, r2 of m3, r3 of m4."""
+    return FakeDB(
+        {
+            "inat_observations": [
+                {
+                    "id": "r1",
+                    "deployment_id": D1,
+                    "user_id": U1,
+                    "inat_observation_id": 1,
+                    "species_guess": "Rattus rattus",
+                    "sync_status": "uploaded",
+                },
+                {"id": "r2", "deployment_id": D1, "user_id": U1, "inat_observation_id": 2, "species_guess": None, "sync_status": "uploaded"},
+                {
+                    "id": "r3",
+                    "deployment_id": D1,
+                    "user_id": U1,
+                    "inat_observation_id": 3,
+                    "species_guess": "Rattus rattus",
+                    "sync_status": "research",
+                },
+            ],
+            "inat_observation_media": [
+                {"id": "l1", "inat_observation_id": "r1", "media_id": "m1"},
+                {"id": "l2", "inat_observation_id": "r1", "media_id": "m2"},
+                {"id": "l3", "inat_observation_id": "r2", "media_id": "m3"},
+                {"id": "l4", "inat_observation_id": "r3", "media_id": "m4"},
+            ],
+            "taxa": [{"id": "taxon-uuid-1", "scientific_name": "Rattus norvegicus"}],
+            "observations": observations,
+        }
+    )
 
-    async def poll(_ids):
-        return [
-            {"id": 1, "quality_grade": "research", "community_taxon_id": 43, "community_taxon": "Rattus norvegicus"},
-            {"id": 2, "quality_grade": "research", "community_taxon_id": 50, "community_taxon": "Mus musculus"},
-            {"id": 3, "quality_grade": "needs_id", "community_taxon_id": None, "community_taxon": None},
-        ]
+
+async def _sync(monkeypatch, client) -> dict:
+    monkeypatch.setattr(inaturalist_sync, "create_service_client", lambda: client)
+
+    async def poll(ids):
+        assert sorted(ids) == [1, 2, 3]
+        return POLL
 
     monkeypatch.setattr(inaturalist_sync, "batch_poll_observations", poll)
+    return await inaturalist_sync.sync_inat_identifications(user_id=U1)
 
-    result = await inaturalist_sync.sync_inat_identifications(user_id="u1")
 
-    assert set(tables) == {"inat_observations", "taxa"}
-    assert [(u["sync_status"], u["quality_grade"], u["community_taxon"], u["community_taxon_id"]) for u in updates] == [
-        ("disagreement", "research", "Rattus norvegicus", "taxon-uuid-1"),
-        ("research", "research", "Mus musculus", None),
-        ("needs_id", "needs_id", None, None),
+def _inat_rows(db: FakeDB) -> dict[str, dict]:
+    return {o["media_id"]: o for o in db.rows("observations") if o.get("source_type") == "inaturalist"}
+
+
+async def test_a_research_grade_community_id_is_one_row_on_each_photo(monkeypatch):
+    """#123: one source_type='inaturalist' row per photo, changed in place, removed once the
+    observation is no longer research grade; the photo's own rows stay as they were. A row
+    soft-deleted with its deployment is changed in place too, so a restore finds one live row."""
+    ai = {"id": "ai1", "media_id": "m1", "deployment_id": D1, "source_type": "ai", "scientific_name": "Rattus rattus", "deleted_at": None}
+    deleted = "2026-12-01T00:00:00+00:00"
+    db = _sync_db(
+        [
+            ai,
+            _inat_row("old-m2", "m2", "Rattus rattus"),
+            _inat_row("old-m3", "m3", "Rattus rattus", deleted),
+            _inat_row("old-m4", "m4", "Rattus rattus"),
+        ]
+    )
+
+    result = await _sync(monkeypatch, db)
+
+    stored = {r["id"]: r for r in db.rows("inat_observations")}
+    assert [(stored[r]["sync_status"], stored[r]["community_taxon"], stored[r]["community_taxon_id"]) for r in ("r1", "r2", "r3")] == [
+        ("disagreement", "Rattus norvegicus", "taxon-uuid-1"),
+        ("research", "Mus musculus", None),
+        ("needs_id", None, None),
     ]
-    assert result == {"checked": 3, "updated": 3, "research": 1, "disagreement": 1, "community_ids": 2}
+    rows = _inat_rows(db)
+    assert sorted(rows) == ["m1", "m2", "m3"]
+    assert rows["m2"]["id"] == "old-m2"  # the photo's row, updated
+    assert (rows["m3"]["id"], rows["m3"]["deleted_at"]) == ("old-m3", deleted)
+    assert [(rows[m]["scientific_name"], rows[m]["taxon_id"]) for m in ("m1", "m2", "m3")] == [
+        ("Rattus norvegicus", "taxon-uuid-1"),
+        ("Rattus norvegicus", "taxon-uuid-1"),
+        ("Mus musculus", None),
+    ]
+    new = rows["m1"]
+    assert {
+        k: new[k] for k in ("deployment_id", "observation_level", "observation_type", "review_status", "classification_method", "classified_by")
+    } == {
+        "deployment_id": D1,
+        "observation_level": "media",
+        "observation_type": "animal",
+        "review_status": "unreviewed",
+        "classification_method": None,
+        "classified_by": "iNaturalist community",
+    }
+    assert next(o for o in db.rows("observations") if o["id"] == "ai1") == ai
+    assert result == {
+        "checked": 3,
+        "updated": 3,
+        "research": 1,
+        "disagreement": 1,
+        "community_ids": 2,
+        "photos_written": 3,
+        "photos_removed": 1,
+        "photos_refused": 0,
+    }
+
+    # A second sync with nothing new changes nothing.
+    before = copy.deepcopy(rows)
+    again = await _sync(monkeypatch, db)
+    assert (again["photos_written"], again["photos_removed"]) == (0, 0)
+    assert _inat_rows(db) == before
+
+
+class _Refusing:
+    """``db``, except that an insert into observations fails with ``code`` when ``refuses(rows)``."""
+
+    def __init__(self, db: FakeDB, code: str, refuses):
+        self.db, self.code, self.refuses, self.inserts = db, code, refuses, 0
+
+    def table(self, name: str):
+        query = self.db.table(name)
+        if name != "observations":
+            return query
+        insert = query.insert
+
+        def refusing(rows):
+            self.inserts += 1
+            if self.refuses(rows if isinstance(rows, list) else [rows]):
+                return SimpleNamespace(execute=lambda: (_ for _ in ()).throw(APIError({"code": self.code, "message": "refused"})))
+            return insert(rows)
+
+        query.insert = refusing
+        return query
+
+
+async def test_a_database_without_the_value_refuses_the_rows_and_the_sync_goes_on(monkeypatch):
+    """Staging until ww-backend promotes #435: the CHECK refuses 'inaturalist' (23514). The sync
+    logs it once, writes no more rows, and the badges still update."""
+    monkeypatch.setattr(inaturalist_sync, "_WRITE_CHUNK", 1)
+    db = _sync_db([])
+    client = _Refusing(db, "23514", lambda _rows: True)
+
+    with capture_logs() as logs:
+        result = await _sync(monkeypatch, client)
+
+    assert client.inserts == 1
+    assert [e["event"] for e in logs if e["event"] == "inat_photo_rows_refused"] == ["inat_photo_rows_refused"]
+    assert (result["photos_written"], result["photos_refused"], result["updated"]) == (0, 3, 3)
+    assert _inat_rows(db) == {}
+    assert {r["id"]: r["sync_status"] for r in db.rows("inat_observations")} == {"r1": "disagreement", "r2": "research", "r3": "needs_id"}
+
+
+async def test_a_photo_another_sync_wrote_first_is_left_to_it(monkeypatch):
+    """Two syncs at once: the unique live row per photo refuses the second (23505), and the other
+    photos of the insert still get theirs."""
+    db = _sync_db([])
+    client = _Refusing(db, "23505", lambda rows: any(r["media_id"] == "m2" for r in rows))
+
+    result = await _sync(monkeypatch, client)
+
+    assert sorted(_inat_rows(db)) == ["m1", "m3"]
+    assert (result["photos_written"], result["photos_refused"]) == (2, 0)
+
+
+async def test_any_other_insert_error_fails_the_sync(monkeypatch):
+    client = _Refusing(_sync_db([]), "42501", lambda _rows: True)
+    with pytest.raises(APIError):
+        await _sync(monkeypatch, client)

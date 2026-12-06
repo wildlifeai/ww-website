@@ -5,7 +5,7 @@
 // similar, a linked photo), the cards the Labels view shows, a still-uploading file's placeholder,
 // the page's counts and the order a Shift-click range follows.
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { isHumanReviewed } from './observations'
+import { isHumanReviewed, isInatRow } from './observations'
 import type { PendingItem } from './pendingCards'
 import { chunk } from './readAllPages'
 
@@ -41,7 +41,10 @@ export interface MediaRecord {
   // PostgREST returns this to-one embed as a single object (media_id is the PK),
   // but tolerate an array too in case the relationship is ever re-detected.
   media_assets: MediaAssetRecord | MediaAssetRecord[] | null
+  /** The photo's own rows: its iNaturalist community ID is moved to `inat_identification`. */
   observations: ObservationRecord[]
+  /** The photo's research-grade iNaturalist community identification (#123), shown apart, never a verdict. */
+  inat_identification?: ObservationRecord | null
   /** Optimistic placeholder for a still-uploading file (not a real DB row). Display-only. */
   _pending?: boolean
 }
@@ -78,6 +81,19 @@ export interface ObservationRecord {
   bbox_h?: number | null
 }
 
+/**
+ * The grid's records from a `MEDIA_SELECT` read. A photo's iNaturalist community ID (#123) moves
+ * from `observations` to `inat_identification`, so the verdict, the labels, the grouping, the
+ * training set and every write read the photo's own rows only, and the card shows it apart.
+ */
+export function asMediaRecords(data: unknown): MediaRecord[] {
+  return ((data || []) as MediaRecord[]).map(m => {
+    const rows = m.observations ?? []
+    if (!rows.some(isInatRow)) return m
+    return { ...m, observations: rows.filter(o => !isInatRow(o)), inat_identification: rows.find(isInatRow) ?? null }
+  })
+}
+
 /** Photo ids per request when reading photos by id. */
 const IDS_PER_REQUEST = 100
 
@@ -87,7 +103,7 @@ export async function fetchMediaInOrder(db: SupabaseClient, ids: readonly string
   const pages = await Promise.all(chunk([...ids], IDS_PER_REQUEST).map(async part => {
     const { data, error } = await db.from('media').select(MEDIA_SELECT).in('id', part).is('deleted_at', null)
     if (error) throw new Error(error.message)
-    return (data || []) as unknown as MediaRecord[]
+    return asMediaRecords(data)
   }))
   return pages.flat().sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0))
 }

@@ -7,12 +7,17 @@ we published (tracked in inat_observations), and updates each mapping row: sync_
 quality_grade, community_taxon (the name) and community_taxon_id (the local ``taxa`` row of
 that name, when there is one), last_synced_at. That drives the thumbnail iNat badge.
 
-Nothing is written to ``observations`` yet (#123). Victor decided on 6 Dec 2026 that a
-community identification becomes its own non-human row, shown apart from human labels and
-never counted as a human verdict. The ``source_type='consensus'`` row this module used to
-write would have been ``consensus_approved`` at research grade, a human verdict, and that
-write never ran because the poll read a field v1 does not return. The new row waits on a
-ww-backend change (a source_type of its own, kept out of the photo verdict's SQL port).
+A research-grade community identification is also written on each photo of the observation
+(``inat_observation_media``) as one ``observations`` row (#123, decided by Victor 6 Dec 2026):
+``source_type='inaturalist'``, ``review_status='unreviewed'``, no ``classification_method``,
+``classified_by='iNaturalist community'``. It is never a verdict: ``public_api.photo_verdict``
+and the frontend's ``photoVerdict`` read past it, ww-backend counts it nowhere (#435), and the
+photo card shows it apart from the labels. ww-backend's ``uq_observations_inaturalist_media``
+allows one live row per photo, so a later sync updates that row, and removes it when the
+observation is no longer research grade.
+
+A database without #435 refuses the value with 23514 (its ``source_type`` CHECK). The sync
+then logs it once, writes no more rows in that run, and goes on with the rest.
 
 Reconciliation uses the stored mapping (inat_observation_id -> our row), so no scraping or
 original_filename guesswork is needed. Runs with the service role (bypasses RLS), started by
@@ -23,7 +28,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import structlog
 
@@ -34,6 +39,15 @@ from app.services.supabase_client import create_service_client
 logger = structlog.get_logger()
 
 _OPEN_STATES = ["uploaded", "needs_id", "research", "disagreement"]
+
+# The photo row of a community identification (ww-backend#435).
+INATURALIST_SOURCE = "inaturalist"
+INAT_CLASSIFIED_BY = "iNaturalist community"
+_CHECK_VIOLATION = "23514"  # a database without #435: source_type has no 'inaturalist'
+_UNIQUE_VIOLATION = "23505"  # another sync wrote the photo's row first
+# Photo ids per read, rows per insert or delete request.
+_CHUNK = 100
+_WRITE_CHUNK = 50
 
 
 def _derive_status(quality_grade: Optional[str], community: Optional[str], guess: Optional[str]) -> str:
@@ -79,6 +93,9 @@ async def sync_inat_identifications(
         "research": 0,
         "disagreement": 0,
         "community_ids": 0,
+        "photos_written": 0,
+        "photos_removed": 0,
+        "photos_refused": 0,
     }
     if not rows:
         return result
@@ -89,6 +106,9 @@ async def sync_inat_identifications(
     names = sorted({p["community_taxon"] for p in polled if p.get("community_taxon")})
     local_taxa = await asyncio.to_thread(_local_taxa, svc, names) if names else {}
     now = datetime.now(timezone.utc).isoformat()
+    # The polled observations, and each research-grade one's (deployment, name, taxon) for its photos.
+    polled_rows: List[str] = []
+    research: Dict[str, Tuple[str, str, Optional[str]]] = {}
 
     for done, r in enumerate(rows):
         if progress:
@@ -113,6 +133,9 @@ async def sync_inat_identifications(
 
         await asyncio.to_thread(_update)
         result["updated"] += 1
+        polled_rows.append(r["id"])
+        if quality == "research" and community:
+            research[r["id"]] = (r["deployment_id"], community, local_taxa.get(community.lower()))
         if community:
             result["community_ids"] += 1
         if new_status == "research":
@@ -120,8 +143,107 @@ async def sync_inat_identifications(
         elif new_status == "disagreement":
             result["disagreement"] += 1
 
+    if polled_rows:
+        result.update(await asyncio.to_thread(write_photo_rows, svc, polled_rows, research, now))
     logger.info("inat_sync_complete", user_id=user_id, **result)
     return result
+
+
+def write_photo_rows(svc: Any, polled_rows: List[str], research: Dict[str, Tuple[str, str, Optional[str]]], now: str) -> Dict[str, int]:
+    """Bring the ``inaturalist`` row of each photo of ``polled_rows`` (inat_observations ids) in
+    line with the poll: one row on each photo of a research-grade observation (``research``:
+    row id to its deployment, community taxon name and local taxon id), none on the others.
+    Blocking. Returns the photos written (added or changed), removed and refused."""
+    counts = {"photos_written": 0, "photos_removed": 0, "photos_refused": 0}
+    want: Dict[str, Tuple[str, str, Optional[str]]] = {}
+    photos: List[str] = []
+    for part in _chunks(polled_rows, _CHUNK):
+        for link in rows_of(svc.table("inat_observation_media").select("media_id, inat_observation_id").in_("inat_observation_id", part).execute()):
+            media_id = link.get("media_id")
+            if not media_id:
+                continue
+            photos.append(media_id)
+            if link.get("inat_observation_id") in research:
+                want[media_id] = research[link["inat_observation_id"]]
+    # Deleted rows too: one soft-deleted with its deployment is changed in place, as a new live row
+    # beside it would stop the deployment's restore on the one live row per photo.
+    have: Dict[str, dict] = {}
+    for part in _chunks(sorted(set(photos)), _CHUNK):
+        for o in rows_of(
+            svc.table("observations")
+            .select("id, media_id, scientific_name, taxon_id")
+            .eq("source_type", INATURALIST_SOURCE)
+            .in_("media_id", part)
+            .order("id")
+            .execute()
+        ):
+            have.setdefault(o["media_id"], o)
+
+    gone = [o["id"] for m, o in have.items() if m not in want]
+    for part in _chunks(gone, _WRITE_CHUNK):
+        svc.table("observations").delete().in_("id", part).execute()
+    counts["photos_removed"] = len(gone)
+
+    changed: Dict[Tuple[str, Optional[str]], List[str]] = {}
+    for media_id, (_deployment, name, taxon_id) in want.items():
+        o = have.get(media_id)
+        if o and (o.get("scientific_name"), o.get("taxon_id")) != (name, taxon_id):
+            changed.setdefault((name, taxon_id), []).append(o["id"])
+    for (name, taxon_id), ids in changed.items():
+        patch = {"scientific_name": name, "taxon_id": taxon_id, "classification_timestamp": now}
+        for part in _chunks(ids, _WRITE_CHUNK):
+            svc.table("observations").update(patch).in_("id", part).execute()
+        counts["photos_written"] += len(ids)
+
+    new = [_photo_row(media_id, *want[media_id], now) for media_id in sorted(want) if media_id not in have]
+    for i, part in enumerate(_chunks(new, _WRITE_CHUNK)):
+        try:
+            counts["photos_written"] += _insert(svc, part)
+        except Exception as exc:
+            if getattr(exc, "code", None) != _CHECK_VIOLATION:
+                raise
+            counts["photos_refused"] = len(new) - i * _WRITE_CHUNK
+            logger.warning(
+                "inat_photo_rows_refused",
+                reason="this database has no source_type 'inaturalist' yet (ww-backend#435)",
+                photos=counts["photos_refused"],
+            )
+            break
+    return counts
+
+
+def _photo_row(media_id: str, deployment_id: str, name: str, taxon_id: Optional[str], now: str) -> dict:
+    return {
+        "media_id": media_id,
+        "deployment_id": deployment_id,
+        "observation_level": "media",
+        "observation_type": "animal",
+        "scientific_name": name,
+        "taxon_id": taxon_id,
+        "source_type": INATURALIST_SOURCE,
+        "review_status": "unreviewed",
+        "classification_method": None,
+        "classified_by": INAT_CLASSIFIED_BY,
+        "classification_timestamp": now,
+    }
+
+
+def _insert(svc: Any, rows: List[dict]) -> int:
+    """Insert ``rows``; when another sync wrote one of the photos' rows first (23505), one at a
+    time, leaving that photo to the next sync. Returns the rows inserted."""
+    try:
+        svc.table("observations").insert(rows).execute()
+        return len(rows)
+    except Exception as exc:
+        if getattr(exc, "code", None) != _UNIQUE_VIOLATION:
+            raise
+    if len(rows) == 1:
+        return 0
+    return sum(_insert(svc, [row]) for row in rows)
+
+
+def _chunks(items: List[Any], size: int) -> List[List[Any]]:
+    return [items[i : i + size] for i in range(0, len(items), size)]
 
 
 def _local_taxa(svc: Any, names: List[str]) -> Dict[str, str]:

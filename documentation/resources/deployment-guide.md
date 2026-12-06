@@ -257,8 +257,10 @@ wrong (`services/inat_oauth.py`). The frontend needs nothing: it asks `/api/inat
    then one notice; no encounter is split into two observations on iNaturalist.
 4. Publish the same selection again: every photo is skipped as already on iNaturalist.
 5. Settings, *Sync now*: `POST /api/inat/sync` answers a job id at once, the panel shows its
-   progress and then the counts, and the badge follows the quality grade. No identification
-   comes back ([what happens today](../development%20reports/inaturalist-integration.md#what-happens-today-checked-25-oct-2026-123)).
+   progress and then the counts, and the badge follows the quality grade. Once an observation is
+   research grade, its photos show *iNaturalist community, research grade* in the viewer; on a
+   database without ww-backend#435 the API log has `inat_photo_rows_refused` instead
+   ([what happens today](../development%20reports/inaturalist-integration.md#what-happens-today-checked-25-oct-2026-123)).
 6. Delete the test observations on iNaturalist.
 
 Before production, check the three tables exist there (read-only):

@@ -2,8 +2,9 @@
 
 > **Status:** Phases 1–4 implemented (2026-06-08), behind `FF_INAT_ENABLED`, on in dev and
 > production (since 2026-12-04), where people connect with a pasted token. Schema in `ww-backend`;
-> the tables exist on dev (checked 25 Oct 2026) and are in its baseline, so in production too. The sync-back updates the badge only and writes no
-> identifications ([§6](#what-happens-today-checked-25-oct-2026-123)). Setup:
+> the tables exist on dev (checked 25 Oct 2026) and are in its baseline, so in production too. The sync-back updates the badge and
+> writes a research-grade community ID on each photo as a row of its own, never a verdict
+> ([§6](#what-happens-today-checked-25-oct-2026-123)). Setup:
 > [deployment guide](../resources/deployment-guide.md#inaturalist).
 > **Owners:** web platform.
 
@@ -23,7 +24,7 @@ WW user ──▶ /api/inat/token  select photos in Annotations         schedule
         ──▶ stored encrypted  ── consolidate bursts (Δt)            ── batch-poll public iNat API
             or OAuth app, §3  ── drop by-catch (human/vehicle/blank)── quality_grade + community_taxon
                               ── create obs + proxy-upload photos    ── update inat_observations (badge)
-                              ── record inat_observations(+media)    ── no observations row yet (§6)
+                              ── record inat_observations(+media)    ── one 'inaturalist' row a photo (§6)
 ```
 
 Every authenticated call sends a 24 h **JWT** from `/users/api_token`
@@ -156,16 +157,26 @@ for everyone.
    `quality_grade`, `community_taxon` (the name), `community_taxon_id` (the local `taxa` row of that
    name, matched ignoring case, null when there is none), `last_synced_at`. This flips the badge
    colour. Runs under the service role (RLS-bypassing; the schema grants it).
-3. **No row in `observations` yet**: it waits on a ww-backend change, below.
+3. **Write the community ID on the photos** (`write_photo_rows`, #123). Each photo of a polled
+   observation (`inat_observation_media`) carries one `observations` row while the observation is
+   research grade: `source_type='inaturalist'`, `review_status='unreviewed'`, no
+   `classification_method`, `classified_by='iNaturalist community'`, `observation_level='media'`,
+   `observation_type='animal'`, the community taxon's name and its local `taxa` id. A later sync
+   changes that row in place, a row soft-deleted with its deployment included, and deletes it
+   once the observation is no longer research grade; ww-backend's
+   `uq_observations_inaturalist_media` allows one live row per photo, and a photo another sync
+   wrote first (23505) is left to it. A database without ww-backend#435 refuses the value (23514):
+   the sync logs `inat_photo_rows_refused` once, writes no more rows in that run, and finishes.
 
 The job's `message` gives the progress (`Checked n of m observations…`) and ends with `checked`,
 `updated`, `research`, `disagreement` and `community_ids` (how many have a community taxon) in a
-sentence, which Settings shows (`lib/inatSync.ts`).
+sentence, which Settings shows (`lib/inatSync.ts`). The photo rows written, removed and refused are
+in the `inat_sync_complete` log line only.
 
 ### What happens today (checked 25 Oct 2026, #123)
 
-The round trip stops at `inat_observations`: no identification from iNaturalist reaches
-`observations`.
+Since 6 Dec 2026 a research-grade identification reaches `observations` as the photo's
+iNaturalist row (step 3), on a database with ww-backend#435.
 
 - **When it runs.** `InatAutoSync` (mounted in `App.tsx`) calls `POST /api/inat/sync` once per
   browser session for a signed-in user whose `/api/inat/status` says connected, and does not follow
@@ -182,8 +193,9 @@ The round trip stops at `inat_observations`: no identification from iNaturalist 
   6 Dec 2026). So `community_taxon` was always null, `sync_status` followed `quality_grade` alone
   and `disagreement` never happened. The sync now reads the fields v1 has (step 1 above), so
   `community_taxon` and `community_taxon_id` are filled, a row can turn `disagreement`, and
-  *Sync now* ends with how many observations have a community ID. Nothing on the website shows the
-  community taxon yet.
+  *Sync now* ends with how many observations have a community ID. The photo viewer shows a
+  research-grade one under the verdict and the model opinions, as *iNaturalist community, research
+  grade* (`MediaDetail.tsx`).
 - **Nothing goes the other way.** A label changed in Wildlife Watcher after publishing is not sent to
   iNaturalist; `species_guess` stays what it was at publish.
 
@@ -192,12 +204,14 @@ The sync used to be written to put the community taxon into `observations` as a
 `photo_verdict` and the pipeline's `without_human_verdicts` count as a human verdict. It never ran,
 for the reason above, and it is gone (#123). Decided 6 Dec 2026: a research-grade community
 identification is its own non-human row, which the observation card shows apart from human labels
-and which never counts as a human verdict. No value the `observations` CHECKs allow says that:
-`consensus` is how the evidence-fusion row is found, `imported` is a CamtrapDP import's, and
-ww-backend's `gbf_report_counts` (its port of `photo_verdict`), `website_counts` and
-`project_species` count every live row whatever its source. The row waits on a ww-backend change,
-a `source_type` of its own left out of those three; the website writes it, and the card shows it,
-after that.
+and which never counts as a human verdict. ww-backend#435 (PR #449) added
+`source_type='inaturalist'` for it and leaves it out of `gbf_report_counts`,
+`insights_observation_counts`, `deployment_daily_counts`, `grid_facets`, `project_species` and the
+CamtrapDP export. The website keeps it out of its own verdicts and counts: `photo_verdict` and
+`photoVerdict` read past it, the grid's loaders move it off a photo's rows to
+`inat_identification` (`lib/gridMedia.ts::asMediaRecords`), so the labels, grouping, training set
+and every write see the photo's own rows only, the grid's species filter does not match it, and
+`/api/v1/observations` and the training samples leave it out.
 
 ---
 
@@ -215,6 +229,7 @@ after that.
 | Frontend | `…/hooks/useINat.ts` | status / connect / publish / sync |
 | Frontend | `…/components/data/INatBadge.tsx` | dove badge |
 | Frontend | `…/hooks/useGridInat.ts` | the review grid's badges and publish |
+| Frontend | `…/components/data/MediaDetail.tsx` | the photo viewer's iNaturalist community ID |
 | Frontend | `…/pages/ToolkitPage.tsx` | Connect iNaturalist card |
 
 ---
