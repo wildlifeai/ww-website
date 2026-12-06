@@ -31,7 +31,7 @@ describe('the iNaturalist sync job', () => {
     expect(inatSyncText(undefined)).toBe('Starting the sync…')
     expect(inatSyncText(job('queued'))).toBe('Syncing…')
     expect(inatSyncText(job('processing', { message: 'Checked 40 of 200 observations…' }))).toBe('Checked 40 of 200 observations…')
-    const done = 'Synced 2 of 3: 1 research grade, 0 disagreement, 0 community IDs written.'
+    const done = 'Synced 2 of 3: 1 research grade, 0 disagreement, 0 with a community ID.'
     expect(inatSyncText(job('completed', { message: done }))).toBe(done)
   })
 

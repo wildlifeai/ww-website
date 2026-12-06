@@ -3,7 +3,7 @@
 """The iNaturalist community-ID sync as a job (#455).
 
 ``POST /api/inat/sync`` starts ``sync_inat_job`` and answers with its id. Up to 200
-observations, each an update and a few reads and writes, can outrun API Gateway's 30 s on AWS,
+observations, each a Supabase update, can outrun API Gateway's 30 s on AWS,
 so the work runs on the ``cpu`` function there (``WORKER_BACKEND=lambda``) and in the API
 process otherwise, never on the GPU batch. The sync reads
 iNaturalist's public API only, so the job carries the user's id and no token. The job lists
@@ -30,7 +30,7 @@ def sync_message(r: Dict[str, Any]) -> str:
     """The finished job's message, which Settings shows as the sync's answer."""
     return (
         f"Synced {r['updated']} of {r['checked']}: {r['research']} research grade, "
-        f"{r['disagreement']} disagreement, {r['observations_written']} community IDs written."
+        f"{r['disagreement']} disagreement, {r['community_ids']} with a community ID."
     )
 
 

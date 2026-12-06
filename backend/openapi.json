@@ -4159,7 +4159,7 @@
     },
     "/api/inat/sync": {
       "post": {
-        "description": "Start pulling community identifications from iNaturalist back into Wildlife Watcher.\n\nAnswers ``{job_id}`` at once: follow it with ``GET /api/jobs/{id}``, whose ``message``\nreports progress and, once completed, the counts. The job (``jobs/inat_sync.py``) polls the\npublic iNat API for the taxon + quality_grade of this user's published observations,\nupdates the inat_observations sync state (drives the thumbnail badge), and writes the\ncommunity taxon back into WW observations as source_type='consensus'. A scheduled job can\ncall the same domain function with no user filter to sync everyone.",
+        "description": "Start pulling community identifications from iNaturalist back into Wildlife Watcher.\n\nAnswers ``{job_id}`` at once: follow it with ``GET /api/jobs/{id}``, whose ``message``\nreports progress and, once completed, the counts. The job (``jobs/inat_sync.py``) polls the\npublic iNat API for the quality grade and community taxon of this user's published\nobservations and updates their inat_observations rows: the sync state (drives the thumbnail\nbadge) and the community taxon. It writes no observations row yet (#123). A scheduled job can\ncall the same domain function with no user filter to sync everyone.",
         "operationId": "sync_inat_api_inat_sync_post",
         "parameters": [
           {

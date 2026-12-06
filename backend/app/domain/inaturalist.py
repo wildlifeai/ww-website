@@ -4,7 +4,7 @@
 
 Uses the iNaturalist API v1 (api.inaturalist.org) to:
   - Create observations with photos
-  - Poll for community identifications
+  - Poll for community identifications (public, no token)
   - Fetch user profile info
 
 All operations require a valid iNat access token (obtained via OAuth).
@@ -178,12 +178,63 @@ async def upload_observation_photo(
 # ── Observation polling ──────────────────────────────────────────────
 
 
+# GET /v1/taxa/{ids} answers at most this many taxa a request.
+_TAXA_PER_REQUEST = 30
+
+
+def community_taxon_of(obs: Dict[str, Any]) -> tuple[Optional[int], Optional[str]]:
+    """The community taxon of one ``GET /v1/observations`` result, as ``(iNaturalist id, name)``.
+
+    v1 has no ``community_taxon`` object (#123): it gives ``community_taxon_id`` beside the
+    observation's own ``taxon``. The name is that taxon's when its id is the community taxon's,
+    the usual case, else that of a current identification of the community taxon. It is None when
+    neither carries it, as when two identifications disagree on the species and the community
+    settles on their genus: :func:`batch_poll_observations` then asks ``/v1/taxa`` for it.
+    ``(None, None)`` when the community has no taxon yet.
+    """
+    community_id = obs.get("community_taxon_id")
+    if not community_id:
+        return None, None
+    taxon = obs.get("taxon") or {}
+    if taxon.get("id") == community_id and taxon.get("name"):
+        return community_id, taxon["name"]
+    for ident in obs.get("identifications") or []:
+        ident_taxon = ident.get("taxon") or {}
+        if ident.get("current", True) and ident_taxon.get("id") == community_id and ident_taxon.get("name"):
+            return community_id, ident_taxon["name"]
+    return community_id, None
+
+
+async def _taxon_names(client: httpx.AsyncClient, taxon_ids: List[int]) -> Dict[int, str]:
+    """The scientific names of iNaturalist taxa by id, from the public ``/v1/taxa/{ids}``.
+
+    Best effort: a request that fails leaves its taxa out, and the sync stores those
+    observations' quality grade without a community taxon until a later sync finds it.
+    """
+    names: Dict[int, str] = {}
+    for i in range(0, len(taxon_ids), _TAXA_PER_REQUEST):
+        chunk = taxon_ids[i : i + _TAXA_PER_REQUEST]
+        try:
+            response = await client.get(f"{INAT_API_BASE}/taxa/{','.join(str(t) for t in chunk)}")
+        except httpx.HTTPError as exc:
+            logger.warning("inat_taxa_lookup_failed", count=len(chunk), error=str(exc))
+            continue
+        if response.status_code != 200:
+            logger.warning("inat_taxa_lookup_failed", count=len(chunk), status=response.status_code)
+            continue
+        for taxon in response.json().get("results", []):
+            if taxon.get("id") and taxon.get("name"):
+                names[taxon["id"]] = taxon["name"]
+    return names
+
+
 async def batch_poll_observations(
     observation_ids: List[int],
 ) -> List[Dict[str, Any]]:
-    """Poll status for multiple observations at once.
+    """The quality grade and community taxon of up to 200 observations, from the public API.
 
-    Uses the iNat batch endpoint for efficiency (up to 200 per request).
+    One ``GET /v1/observations?id=...`` for all of them, and one ``/v1/taxa`` request per 30
+    community taxa whose name the observation itself does not carry (:func:`community_taxon_of`).
     """
     if not observation_ids:
         return []
@@ -196,24 +247,30 @@ async def batch_poll_observations(
             f"{INAT_API_BASE}/observations",
             params={"id": ids_str, "per_page": 200},
         )
+        if response.status_code != 200:
+            raise INatDomainError("Failed to batch fetch observations")
 
-    if response.status_code != 200:
-        raise INatDomainError("Failed to batch fetch observations")
+        results = []
+        for obs in response.json().get("results", []):
+            community_id, community_name = community_taxon_of(obs)
+            results.append(
+                {
+                    "id": obs.get("id"),
+                    "quality_grade": obs.get("quality_grade"),
+                    "community_taxon_id": community_id,
+                    "community_taxon": community_name,
+                    "species_guess": obs.get("species_guess"),
+                    "identifications_count": obs.get("identifications_count", 0),
+                    "uri": obs.get("uri"),
+                }
+            )
 
-    data = response.json()
-    results = []
-
-    for obs in data.get("results", []):
-        results.append(
-            {
-                "id": obs.get("id"),
-                "quality_grade": obs.get("quality_grade"),
-                "community_taxon": obs.get("community_taxon", {}).get("name") if obs.get("community_taxon") else None,
-                "species_guess": obs.get("species_guess"),
-                "identifications_count": obs.get("identifications_count", 0),
-                "uri": obs.get("uri"),
-            }
-        )
+        unnamed = sorted({r["community_taxon_id"] for r in results if r["community_taxon_id"] and not r["community_taxon"]})
+        if unnamed:
+            names = await _taxon_names(client, unnamed)
+            for r in results:
+                if r["community_taxon_id"] and not r["community_taxon"]:
+                    r["community_taxon"] = names.get(r["community_taxon_id"])
 
     return results
 
