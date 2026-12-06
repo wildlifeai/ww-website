@@ -202,6 +202,22 @@ def counts(*, deployments: List[Row], media: List[Row], earlier_media: List[Row]
     }
 
 
+def in_area(deployments: List[Row], area: Optional[str], *, protected: Iterable[str] = (), restoring: Iterable[str] = ()) -> List[Row]:
+    """The deployments ``gbf_report_counts`` counts with ``p_area`` (ww-backend#442): all of them
+    with None; with ``protected``, those inside a protected area, given here by id (the database
+    finds them with ``st_covers``); with ``restoration``, those of the ``restoring`` projects, the
+    ones with ``restoration_site``. Any other area raises ValueError, as the function raises 22023."""
+    if area is None:
+        return list(deployments)
+    if area == "protected":
+        inside = {str(i) for i in protected}
+        return [d for d in deployments if str(d["id"]) in inside]
+    if area == "restoration":
+        marked = {str(i) for i in restoring}
+        return [d for d in deployments if str(d["project_id"]) in marked]
+    raise ValueError(f"p_area must be protected, restoration or None, not {area!r}")
+
+
 # ── Reads, for the local-stack comparison ───────────────────────────
 
 
