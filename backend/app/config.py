@@ -347,7 +347,7 @@ class Settings(BaseSettings):
         ),
     )
     CPU_EVENT_MAX_AGE_SECONDS: int = Field(
-        21600,
+        10800,
         ge=60,
         description=(
             "The cpu function's MaximumEventAgeInSeconds, set by the SAM template from the parameter that sets it: an event "

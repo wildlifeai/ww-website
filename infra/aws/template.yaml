@@ -56,7 +56,7 @@ Parameters:
     Description: The cpu function's Timeout, also its CPU_FUNCTION_TIMEOUT_SECONDS, from which the tick reads an ingest as stopped (#531)
   CpuEventMaxAgeSeconds:
     Type: Number
-    Default: 21600
+    Default: 10800
     MinValue: 60
     MaxValue: 21600
     Description: How long the cpu function's async queue keeps an event, also its CPU_EVENT_MAX_AGE_SECONDS, after which the tick reads a waiting ingest as dropped (#531)
