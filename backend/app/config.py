@@ -374,13 +374,14 @@ class Settings(BaseSettings):
     INAT_CLIENT_SECRET: str = Field("", description="The token key while INAT_TOKEN_KEY is unset (the name the key had before INAT_TOKEN_KEY)")
 
     # ── Notifications: email channel ─────────────────────────────────
-    # Provider for the email notification channel. 'none' = no-op stub (logs instead of
-    # sending). Set to 'resend' | 'sendgrid' + the provider's credentials
-    # to enable real delivery (see services/email_channel.py).
-    EMAIL_PROVIDER: str = Field("none", description="Email provider: none|resend|sendgrid")
-    EMAIL_FROM: str = Field("", description="From address for notification emails")
-    RESEND_API_KEY: str = Field("")
-    SENDGRID_API_KEY: str = Field("")
+    # The switch for every notification email. 'none' = no-op stub (logs instead of sending)
+    # and no camera alert email. 'resend' (the provider chosen for #488) or 'sendgrid', with
+    # EMAIL_FROM and the provider's key, sends the species detection emails and the camera
+    # alert emails (domain/camera_alert_emails.py, from the tick). See services/email_channel.py.
+    EMAIL_PROVIDER: str = Field("none", description="Email provider: none|resend|sendgrid. none sends no email")
+    EMAIL_FROM: str = Field("", description="From address for notification emails, on a domain the provider has verified")
+    RESEND_API_KEY: str = Field("", description="Resend API key, with EMAIL_PROVIDER=resend")
+    SENDGRID_API_KEY: str = Field("", description="SendGrid API key, with EMAIL_PROVIDER=sendgrid")
 
     model_config = {"env_file": ("../.env", ".env"), "env_file_encoding": "utf-8", "extra": "ignore"}
 
