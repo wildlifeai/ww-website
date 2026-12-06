@@ -4,8 +4,8 @@
 // Realtime: /field
 // LoRaWAN cameras deployed now, and those whose deployment ended today (isLorawanCamera: deployed
 // with LoRaWAN on, or heard from): KPIs, a map, a "needs attention" panel, and two tabs, Cameras (a status table) and Messages (their LoRaWAN messages, live), the same
-// for every role. Telemetry (last message, battery, SD free, temperature, health) comes from the
-// deployment_latest_lorawan view, the ping period and firmware from the deployment, and detections
+// for every role. Telemetry (last message, battery, SD free, temperature, health, signal) comes
+// from the deployment_latest_lorawan view, the ping period and firmware from the deployment, and detections
 // from the cameras' own LoRaWAN counts (lib/realtimeReads.ts); each camera's state is
 // lib/cameraState.ts. The Messages tab is lib/lorawanFeed.ts, live updates hooks/useFieldLive.ts.
 // A project admin who picks an open camera can read or change its check-in period over LoRaWAN
@@ -28,7 +28,7 @@ import {
   CAMERA_STATE, cameraState, healthReasonTexts, needsAttention, notRegisteredReason, silenceText,
   LOW_BATTERY_REASON, SD_LOW_REASON, type CameraState,
 } from '../lib/cameraState'
-import { agoLabel, batteryText, sdFreeText } from '../lib/lorawanFeed'
+import { agoLabel, batteryText, cameraSignalHover, sdFreeText, signalText } from '../lib/lorawanFeed'
 import { DataTable, type Column } from '../components/ui/DataTable'
 import { DeploymentMap } from '../components/data/DeploymentMap'
 import { LorawanMessages } from '../components/data/LorawanMessages'
@@ -203,6 +203,10 @@ export function FieldPage() {
       getValue: sdFreeText },
     { key: 'temperatureC', label: 'Temperature', cellStyle: { whiteSpace: 'nowrap' },
       render: c => (c.temperatureC == null ? NONE : temperatureText(c)), getValue: temperatureText },
+    // The newest message with a gateway list; how many gateways heard it on hover (#578).
+    { key: 'signal', label: 'Signal', cellStyle: { whiteSpace: 'nowrap' },
+      render: c => (c.rssi == null && c.snr == null ? NONE : <span title={cameraSignalHover(c)}>{signalText(c)}</span>),
+      getValue: signalText },
     { key: 'firmware', label: 'Firmware', cellStyle: { whiteSpace: 'nowrap' },
       render: c => (c.ble_firmware || c.himax_firmware ? firmwareText(c) : NONE), getValue: firmwareText },
     { key: 'detections48h', label: 'Detections 48h',

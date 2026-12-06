@@ -9,6 +9,8 @@ import { login, HAS_CREDS } from '../helpers/session'
  * The message carries a fault bit (self-test bit 9, the HM0360 camera), so the camera's row must
  * also show the health state ww-backend works out from it (deployment_latest_lorawan,
  * health_state, #427): Fault with the fault named, and its battery and temperature still showing.
+ * The message lists two gateways as The Things Network does, so both tabs must show the signal of
+ * the one with the better SNR, which ww-backend's trigger stores (lorawan_rx_signal, #414; #578).
  * On the Messages tab the message names the fault too, and "Download log" saves a CSV with it.
  * A second message, the camera's answer to a settings downlink (kind op_set), must then appear on
  * top of the Messages tab in words (#516).
@@ -48,6 +50,9 @@ const BATTERY_MV = 3123
 const SD_FREE = 37
 const TEMPERATURE = -3
 const HM0360_FAULT = 1 << 9
+// Two gateways heard it; the better SNR is the one shown, as "-101 dBm, 6.5 dB".
+const RX_METADATA = [{ rssi: -118, snr: -4 }, { rssi: -101, snr: 6.5 }]
+const SIGNAL = '-101 dBm, 6.5 dB'
 // The settings reply: op 16 set to a value no camera uses.
 const OP_INDEX = 16
 const OP_VALUE = 4321
@@ -106,7 +111,7 @@ test.describe('LoRaWAN realtime telemetry', () => {
         .insert({
           device_eui: RUN_TAG,
           deployment_id: DEPLOYMENT_ID,
-          raw_payload: { e2e_run: RUN_TAG },
+          raw_payload: { e2e_run: RUN_TAG, uplink_message: { rx_metadata: RX_METADATA } },
           received_at: new Date().toISOString(),
         })
         .select('id')
@@ -133,6 +138,7 @@ test.describe('LoRaWAN realtime telemetry', () => {
       await expect(camera).toContainText('3.1 V')
       await expect(camera).toContainText(`${SD_FREE}%`)
       await expect(camera).toContainText(`${TEMPERATURE} °C`)
+      await expect(camera, 'no signal on the camera: has dev ww-backend#414 (lorawan_rx_signal)?').toContainText(SIGNAL)
 
       // Picking the camera opens its check-in period panel, offered to the run's admin user.
       await camera.click()
@@ -145,6 +151,7 @@ test.describe('LoRaWAN realtime telemetry', () => {
       await expect(row, 'the message did not appear live on the Messages tab').toBeVisible({ timeout: 30_000 })
       await expect(row).toContainText('Check-in')
       await expect(row).toContainText('HM0360 camera failed')
+      await expect(row).toContainText(SIGNAL)
 
       // "Download log" opens the camera and date choice; Download saves the CSV, this message
       // with its fault in words and the raw frame's columns.

@@ -19,11 +19,15 @@
  *   temperature and health state and reasons (ww-backend #333, #358, #381), so a chatty camera
  *   cannot crowd a quiet one out (UI audit 04 #10). The view runs as the caller, so
  *   `lorawan_messages`' read policy decides which deployments come back.
+ * - The signal of the newest message that has one (`rssi`, `snr`, `gateway_count`,
+ *   `signal_received_at`, ww-backend#414) is read only where the view has those columns
+ *   (`withOptionalColumns`): until ww-backend's promotion, production's view does not.
  * - A new message re-reads only its own deployment (`fetchDeploymentUpdate`).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { chunk, readAllPages } from './readAllPages'
 import { toHealthState, type HealthState } from './cameraState'
+import { withOptionalColumns } from './optionalColumns'
 
 export interface FieldDeployment {
   id: string
@@ -60,12 +64,19 @@ export interface Telemetry {
   health: HealthState | null
   /** `health_reasons` codes, worst first. */
   healthReasons: string[]
+  /** The signal of the newest message that has one: the best gateway's RSSI (dBm) and SNR (dB). */
+  rssi: number | null
+  snr: number | null
+  /** How many gateways heard that message. */
+  gatewayCount: number | null
+  /** That message's time, which may be older than `lastSeen`. */
+  signalAt: string | null
 }
 
 /** A deployment with no message yet. */
 export const NO_MESSAGE: Telemetry = {
   lastSeen: null, batteryMv: null, batteryPct: null, sdFreePct: null, temperatureC: null, health: null,
-  healthReasons: [],
+  healthReasons: [], rssi: null, snr: null, gatewayCount: null, signalAt: null,
 }
 
 /** Deployment ids per request. */
@@ -189,15 +200,22 @@ interface LatestMessageRow {
   temperature_c: number | null
   health_state: string | null
   health_reasons: string[] | null
+  /** Absent where the view has no signal columns yet (ww-backend#414). */
+  rssi?: number | null
+  snr?: number | null
+  gateway_count?: number | null
+  signal_received_at?: string | null
 }
 
-const TELEMETRY_COLUMNS =
+export const TELEMETRY_COLUMNS =
   'deployment_id, received_at, battery_level, battery_mv, sd_free_pct, temperature_c, health_state, health_reasons'
+export const TELEMETRY_SIGNAL_COLUMNS = `${TELEMETRY_COLUMNS}, rssi, snr, gateway_count, signal_received_at`
 
 function toTelemetry(m: LatestMessageRow): Telemetry {
   return {
     lastSeen: m.received_at, batteryMv: m.battery_mv, batteryPct: m.battery_level, sdFreePct: m.sd_free_pct,
     temperatureC: m.temperature_c, health: toHealthState(m.health_state), healthReasons: m.health_reasons ?? [],
+    rssi: m.rssi ?? null, snr: m.snr ?? null, gatewayCount: m.gateway_count ?? null, signalAt: m.signal_received_at ?? null,
   }
 }
 
@@ -205,14 +223,14 @@ function toTelemetry(m: LatestMessageRow): Telemetry {
 export async function fetchLatestTelemetry(
   db: SupabaseClient, deploymentIds: string[],
 ): Promise<Record<string, Telemetry>> {
-  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => db
+  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => withOptionalColumns('lorawan_signal', signal => db
     .from('deployment_latest_lorawan')
-    .select(TELEMETRY_COLUMNS)
-    .in('deployment_id', ids)))
+    .select(signal ? TELEMETRY_SIGNAL_COLUMNS : TELEMETRY_COLUMNS)
+    .in('deployment_id', ids))))
   const out: Record<string, Telemetry> = {}
   for (const { data, error } of reads) {
     if (error) throw new Error(error.message)
-    for (const m of (data ?? []) as LatestMessageRow[]) {
+    for (const m of (data ?? []) as unknown as LatestMessageRow[]) {
       out[m.deployment_id] = toTelemetry(m)
     }
   }
