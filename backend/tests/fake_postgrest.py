@@ -22,7 +22,8 @@ annotation_runs 22 Nov 2026; deployment_moves 26 Nov 2026; media file_name, file
 and uploaded_by 27 Nov 2026; the observation columns the pipeline steps write and media file_hash
 1 Dec 2026; projects is_archived and is_active, deployments latitude and longitude 5 Dec 2026;
 annotation_runs gpu_seconds 6 Dec 2026; inat_observations and inat_observation_media 6 Dec 2026;
-projects restoration_site 6 Dec 2026; projects record_gps_in_images, deployments altitude and location_changed_at 6 Dec 2026).
+projects restoration_site 6 Dec 2026; projects record_gps_in_images, deployments altitude and location_changed_at 6 Dec 2026;
+media_evidence, 47b_media_evidence.sql, 6 Dec 2026).
 ``like`` and ``ilike`` take ``%`` and ``_``.
 """
 

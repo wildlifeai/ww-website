@@ -89,7 +89,7 @@ frames from the SD card, one burst per trigger
 | 9 | Stratified benchmark | L6 | `scripts/eval_presence.py::metrics_by_stratum` (section 10) | Item 1; issue 4 |
 | 10 | System cost budget | L6 | `services/gemini_pricing.py`*, `PipelineStepResult.cost_usd`* | Section 11; P8 |
 | 11 | Escalation budget per deployment | L4 | no | Issue 9 |
-| 12 | Model disagreement matrix | L6 | `domain/active_learning.py::compute_qa_metrics` (one AI label vs one human label) | Issue 7 |
+| 12 | Model disagreement matrix | L6 | `domain/disagreement.py` (matrix, recall, weight fit), `scripts/disagreement_matrix.py` (section 14) | Issue 7 |
 | 13 | Learned false-negative-risk classifier | L6, L4 | no | Issue 10 |
 | 14 | No vote, no Gemini replacing SpeciesNet yet | all | n/a | Section 17 |
 
@@ -417,8 +417,18 @@ Target wiring once the score is calibrated; not production now.
 
 ## 14. Disagreement matrix
 
-Proposed to ww-backend as a view; `domain/disagreement.py` computes the same in Python
-meanwhile. Edge comes from `media_evidence` because edge rows exist only for positives.
+`domain/disagreement.py` computes it in Python from `observations` and `media_evidence`, and
+`backend/scripts/disagreement_matrix.py` writes it for chosen deployments (usage in its header).
+The view below would let SQL read the same verdicts; it is an option for ww-backend, not filed.
+
+How each verdict is read, where the Python differs from a plain non-blank test:
+
+- **Edge** comes from `media_evidence` because edge rows exist only for positives. Without the
+  signal, a camera animal row still counts as 1 (`human` and `vehicle` rows do not, #135).
+- **Motion** is 1 from 0.02 to 0.6. Above that the whole frame changed, and the fusion reads it as
+  no motion (section 6.1).
+- **Human** is the verdict the photo's card shows (`public_api.photo_verdict`), when a person
+  reviewed the photo. An iNaturalist identification is never one.
 
 ```sql
 -- One verdict per source per media: 1 = animal, 0 = blank, NULL = no verdict.
@@ -433,7 +443,7 @@ select
             and o.source_model_version like 'gemini%'
            then (o.observation_type <> 'blank')::int end)                       as gemini,
   max(case when e.signal = 'edge_presence'    then e.value::int end)            as edge,
-  max(case when e.signal = 'motion_frac'      then (e.value >= 0.02)::int end)  as motion,
+  max(case when e.signal = 'motion_frac'      then (e.value between 0.02 and 0.6)::int end) as motion,
   max(case when o.source_type = 'consensus'
            then (o.observation_type <> 'blank')::int end)                       as consensus,
   max(case when o.source_type = 'human'
@@ -458,10 +468,15 @@ order by frames desc;
 
 | Metric | From the matrix |
 |---|---|
+| Per combination | frames, reviewed, called animal by a person, that share, and the share where the person agreed with the consensus |
 | Per-model recall | `human = 1` rows split by each model's column |
 | Combined recall | `human = 1` rows, `consensus` column |
-| Suspicious-only recall | the same, restricted to `0.25 <= evidence_score < 0.50` |
-| v2 weights | fitted to the counts of each pattern with `human` not NULL |
+| Suspicious-band recall | of the `human = 1` rows the consensus called blank, the share with `0.25 <= evidence_score < 0.50` |
+| v2 weights | least squares of the score against the person's verdict over the reviewed photos, each weight in [0, 1]; a signal that says animal on under 30 reviewed photos keeps its v1 weight (section 16's guard), and so does `near_threshold`, which is not a verdict |
+
+State on 2026-12-06: built and tested on fixed rows, not yet run on a reviewed deployment. That
+deployment's matrix and the v2 weights fitted to it go here when it is, and then the weights go
+into `burst_evidence.py` as `v2` (#166).
 
 ## 15. False-negative dataset
 
