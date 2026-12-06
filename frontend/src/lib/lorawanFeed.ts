@@ -11,14 +11,13 @@
  *   deployment's project (project_viewer and up) and ww_admin, so every role sees the same list.
  * - Supabase Realtime does not resend changes missed while disconnected, so the page reads the
  *   newest page again after a reconnect and on return to the tab; `withNewestPage` merges it.
- * - Each message's signal (`rssi`, `snr`, `gateway_count`, ww-backend#414) is read only where
- *   `lorawan_messages` has those columns (`withOptionalColumns`): until ww-backend's promotion,
- *   production's does not.
+ * - Each message comes with its signal (`rssi`, `snr`, `gateway_count`, ww-backend#414), and a
+ *   check-in with what the camera's AI model counted since its previous one: the photos it
+ *   checked (`nn_analyses`, ww-backend#415) and those with a detection (`nn_detections`).
  */
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { chunk } from './readAllPages'
 import { ID_CHUNK } from './realtimeReads'
-import { withOptionalColumns } from './optionalColumns'
 
 export const FEED_PAGE = 50
 export const FEED_CAP = 500
@@ -32,6 +31,8 @@ export interface FeedRow {
   /** `lorawan_parsed_messages.kind`, one of `FEED_KINDS`. */
   kind: string
   detections: number | null
+  /** The photos the AI model checked since the previous message that counted; null for a first count. */
+  analyses: number | null
   batteryMv: number | null
   /** Percent of the battery byte's scale, today's Cameras table value; used when there is no `batteryMv`. */
   batteryPct: number | null
@@ -51,6 +52,7 @@ export interface FeedRow {
 interface ParsedValues {
   kind: string
   nn_detections: number | null
+  nn_analyses: number | null
   battery_mv: number | null
   battery_level: number | null
   sd_free_pct: number | null
@@ -64,17 +66,15 @@ export interface MessageRow {
   id: string
   deployment_id: string | null
   received_at: string | null
-  /** Absent where `lorawan_messages` has no signal columns yet (ww-backend#414). */
-  rssi?: number | null
-  snr?: number | null
-  gateway_count?: number | null
+  rssi: number | null
+  snr: number | null
+  gateway_count: number | null
   lorawan_parsed_messages: ParsedValues[]
 }
 
-const PARSED_SELECT = 'lorawan_parsed_messages!inner(kind, nn_detections, battery_mv, battery_level, sd_free_pct, '
+export const FEED_SELECT = 'id, deployment_id, received_at, rssi, snr, gateway_count, '
+  + 'lorawan_parsed_messages!inner(kind, nn_detections, nn_analyses, battery_mv, battery_level, sd_free_pct, '
   + 'self_test_bits, op_index, op_value, op_error)'
-export const FEED_SELECT = `id, deployment_id, received_at, ${PARSED_SELECT}`
-export const FEED_SIGNAL_SELECT = `id, deployment_id, received_at, rssi, snr, gateway_count, ${PARSED_SELECT}`
 
 export function isFeedKind(kind: string): boolean {
   return FEED_KINDS.includes(kind)
@@ -86,9 +86,9 @@ export function toFeedRow(m: MessageRow): FeedRow | null {
   if (!p || !m.deployment_id || !m.received_at) return null
   return {
     id: m.id, deploymentId: m.deployment_id, receivedAt: m.received_at, kind: p.kind, detections: p.nn_detections,
-    batteryMv: p.battery_mv, batteryPct: p.battery_level, sdFreePct: p.sd_free_pct, selfTestBits: p.self_test_bits,
+    analyses: p.nn_analyses, batteryMv: p.battery_mv, batteryPct: p.battery_level, sdFreePct: p.sd_free_pct, selfTestBits: p.self_test_bits,
     opIndex: p.op_index, opValue: p.op_value, opError: p.op_error,
-    rssi: m.rssi ?? null, snr: m.snr ?? null, gatewayCount: m.gateway_count ?? null,
+    rssi: m.rssi, snr: m.snr, gatewayCount: m.gateway_count,
   }
 }
 
@@ -103,10 +103,13 @@ const OP_ERRORS: Record<number, string> = {
 }
 
 /**
- * "Check-in", "Detection +2", or a settings reply: "Setting 16 read: 18", "Setting 16 set to 18",
- * "Setting 16 not changed: rejected by the AI processor".
+ * "Check-in, 12 analyses", "Detection +2 of 12 analyses", or a settings reply: "Setting 16 read:
+ * 18", "Setting 16 set to 18", "Setting 16 not changed: rejected by the AI processor". A message
+ * with no count of analyses (a first count, or older firmware) is "Check-in" or "Detection +2".
  */
-export function messageText(r: Pick<FeedRow, 'kind' | 'detections' | 'opIndex' | 'opValue' | 'opError'>): string {
+export function messageText(
+  r: Pick<FeedRow, 'kind' | 'detections' | 'analyses' | 'opIndex' | 'opValue' | 'opError'>,
+): string {
   if (isSettingsReply(r)) {
     const setting = `Setting ${r.opIndex ?? '?'}`
     const read = r.kind === 'op_get'
@@ -116,7 +119,11 @@ export function messageText(r: Pick<FeedRow, 'kind' | 'detections' | 'opIndex' |
     }
     return read ? `${setting} read: ${r.opValue ?? '-'}` : `${setting} set to ${r.opValue ?? '-'}`
   }
-  return r.detections && r.detections > 0 ? `Detection +${r.detections}` : 'Check-in'
+  const analyses = r.analyses == null ? null : `${r.analyses} ${r.analyses === 1 ? 'analysis' : 'analyses'}`
+  if (r.detections && r.detections > 0) {
+    return analyses ? `Detection +${r.detections} of ${analyses}` : `Detection +${r.detections}`
+  }
+  return analyses ? `Check-in, ${analyses}` : 'Check-in'
 }
 
 /** Volts, or the percentage older firmware sends; a message here, a camera's latest on the Cameras tab. */
@@ -242,9 +249,9 @@ export async function fetchFeedPage(
   { before, limit = FEED_PAGE }: { before?: FeedRow; limit?: number } = {},
 ): Promise<FeedPage> {
   if (deploymentIds.length === 0 || limit <= 0) return { rows: [], full: false }
-  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => withOptionalColumns('lorawan_signal', signal => {
+  const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => {
     let q = db.from('lorawan_messages')
-      .select(signal ? FEED_SIGNAL_SELECT : FEED_SELECT)
+      .select(FEED_SELECT)
       .in('deployment_id', ids)
       .in('lorawan_parsed_messages.kind', FEED_KINDS)
       // DESC puts a message with no time first.
@@ -254,7 +261,7 @@ export async function fetchFeedPage(
       q = q.or(`received_at.lt.${t},and(received_at.eq.${t},id.lt.${before.id})`)
     }
     return q.order('received_at', { ascending: false }).order('id', { ascending: false }).limit(limit)
-  })))
+  }))
   const rows: FeedRow[] = []
   for (const { data, error } of reads) {
     if (error) throw new Error(error.message)
@@ -269,11 +276,11 @@ export async function fetchFeedPage(
 
 /** One message as a feed row, read when its decoded row arrives live; null when it does not show. */
 export async function fetchFeedMessage(db: SupabaseClient, messageId: string): Promise<FeedRow | null> {
-  const { data, error } = await withOptionalColumns('lorawan_signal', signal => db.from('lorawan_messages')
-    .select(signal ? FEED_SIGNAL_SELECT : FEED_SELECT)
+  const { data, error } = await db.from('lorawan_messages')
+    .select(FEED_SELECT)
     .eq('id', messageId)
     .in('lorawan_parsed_messages.kind', FEED_KINDS)
-    .limit(1))
+    .limit(1)
   if (error) throw new Error(error.message)
   const m = (data ?? [])[0] as unknown as MessageRow | undefined
   return m ? toFeedRow(m) : null

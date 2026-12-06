@@ -22,6 +22,7 @@ import { ID_CHUNK } from './realtimeReads'
 export interface LogParsed {
   kind: string
   nn_detections: number | null
+  nn_analyses: number | null
   nn_total_count: number | null
   nn_positive_count: number | null
   battery_mv: number | null
@@ -64,7 +65,7 @@ export const LOG_SELECT =
   'id, deployment_id, received_at, device_eui, '
   + 'f_port:raw_payload->uplink_message->>f_port, f_cnt:raw_payload->uplink_message->>f_cnt, '
   + 'frm_payload:raw_payload->uplink_message->>frm_payload, rx_metadata:raw_payload->uplink_message->rx_metadata, '
-  + 'lorawan_parsed_messages(kind, nn_detections, nn_total_count, nn_positive_count, '
+  + 'lorawan_parsed_messages(kind, nn_detections, nn_analyses, nn_total_count, nn_positive_count, '
   + 'battery_mv, battery_level, sd_free_pct, temperature_c, self_test_bits, reset_count, last_reset_reason, '
   + 'hours_since_reset, ai_failures, op_index, op_value, op_error)'
 
@@ -143,10 +144,13 @@ export function selfTestText(bits: number | null | undefined): string {
   return named.length ? named.join('; ') : 'OK'
 }
 
-/** The tab's words for the message: "Check-in", "Detection +2", a settings reply, or "Empty message". */
+/** The tab's words for the message: "Check-in, 12 analyses", "Detection +2 of 12 analyses", a settings reply, or "Empty message". */
 export function logMessageText(p: LogParsed | undefined): string {
   if (!p) return 'Empty message'
-  return messageText({ kind: p.kind, detections: p.nn_detections, opIndex: p.op_index, opValue: p.op_value, opError: p.op_error })
+  return messageText({
+    kind: p.kind, detections: p.nn_detections, analyses: p.nn_analyses, opIndex: p.op_index, opValue: p.op_value,
+    opError: p.op_error,
+  })
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -167,7 +171,7 @@ export function logFilename(now = new Date(), camera?: string | null): string {
 export const LOG_HEADERS = [
   'Time', 'Time (UTC)', 'Camera', 'Message', 'Health', 'Self-test bits', 'Restarts', 'Last restart reason',
   'Hours since restart', 'AI failures', 'Battery (mV)', 'Battery (%)', 'SD free (%)', 'Temperature (C)',
-  'Detections', 'NN total', 'NN positive', 'Setting', 'Value', 'Setting error',
+  'Detections', 'Analyses', 'NN total', 'NN positive', 'Setting', 'Value', 'Setting error',
   'DevEUI', 'FPort', 'FCnt', 'Payload (hex)', 'RSSI (dBm)', 'SNR (dB)', 'Gateways',
 ]
 
@@ -191,7 +195,7 @@ export function logRow(m: LogMessage, names: ReadonlyMap<string, string>): Cell[
     localStamp(m.received_at), new Date(m.received_at).toISOString(), names.get(m.deployment_id) ?? m.deployment_id,
     logMessageText(p), selfTestText(p?.self_test_bits), p?.self_test_bits, p?.reset_count, p?.last_reset_reason,
     p?.hours_since_reset, p?.ai_failures, p?.battery_mv, p?.battery_level, p?.sd_free_pct, p?.temperature_c,
-    p?.nn_detections, p?.nn_total_count, p?.nn_positive_count,
+    p?.nn_detections, p?.nn_analyses, p?.nn_total_count, p?.nn_positive_count,
     reply ? p.op_index : null, reply ? p.op_value : null, reply ? p.op_error : null,
     m.device_eui?.toUpperCase(), int(m.f_port), int(m.f_cnt), payloadHex(m.frm_payload),
     heard.rssi, heard.snr, heard.gateways,

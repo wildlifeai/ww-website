@@ -1,12 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   batteryText, byNewest, cameraSignalHover, fetchFeedMessage, fetchFeedPage, gatewaysText, isFeedKind, isNew, isSettingsReply,
   mergeFeed, messageText, olderLimit, sdFreeText, signalText, toFeedRow, withLiveRow, withNewestPage, withOlderPage,
-  FEED_CAP, FEED_PAGE, FEED_SELECT, FEED_SIGNAL_SELECT, type FeedRow, type FeedState, type MessageRow,
+  FEED_CAP, FEED_PAGE, FEED_SELECT, type FeedRow, type FeedState, type MessageRow,
 } from './lorawanFeed'
 import { ID_CHUNK } from './realtimeReads'
-import { resetOptionalColumns } from './optionalColumns'
 
 type Call = [string, ...unknown[]]
 type Answer = { data: unknown[] | null; error: { message: string; code?: string } | null }
@@ -33,9 +32,9 @@ function fakeDb(answer: (calls: Call[], n: number) => Answer) {
 /** A message `min` minutes after 10:00 on 26 Nov 2026, with one decoded row. */
 function message(id: string, min: number, parsed: Partial<MessageRow['lorawan_parsed_messages'][number]> = {}): MessageRow {
   return {
-    id, deployment_id: 'd1', received_at: at(min),
+    id, deployment_id: 'd1', received_at: at(min), rssi: null, snr: null, gateway_count: null,
     lorawan_parsed_messages: [{
-      kind: 'report', nn_detections: null, battery_mv: null, battery_level: null, sd_free_pct: null, self_test_bits: null,
+      kind: 'report', nn_detections: null, nn_analyses: null, battery_mv: null, battery_level: null, sd_free_pct: null, self_test_bits: null,
       op_index: null, op_value: null, op_error: null, ...parsed,
     }],
   }
@@ -48,17 +47,25 @@ const rows = (newest: number, oldest: number) =>
 const state = (rs: FeedRow[], extra: Partial<FeedState> = {}): FeedState =>
   ({ rows: rs, hasOlder: false, openedAt: rs[0]?.receivedAt ?? null, ...extra })
 
-const selectOf = (calls: Call[]) => calls.find(c => c[0] === 'select')?.[1] as string
-/** PostgREST's answer to a select naming a column production's table does not have yet. */
-const NO_SIGNAL_COLUMN = { message: 'column lorawan_messages.rssi does not exist', code: '42703' }
-
-beforeEach(resetOptionalColumns)
-
 describe('toFeedRow and its texts', () => {
   it('is a Check-in without a detection, and Detection +N with one', () => {
     expect(messageText(toFeedRow(message('m', 0))!)).toBe('Check-in')
     expect(messageText(toFeedRow(message('m', 0, { nn_detections: 0 }))!)).toBe('Check-in')
     expect(messageText(toFeedRow(message('m', 0, { nn_detections: 3 }))!)).toBe('Detection +3')
+  })
+
+  it('says how many photos the AI model checked, when the message counts them (#579)', () => {
+    expect(messageText(toFeedRow(message('m', 0, { nn_analyses: 12 }))!)).toBe('Check-in, 12 analyses')
+    expect(messageText(toFeedRow(message('m', 0, { nn_analyses: 1 }))!)).toBe('Check-in, 1 analysis')
+    expect(messageText(toFeedRow(message('m', 0, { nn_analyses: 0 }))!)).toBe('Check-in, 0 analyses')
+    expect(messageText(toFeedRow(message('m', 0, { nn_detections: 2, nn_analyses: 12 }))!)).toBe('Detection +2 of 12 analyses')
+    // A first count, or firmware that sends no total, has no analyses.
+    expect(messageText(toFeedRow(message('m', 0, { nn_detections: 2, nn_analyses: null }))!)).toBe('Detection +2')
+  })
+
+  it('leaves a settings reply as it was, whatever the counts', () => {
+    expect(messageText({ kind: 'op_set', detections: null, analyses: 4, opIndex: 16, opValue: 18, opError: null }))
+      .toBe('Setting 16 set to 18')
   })
 
   it('shows volts from battery_mv, else the percentage, else a dash', () => {
@@ -75,14 +82,14 @@ describe('toFeedRow and its texts', () => {
 
   it('maps the message and its decoded values', () => {
     expect(toFeedRow(message('m1', 0, {
-      nn_detections: 2, battery_mv: 5600, battery_level: 76, sd_free_pct: 41, self_test_bits: 2,
+      nn_detections: 2, nn_analyses: 9, battery_mv: 5600, battery_level: 76, sd_free_pct: 41, self_test_bits: 2,
     }))).toEqual({
-      id: 'm1', deploymentId: 'd1', receivedAt: at(0), kind: 'report', detections: 2, batteryMv: 5600, batteryPct: 76,
+      id: 'm1', deploymentId: 'd1', receivedAt: at(0), kind: 'report', detections: 2, analyses: 9, batteryMv: 5600, batteryPct: 76,
       sdFreePct: 41, selfTestBits: 2, opIndex: null, opValue: null, opError: null, rssi: null, snr: null, gatewayCount: null,
     })
   })
 
-  it('maps the signal, and reads a message without the signal columns as having none', () => {
+  it('maps the signal, and a message no gateway list came with as having none', () => {
     const heard = { ...message('m1', 0), rssi: -97, snr: 7.5, gateway_count: 2 }
     expect(toFeedRow(heard)).toMatchObject({ rssi: -97, snr: 7.5, gatewayCount: 2 })
     expect(toFeedRow(message('m1', 0))).toMatchObject({ rssi: null, snr: null, gatewayCount: null })
@@ -240,7 +247,7 @@ describe('fetchFeedPage', () => {
     expect(page).toEqual({ rows: [row('m2', 2), row('m1', 1)], full: false })
     expect(queries).toEqual([[
       ['from', 'lorawan_messages'],
-      ['select', FEED_SIGNAL_SELECT],
+      ['select', FEED_SELECT],
       ['in', 'deployment_id', ['d1', 'd2']],
       ['in', 'lorawan_parsed_messages.kind', ['report', 'legacy', 'op_get', 'op_set']],
       ['not', 'received_at', 'is', null],
@@ -250,13 +257,8 @@ describe('fetchFeedPage', () => {
     ]])
   })
 
-  it('reads without the signal where lorawan_messages has no such columns yet, and asks that way once', async () => {
-    const { db, queries } = fakeDb(calls => (selectOf(calls).includes('rssi')
-      ? { data: null, error: NO_SIGNAL_COLUMN }
-      : { data: [message('m1', 1)], error: null }))
-    expect((await fetchFeedPage(db, ['d1'])).rows).toEqual([row('m1', 1)])
-    expect(await fetchFeedMessage(db, 'm1')).toEqual(row('m1', 1))
-    expect(queries.map(selectOf)).toEqual([FEED_SIGNAL_SELECT, FEED_SELECT, FEED_SELECT])
+  it('reads each message with its signal and both counts', () => {
+    for (const column of ['rssi', 'snr', 'gateway_count', 'nn_detections', 'nn_analyses']) expect(FEED_SELECT).toContain(column)
   })
 
   it('reads before a row, the same time broken by id', async () => {

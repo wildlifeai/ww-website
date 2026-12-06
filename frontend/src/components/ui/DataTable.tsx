@@ -9,6 +9,8 @@ import { ColumnToggle, SearchInput } from './ControlBar'
 export interface Column<T> {
   key: string
   label: string
+  /** Hover text for the column's header, saying what it counts. */
+  title?: string
   /** Whether this column can be sorted. Default true. */
   sortable?: boolean
   /** Whether this column can be hidden. Default true. */
@@ -266,6 +268,7 @@ export function DataTable<T>({
               {visibleColumns.map(col => (
                 <th
                   key={col.key}
+                  title={col.title}
                   style={{
                     ...thStyle,
                     cursor: col.sortable !== false ? 'pointer' : 'default',
