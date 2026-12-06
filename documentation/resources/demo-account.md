@@ -55,7 +55,7 @@ curl -sX POST https://<backend>/api/pipeline/run \
 
 Backend hosts:
 - **Dev:** the AWS dev API, the `ww-dev` stack's `ApiUrl` output ([cloud-infrastructure](cloud-infrastructure.md#aws))
-- **Staging/prod:** the AWS production API, the `ww-prod` stack's `ApiUrl` output ([API reference](api-reference.md)). It has no demo account yet ([#571](https://github.com/wildlifeai/ww-website/issues/571))
+- **Staging/prod:** the AWS production API, the `ww-prod` stack's `ApiUrl` output ([API reference](api-reference.md)). Its demo works since 6 Dec 2026 ([#571](https://github.com/wildlifeai/ww-website/issues/571))
 
 If the endpoint returns `{"error":{"code":"DEMO_DISABLED"}}`, the server has no
 `DEMO_EMAIL` / `DEMO_PASSWORD` configured (see below).
@@ -114,8 +114,20 @@ them, or before the stack has its distribution, the photos go to Supabase Storag
 
 ### Staging / production — manual, one-time
 
-Production has **no demo account** (2026-11-29): *Try the demo* was already failing there before
-the move to AWS, and the steps below are not done ([#571](https://github.com/wildlifeai/ww-website/issues/571)).
+Production's demo was set up on 6 Dec 2026 ([#571](https://github.com/wildlifeai/ww-website/issues/571)).
+*Try the demo* had failed there since before the move to AWS, because no demo account existed:
+
+- **The user:** `demo@wildlife.ai`, created by hand on 5 Dec through the Supabase Auth admin API
+  instead of step 1's script, flagged `is_demo`, with `project_viewer` on the project "Wildlife
+  Watcher demo". A new user also gets an `organisation_member` role from `handle_new_user`;
+  ww-backend#434 ended the demo's, so the viewer role is its only live one. Check that again if
+  the user is ever made anew.
+- **The images:** the `staging` GitHub environment has the secrets and `DEMO_PROJECT_ID` of step
+  2 since 5 Dec, and the 98 photos and their labels are in S3 since 6 Dec.
+- **The backend:** `/ww/prod/DEMO_EMAIL` and `DEMO_PASSWORD` name `demo@wildlife.ai` since
+  6 Dec. Until then they held an address copied from Azure that was not the demo account.
+
+The steps below are how it was set up, for a rebuild.
 Staging deploys are **schema-only** (`supabase db push`, no reset, no seed), so the demo
 is **not** auto-created there. Nothing is wiped either, so it is set up **once**
 and persists. Steps, against the staging/prod Supabase project and the `ww-prod` API:
@@ -136,12 +148,11 @@ and persists. Steps, against the staging/prod Supabase project and the `ww-prod`
    `AWS_DEPLOY_ROLE_ARN` and `AWS_REGION`, which `deploy-aws.yml` already uses (stack
    `ww-prod`). Since staging isn't reset, the
    images persist, and the workflow keeps them in sync as the fixtures change. (You can
-   also run the script directly once if you prefer.) The `staging` environment has neither
-   `SUPABASE_SERVICE_ROLE_KEY` nor `DEMO_PROJECT_ID`, so every run on `main` logs a warning and
-   skips: the fixture photos and their labels have not reached production this way (#571).
+   also run the script directly once if you prefer.) Without `SUPABASE_SERVICE_ROLE_KEY` or
+   `DEMO_PROJECT_ID` in the environment, a run logs a warning and skips.
 3. **Configure the backend.** `DEMO_EMAIL` + `DEMO_PASSWORD` are SSM parameters in `/ww/prod/`,
-   copied from Azure production on 2026-11-29, which `/api/auth/demo-session` signs in with.
-   After changing one, restart both functions
+   which `/api/auth/demo-session` signs in with. A function reads SSM when it starts, so after
+   changing one, reload the `api` function, the only one that signs in as the demo
    ([AWS and the REANNZ batch](deployment-guide.md#aws-and-the-reannz-batch)).
 4. **CORS** is already handled: `/ww/prod/ALLOWED_ORIGINS` names the production site first, and
    any `*.ww-website.pages.dev` is allowed by regex (`backend/app/main.py`).
