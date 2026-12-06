@@ -4,8 +4,9 @@
 
 ``domain/upload_intake.py`` buffers each photo in the object store and queues the job;
 ``definitions.upload_images_job`` runs it here (:func:`run_upload`). One function per phase, in order:
-DOWNLOAD the buffered photos, PREPROCESS (name them by capture time), ARCHIVE the originals to
-S3, register their ``media`` rows, CLEANUP the buffer, then the AI (inline on a single-container
+DOWNLOAD the buffered photos, PREPROCESS (name them by capture time), write the deployment's point
+into their EXIF GPS where the project records it (#582), ARCHIVE the originals to S3, register their
+``media`` rows, CLEANUP the buffer, then the AI (inline on a single-container
 image, or queued for the REANNZ batch), the batch's own thumbnails when the AI does not run soon,
 and the final status. Each phase emits structured ``ProgressEvent``\\s so the upload dock shows
 deterministic progress; the bar runs download 0.05 to 0.20, archive to 0.45, register and cleanup
@@ -136,6 +137,7 @@ async def run_upload(job_id: str, payload: dict):
             return
 
         files_with_bytes = await _preprocess(job_id, files_with_bytes)
+        await _write_gps(job_id, files_with_bytes)
         archive_total = len(files_with_bytes)
         stats = await _archive(job_id, files_with_bytes, heartbeat)
         registered = await _register_media(job_id, stats, file_entries)
@@ -355,6 +357,48 @@ async def _preprocess(job_id: str, files_with_bytes: list[dict]) -> list[dict]:
             ),
         )
     return files_with_bytes
+
+
+# ── Phase 1.6: GPS (the deployment's point into the photos' EXIF, #582) ──
+
+
+async def _write_gps(job_id: str, files_with_bytes: list[dict]) -> None:
+    """Write the deployment's point into each photo whose EXIF GPS is off (``domain/exif_gps.py``).
+
+    Only for a project with ``record_gps_in_images`` on and a deployment with coordinates; a photo
+    within a metre of the point is left alone. The camera's bytes stay on the file as
+    ``camera_bytes``: the archive hashes them, so a photo keeps one key and one ``media.file_hash``
+    whatever its GPS. ``exif``, which becomes ``media.exif_metadata``, keeps the camera's values. A
+    photo that cannot take the GPS is archived as it came.
+    """
+    from app.domain.exif_gps import corrected_photo, deployment_point
+
+    def _run() -> tuple[int, int]:
+        written = failed = 0
+        for f in files_with_bytes:
+            point = deployment_point(f.get("deployment"), f.get("project"))
+            if point is None:
+                continue
+            try:
+                corrected = corrected_photo(f["file_bytes"], point)
+            except Exception as exc:  # noqa: BLE001 - one bad file never sinks the batch
+                failed += 1
+                logger.warning("upload_gps_not_written", job_id=job_id, filename=f.get("filename"), error=str(exc))
+                continue
+            if corrected is not None:
+                f["camera_bytes"] = f["file_bytes"]
+                f["file_bytes"] = corrected
+                written += 1
+        return written, failed
+
+    written, failed = await asyncio.to_thread(_run)
+    if not written and not failed:
+        return
+    logger.info("upload_gps_written", job_id=job_id, written=written, failed=failed)
+    message = f"📍 Wrote the deployment's location into the GPS of {written} image{'s' if written != 1 else ''}"
+    if failed:
+        message += f"; {failed} could not take it and keep the camera's"
+    await emit_event(job_id, ProgressEvent(type=EventType.PROGRESS, phase=ProgressPhase.DOWNLOAD, message=message))
 
 
 # ── Phase 2: ARCHIVE ─────────────────────────────────────────

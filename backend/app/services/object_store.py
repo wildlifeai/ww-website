@@ -388,7 +388,9 @@ class S3Archive:
                     if not project or not deployment:
                         raise ValueError("no matching deployment for this photo")
                     data = info["file_bytes"]
-                    file_hash = compute_file_hash(data, deployment["id"])
+                    # The camera's bytes when the upload wrote the deployment's GPS into the photo (#582),
+                    # so its key and file_hash stay those of the photo as the camera took it.
+                    file_hash = compute_file_hash(info.get("camera_bytes") or data, deployment["id"])
                     key = original_key(project["id"], deployment["id"], file_hash)
                     was_new = not await _exists_s3(key)
                     if was_new:

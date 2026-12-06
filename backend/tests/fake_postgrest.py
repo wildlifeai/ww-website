@@ -22,7 +22,7 @@ annotation_runs 22 Nov 2026; deployment_moves 26 Nov 2026; media file_name, file
 and uploaded_by 27 Nov 2026; the observation columns the pipeline steps write and media file_hash
 1 Dec 2026; projects is_archived and is_active, deployments latitude and longitude 5 Dec 2026;
 annotation_runs gpu_seconds 6 Dec 2026; inat_observations and inat_observation_media 6 Dec 2026;
-projects restoration_site 6 Dec 2026).
+projects restoration_site 6 Dec 2026; projects record_gps_in_images and deployments altitude 6 Dec 2026).
 ``like`` and ``ilike`` take ``%`` and ``_``.
 """
 
@@ -35,7 +35,18 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 COLUMNS = {
-    "projects": {"id", "name", "organisation_id", "gbif_dataset_key", "is_archived", "is_active", "restoration_site", "deleted_at", "created_at"},
+    "projects": {
+        "id",
+        "name",
+        "organisation_id",
+        "gbif_dataset_key",
+        "is_archived",
+        "is_active",
+        "restoration_site",
+        "record_gps_in_images",
+        "deleted_at",
+        "created_at",
+    },
     "deployments": {
         "id",
         "name",
@@ -46,6 +57,7 @@ COLUMNS = {
         "location_name",
         "latitude",
         "longitude",
+        "altitude",
         "deployment_start",
         "deployment_end",
         "deleted_at",
