@@ -82,8 +82,8 @@ Where each runs, as of 2026-11-29:
 * **Local**, in-process by default; the ML deps only exist in the `dev` Docker image.
 * Gemini presence (`FF_GEMINI_PRESENCE_ENABLED`) is on in dev only: production has no
   `GEMINI_API_KEY`, held on 2026-12-04 until the privacy policy names Google's Gemini API and
-  production has its own key. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
-  overstate production's.
+  production has its own key. Dev's ingest timings (up to 11.4 s a photo with Gemini, measured for the 60-photo parts in the
+  deployment guide's `BATCH_PART_MAX_PHOTOS` row) overstate production's.
 * Originals archive to S3 whenever `S3_BUCKET` is set (without it, uploads are parsed only).
   Nothing reads or writes Google Drive since #586.
 * Renditions (thumbnails, previews, crops) go through `services/storage.upload_rendition`, never

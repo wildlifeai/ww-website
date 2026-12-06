@@ -320,7 +320,13 @@ class Settings(BaseSettings):
     )
     BATCH_LEASE_MAX_PHOTOS: int = Field(2000, ge=1, description="Photos one lease hands to the cluster")
     BATCH_PART_MAX_PHOTOS: int = Field(
-        40, ge=1, description="Photos per results part: one Lambda call ingests a part, at up to 12 s a photo with Gemini presence (#531)"
+        60,
+        ge=1,
+        description=(
+            "Photos per results part: one Lambda call ingests a part. Measured on dev, 3 and 4 Dec 2026, with Gemini presence at "
+            "concurrency 4: Gemini 3.3 to 9.4 s a photo and the steps after it 1.5 s, so a part of 60 fits the call, its steps "
+            "after Gemini inside GEMINI_PRESENCE_RESERVE_SECONDS (#531; the deployment guide's row says how it was measured)"
+        ),
     )
     WW_LAMBDA_ROLE: Literal["", "api", "cpu"] = Field("", description="Set by the SAM template: which Lambda function this process is")
     CPU_FUNCTION_TIMEOUT_SECONDS: int = Field(

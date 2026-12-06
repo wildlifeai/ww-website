@@ -1525,3 +1525,17 @@ async def test_wildlife_brain_embeds_only_crops_with_a_cluster_vector(monkeypatc
         out = await wildlife_brain.embed_and_cluster_deployment(DEP)
     resolve.assert_not_awaited()  # no crop downloads at ingest
     assert captured["ids"] == ["m1"] and out["image_count"] == 1
+
+
+def test_a_default_part_fits_one_ingest_call_on_the_measured_timings():
+    """``BATCH_PART_MAX_PHOTOS`` comes from dev's measured ingests (#531, the deployment guide's row): the steps after
+    Gemini, 1.5 s a photo, fit ``GEMINI_PRESENCE_RESERVE_SECONDS``, and Gemini at its slowest measured 9.4 s a photo ends
+    before the reserve begins. A larger part needs a larger reserve and a new measurement."""
+    from app.config import Settings
+
+    fields = Settings.model_fields
+    part = fields["BATCH_PART_MAX_PHOTOS"].default
+    reserve = fields["GEMINI_PRESENCE_RESERVE_SECONDS"].default
+    timeout = fields["CPU_FUNCTION_TIMEOUT_SECONDS"].default
+    assert part * 1.5 <= reserve
+    assert part * 9.4 <= timeout - reserve
