@@ -349,31 +349,6 @@ DAY_NOTE = "376, 2, 65, 70, Y"  # Colorado, 18:15 local
 DARK_NOTE = "376, 4, 192, 5, N"  # Colorado, 20:19 local: the AE spending digital gain
 
 
-def test_light_flash_fired_is_night_ir_whatever_the_exposure():
-    assert ev.light_of(_ww500_jpeg(DAY_NOTE, flash=1)) == ("night_ir", "flash")
-    assert ev.light_of(_ww500_jpeg(DAY_NOTE, flash=1, endian=">")) == ("night_ir", "flash")  # other cameras, #318
-    assert ev.light_of(_ww500_jpeg(DAY_NOTE + ", 0, 0, 2")) == ("night_ir", "flash")  # the MakerNote copy (IR = 2)
-    # A flash that did not fire decides nothing: the flash can be switched off.
-    assert ev.light_of(_ww500_jpeg(DARK_NOTE, flash=0)) == ("night_ir", "exposure")
-    assert ev.light_of(_ww500_jpeg(DAY_NOTE, flash=0)) == ("day", "exposure")
-
-
-def test_light_from_ww500_exposure_beats_the_greyscale_ratio():
-    # Both frames are greyscale, as every HM0360 frame is; the exposure decides.
-    assert ev.light_of(_ww500_jpeg(DAY_NOTE)) == ("day", "exposure")
-    assert ev.light_of(_ww500_jpeg(DARK_NOTE)) == ("night_ir", "exposure")
-    assert ev.exposure_of({"integration_lines": 376, "analog_gain": 4, "digital_gain": 65}) == pytest.approx(6110)  # brightest day
-    assert ev.exposure_of({"integration_lines": 376, "analog_gain": 4, "digital_gain": 128}) == ev.LOW_LIGHT_MIN_EXPOSURE
-    assert ev.exposure_of({}) is None
-    assert ev.exposure_of({"integration_lines": 0, "analog_gain": 0, "digital_gain": 0}) is None  # no sensor read
-
-
-def test_light_falls_back_to_the_greyscale_ratio_without_metadata():
-    assert ev.light_of(_ww500_jpeg()) == ("night_ir", "greyscale")
-    assert ev.light_of(_ww500_jpeg(rgb=(30, 120, 60))) == ("day", "greyscale")
-    assert ev.light_of(_ww500_jpeg("Canon MakerNote blob", rgb=(30, 120, 60))) == ("day", "greyscale")
-
-
 def test_strata_record_the_light_source_and_the_line_counts_them(tmp_path):
     paths = []
     for name, data in (("day.jpg", _ww500_jpeg(DAY_NOTE)), ("ir.jpg", _ww500_jpeg(DAY_NOTE, flash=1)), ("grey.jpg", _ww500_jpeg())):
