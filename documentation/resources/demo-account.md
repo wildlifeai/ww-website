@@ -70,15 +70,20 @@ The demo project's images are the 98 real camera-trap fixtures in
 photo, its `observation_type` (animal, human or blank) and, for an animal, its
 `scientific_name` and `vernacular_name`, read from the photo by eye at the rank it supports
 (`Aves` where a bird is too small to name).
-[`scripts/seed_demo_media.py`](../../scripts/seed_demo_media.py) uploads each photo to
-Supabase Storage, attaches it as a `media` row on a deployment in the demo project, dated from
-its EXIF `DateTimeOriginal` as an upload dates it, and writes its label as an `observations`
+[`scripts/seed_demo_media.py`](../../scripts/seed_demo_media.py) puts each photo where the
+renditions are: on AWS, `renditions/demo/<deployment>/` in the environment's media bucket,
+public through the renditions CloudFront distribution
+([#688](https://github.com/wildlifeai/ww-website/issues/688)); on a local stack, Supabase
+Storage's public `media-renditions` bucket. It attaches each as a `media` row on a deployment
+in the demo project, its `file_path` the photo's public URL, dated from its EXIF
+`DateTimeOriginal` as an upload dates it, and writes its label as an `observations`
 row with `source_type` 'imported', `review_status` 'unreviewed' (the labels were set by eye, so
 the demo shows them as needing review) and `classified_by` 'Wildlife Watcher demo labels'. No AI
 runs on the demo photos.
 
 The script is idempotent: it adds what is missing, dates a photo that has no capture time,
-rewrites a label the file has changed, removes one the file has dropped, and never touches an
+moves a photo an earlier run put in Supabase Storage to S3 (on AWS), rewrites a label the file
+has changed, removes one the file has dropped, and never touches an
 observation it did not write. To change a label, edit the CSV: the push to `dev` re-runs it.
 
 ---
@@ -102,7 +107,10 @@ every deploy** while **staging/prod is not**.
 > runs it from ww-backend's dev deploy; that would be a ww-backend change.
 
 Requires `DEMO_EMAIL`, `DEMO_PASSWORD`, and `SUPABASE_SERVICE_ROLE_KEY` in the GitHub
-**`dev`** environment. `DEMO_PASSWORD` must equal the dev seed's `SEED_USER_PASSWORD`.
+**`dev`** environment. `DEMO_PASSWORD` must equal the dev seed's `SEED_USER_PASSWORD`. For S3
+the workflow uses `deploy-aws.yml`'s `AWS_DEPLOY_ROLE_ARN` secret and `AWS_REGION` variable of
+the same environment, and reads the bucket and the distribution from stack `ww-dev`; without
+them, or before the stack has its distribution, the photos go to Supabase Storage.
 
 ### Staging / production — manual, one-time
 
@@ -124,7 +132,9 @@ and persists. Steps, against the staging/prod Supabase project and the `ww-prod`
    runs `seed_demo_media.py` against **staging** on any push to **`main`** that touches
    `test-fixtures/**`, and on demand (`workflow_dispatch` → environment `staging`). It needs the
    `staging` GitHub environment's `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` secrets and a
-   `DEMO_PROJECT_ID` **var** (the staging demo project). Since staging isn't reset, the
+   `DEMO_PROJECT_ID` **var** (the staging demo project), and, for S3, the environment's
+   `AWS_DEPLOY_ROLE_ARN` and `AWS_REGION`, which `deploy-aws.yml` already uses (stack
+   `ww-prod`). Since staging isn't reset, the
    images persist, and the workflow keeps them in sync as the fixtures change. (You can
    also run the script directly once if you prefer.) The `staging` environment has neither
    `SUPABASE_SERVICE_ROLE_KEY` nor `DEMO_PROJECT_ID`, so every run on `main` logs a warning and
