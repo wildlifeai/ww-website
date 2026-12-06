@@ -76,6 +76,9 @@ Mappings:
 Globals:
   Function:
     Architectures: [arm64]
+    # The most a function's role may ever do, whatever its policies say (#498): the managed policy
+    # ww-<Env>-function-boundary in infra/aws/shared.yaml. The deploy role creates no role without it.
+    PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/ww-${Env}-function-boundary
     Environment:
       Variables:
         WW_ENV: !Ref Env
@@ -264,6 +267,8 @@ Resources:
           Properties:
             ScheduleExpression: !FindInMap [EnvSettings, !Ref Env, TickRate]
             Input: '{"ww-tick": true}'
+            # SAM gives the schedule's own role the event's boundary, not the function's (#498).
+            PermissionsBoundary: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/ww-${Env}-function-boundary
       Policies:
         - S3CrudPolicy:
             BucketName: !Ref BucketName
