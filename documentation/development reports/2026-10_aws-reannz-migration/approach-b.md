@@ -66,19 +66,19 @@ Originals are keyed by the SHA-256 the upload already computes for deduplication
 # One job per environment at a time (Spyfish: never two jobs on the same survey).
 #SBATCH --job-name=ww-prod-infer
 #SBATCH --dependency=singleton
-#SBATCH --account=wildlife03546
+#SBATCH --account=<project>
 # L4 in genoa; the Blackwell pro_6000 failed Spyfish's torch (run_pipeline.sl).
 #SBATCH --partition=genoa
 #SBATCH --gpus-per-node=l4:1
 # DINOv3 ViT-H was OOM-killed at 8 Gi on ACA. The cron passes --time sized to the queue.
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=16G
-#SBATCH --output=/nesi/project/wildlife03546/ww/slurm_logs/%x_%j.out
+#SBATCH --output=/nesi/project/<project>/ww/slurm_logs/%x_%j.out
 # module use: the milan module-tree trap in run_pipeline.sl and train_job.sl.
 module purge; module use /opt/nesi/lmod/mahuika; module load Apptainer
 # SIF and WW_API arrive from the cron through sbatch --export. nobackup is staging only.
-WORK=/nesi/nobackup/wildlife03546/ww/$SLURM_JOB_ID; mkdir -p "$WORK"; trap 'rm -rf "$WORK"' EXIT
-run() { apptainer exec --nv --bind "$WORK":/work,/nesi/project/wildlife03546/ww/models:/models "$SIF" "$@"; }
+WORK=/nesi/nobackup/<project>/ww/$SLURM_JOB_ID; mkdir -p "$WORK"; trap 'rm -rf "$WORK"' EXIT
+run() { apptainer exec --nv --bind "$WORK":/work,/nesi/project/<project>/ww/models:/models "$SIF" "$@"; }
 # Fail fast without a GPU (run_pipeline.sl).
 run python -c "import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)"
 run python -m app.jobs.batch_infer --api "$WW_API" --token-file "$HOME/.config/ww/prod.token" --work /work
@@ -186,7 +186,7 @@ A leaked lease token can read the photos of queued jobs for a short window and s
 
 | # | Step | Rollback | Weeks from start |
 | --- | --- | --- | --- |
-| 0 | Email engagement@reannz.co.nz (allocation class of `wildlife03546`, may Wildlife Watcher run under it, login-node crontab, Apptainer, compute-node HTTPS to a public host); read the Supabase region; open the AWS account, enable Auckland, raise the Lambda concurrency quota | none | 0 to 3, waiting in parallel |
+| 0 | Email engagement@reannz.co.nz (allocation class of Spyfish's project, may Wildlife Watcher run under it, login-node crontab, Apptainer, compute-node HTTPS to a public host); read the Supabase region; open the AWS account, enable Auckland, raise the Lambda concurrency quota | none | 0 to 3, waiting in parallel |
 | 1 | Deploy `ww-dev` from `infra/aws/template.yaml` | delete the stack | 1 |
 | 2 | Code PRs into `dev` behind `WORKER_BACKEND=local` and `OBJECT_STORE_BACKEND=local`, so Azure runs unchanged | revert | 2 to 6 |
 | 3 | Dev cutover: dev API on Lambda, Pages preview `VITE_API_BASE_URL` to the Function URL, `ALLOWED_ORIGINS`; dev AI queues until step 4 (dev reseeds anyway) | Pages preview env back to the ACA FQDN, redeploy | 6 |
