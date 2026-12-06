@@ -25,7 +25,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 
 from app.config import settings
 from app.domain import batch_lease
-from app.services.supabase_client import bounded_calls, did_not_answer
+from app.services.supabase_client import bounded_calls, did_not_answer, unanswered_cause
 
 logger = structlog.get_logger()
 
@@ -60,7 +60,7 @@ class AnswersInTime(APIRoute):
                 except Exception as exc:
                     if not did_not_answer(exc):
                         raise
-                    logger.warning("worker_database_unanswered", path=request.url.path, error=str(exc))
+                    logger.warning("worker_database_unanswered", path=request.url.path, cause=unanswered_cause(exc), error=str(exc))
             retry = batch_lease.RETRY_AFTER_SECONDS
             body = {"detail": "The database did not answer", "retry_after_seconds": retry}
             return JSONResponse(body, status_code=503, headers={"Retry-After": str(retry)})

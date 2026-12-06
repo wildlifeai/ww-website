@@ -158,7 +158,10 @@ retry once, as the upload job enqueue (`domain/upload_intake.py`), the job store
 Lambda, and never let a transport error surface as a silent success. A call waits up to
 postgrest's 120 s, so a stalled Supabase holds a request until API Gateway cuts it at 30 s: a caller that
 asks again itself wraps its calls in `bounded_calls(seconds)` and treats `did_not_answer(exc)` as
-"ask again", as the worker routes do (`routers/worker.py`, #628).
+"ask again", as the worker routes do (`routers/worker.py`, #628). A busy database's 500 does not
+read as a 5xx: PostgREST sends a statement timeout under the code `57014`, and a count's HEAD answer
+has no body, so `APIError.code` is what `Proxy-Status` says. Add a code to `did_not_answer`'s lists,
+never treat every `APIError` as "ask again": a wrong query then loops until the caller's deadline (#670).
 
 ---
 

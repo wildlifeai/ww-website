@@ -69,7 +69,7 @@ from app.schemas.job import JobStatus
 from app.services import object_store
 from app.services.db_utils import rows_of
 from app.services.inference_cache import INFERENCE_CONTRACT
-from app.services.supabase_client import create_service_client, did_not_answer
+from app.services.supabase_client import create_service_client, did_not_answer, unanswered_cause
 
 if TYPE_CHECKING:
     from app.jobs.pipeline_run import AnnotateRun
@@ -197,13 +197,12 @@ def _count_media(deployment_ids: list[str]) -> int:
     return int(getattr(resp, "count", 0) or 0)
 
 
-def _estimate_photos(dispatch: dict) -> int:
+def _named_photos(dispatch: dict) -> Optional[int]:
+    """The photos a job names (``media_ids``, a selection); None for a job over its deployments' photos."""
     kwargs = dispatch.get("kwargs") or {}
     args = dispatch.get("args") or []
     media_ids = kwargs.get("media_ids") or (args[3] if dispatch.get("name") == "annotate_deployments_job" and len(args) > 3 else None)
-    if media_ids:
-        return len(media_ids)
-    return _count_media(_job_deployments(dispatch))
+    return len(media_ids) if media_ids else None
 
 
 def queues_grouping(dispatch: dict) -> bool:
@@ -217,14 +216,19 @@ def _grouping_photos(dispatch: dict) -> int:
     return _count_media(_job_deployments(dispatch)) if queues_grouping(dispatch) else 0
 
 
+def _job_photos(dispatch: dict) -> tuple[int, int]:
+    """A job's photos, an upper bound on its work (the selection it names, else every photo of its
+    deployments), and those its grouping embeds (:func:`_grouping_photos`). Where both are the
+    deployments' photos, one count serves both (#670). Blocking."""
+    named = _named_photos(dispatch)
+    grouping = queues_grouping(dispatch)
+    counted = _count_media(_job_deployments(dispatch)) if named is None or grouping else 0
+    return (counted if named is None else named), (counted if grouping else 0)
+
+
 def _grouping_budget(photos: int) -> float:
     """Slurm time for groupings over ``photos`` photos: the last part's ingest, then DINOv3 on each."""
     return settings.BATCH_PART_MAX_PHOTOS * INGEST_SECONDS_PER_PHOTO_BUDGET + photos * EMBED_SECONDS_PER_PHOTO_BUDGET if photos else 0.0
-
-
-def _grouping_seconds(dispatches: list[dict]) -> float:
-    """Slurm time for the groupings these jobs queue once finalised. Blocking."""
-    return _grouping_budget(sum(_grouping_photos(d) for d in dispatches))
 
 
 async def pending_summary() -> dict:
@@ -241,11 +245,12 @@ async def pending_summary() -> dict:
         ready = [r for r in _batch_rows(JobStatus.QUEUED) if _ready(r, now)]
         archived = _archived_jobs(ready)
         rows = [r for r in ready if r["id"] not in archived]
-        photos = sum(_estimate_photos((r.get("job_data") or {}).get("dispatch") or {}) for r in rows)
+        counts = [_job_photos((r.get("job_data") or {}).get("dispatch") or {}) for r in rows]
+        photos = sum(c[0] for c in counts)
         oldest = min((str((r.get("job_data") or {}).get("dispatch", {}).get("queued_at") or "") for r in rows), default="")
         oldest_minutes = (now - datetime.fromisoformat(oldest)).total_seconds() / 60 if oldest else 0.0
         submit = bool(rows) and (photos >= settings.BATCH_MIN_PHOTOS or oldest_minutes >= settings.BATCH_MAX_WAIT_MINUTES)
-        grouping = _grouping_seconds([(r.get("job_data") or {}).get("dispatch") or {} for r in rows])
+        grouping = _grouping_budget(sum(c[1] for c in counts))
         minutes = TIME_LIMIT_OVERHEAD_MINUTES + math.ceil((photos * SECONDS_PER_PHOTO_BUDGET + grouping) / 60)
         return {
             "jobs": len(rows),
@@ -289,8 +294,9 @@ async def _complete_archived_jobs(job_ids: list[str]) -> None:
 def _job_cost(dispatch: dict) -> tuple[float, int]:
     """A batch job's GPU seconds and the photos its grouping embeds, counted as :func:`pending_summary`
     counts them: its photos (an upper bound) at :data:`SECONDS_PER_PHOTO_BUDGET`, or an embed job's
-    at :data:`EMBED_SECONDS_PER_PHOTO_BUDGET`, DINOv3 alone. Blocking, count queries only."""
-    return _estimate_photos(dispatch) * _photo_seconds(dispatch), _grouping_photos(dispatch)
+    at :data:`EMBED_SECONDS_PER_PHOTO_BUDGET`, DINOv3 alone. Blocking, one count query at most."""
+    photos, grouping = _job_photos(dispatch)
+    return photos * _photo_seconds(dispatch), grouping
 
 
 def _photo_seconds(dispatch: dict) -> float:
@@ -859,9 +865,11 @@ async def lease_answer(max_photos: Optional[int] = None, slurm_job_id: str = "",
     The jobs are read before the queue: a job finalised in between has queued its grouping
     already, so :func:`claim` finds it, and a bare null never leaves a grouping behind.
 
-    When the database does not answer, ``lease_id`` null with ``retry_after_seconds`` too, which an
-    older GPU image also follows (#628). A claim it stopped part way leaves the jobs it had marked
-    to its lease, which no heartbeat renews: the reaper requeues them once it expires.
+    When the database does not answer (:func:`did_not_answer`, a statement timeout included, #670),
+    ``lease_id`` null with ``retry_after_seconds`` too, which an older GPU image also follows
+    (#628), logged with its cause. A claim it stopped part way leaves the jobs it had marked to its
+    lease, which no heartbeat renews: the reaper requeues them once it expires. Any other error is
+    a 500, which ends the run: one that repeats on every call would keep it asking until its deadline.
     """
     try:
         wait = await awaiting_grouping(slurm_job_id, deadline)
@@ -869,7 +877,7 @@ async def lease_answer(max_photos: Optional[int] = None, slurm_job_id: str = "",
     except Exception as exc:
         if not did_not_answer(exc):
             raise
-        logger.warning("batch_lease_database_unanswered", slurm_job_id=slurm_job_id, error=str(exc))
+        logger.warning("batch_lease_database_unanswered", slurm_job_id=slurm_job_id, cause=unanswered_cause(exc), error=str(exc))
         return {"lease_id": None, "retry_after_seconds": RETRY_AFTER_SECONDS}
     if manifest:
         return manifest
