@@ -96,7 +96,7 @@ def _updates(monkeypatch) -> list[dict]:
 
 async def test_sync_job_reports_progress_and_ends_with_the_counts(monkeypatch):
     writes = _updates(monkeypatch)
-    counts = {"checked": 3, "updated": 2, "research": 1, "disagreement": 0, "observations_written": 0}
+    counts = {"checked": 3, "updated": 2, "research": 1, "disagreement": 0, "community_ids": 0}
 
     async def sync(user_id, progress):
         assert user_id == "u1"
@@ -109,7 +109,7 @@ async def test_sync_job_reports_progress_and_ends_with_the_counts(monkeypatch):
     assert writes[0]["status"] == JobStatus.PROCESSING
     assert writes[1]["message"] == "Checked 0 of 3 observations…"
     assert writes[-1]["status"] == JobStatus.COMPLETED
-    assert writes[-1]["message"] == "Synced 2 of 3: 1 research grade, 0 disagreement, 0 community IDs written."
+    assert writes[-1]["message"] == "Synced 2 of 3: 1 research grade, 0 disagreement, 0 with a community ID."
 
 
 @pytest.mark.parametrize(
@@ -182,3 +182,61 @@ async def test_sync_reports_each_observation_before_it(monkeypatch):
     assert seen == [(0, 2), (1, 2)]
     assert (result["checked"], result["updated"]) == (2, 2)
     assert [u["sync_status"] for u in updates] == ["needs_id", "needs_id"]
+
+
+class _Taxa:
+    """The ``taxa`` lookup by scientific name, answering from a {lower-cased name: id} map."""
+
+    def __init__(self, taxa: dict[str, str]):
+        self.taxa, self.name = taxa, ""
+
+    def select(self, *_args):
+        return self
+
+    def ilike(self, _column, name):
+        self.name = name
+        return self
+
+    def limit(self, *_args):
+        return self
+
+    def execute(self):
+        found = self.taxa.get(self.name.lower())
+        return SimpleNamespace(data=[{"id": found, "scientific_name": self.name}] if found else [])
+
+
+async def test_sync_stores_the_community_taxon_and_writes_no_observation(monkeypatch):
+    """Until ww-backend gives an iNaturalist row a source_type of its own, the community ID stays
+    on inat_observations: a consensus row at research grade would count as a human verdict."""
+    rows = [
+        {"id": "r1", "deployment_id": "d1", "user_id": "u1", "inat_observation_id": 1, "species_guess": "Rattus rattus"},
+        {"id": "r2", "deployment_id": "d1", "user_id": "u1", "inat_observation_id": 2, "species_guess": None},
+        {"id": "r3", "deployment_id": "d1", "user_id": "u1", "inat_observation_id": 3, "species_guess": "Rattus rattus"},
+    ]
+    updates: list[dict] = []
+    tables: list[str] = []
+
+    def table(name):
+        tables.append(name)
+        return _Taxa({"rattus norvegicus": "taxon-uuid-1"}) if name == "taxa" else _Rows(rows, updates)
+
+    monkeypatch.setattr(inaturalist_sync, "create_service_client", lambda: SimpleNamespace(table=table))
+
+    async def poll(_ids):
+        return [
+            {"id": 1, "quality_grade": "research", "community_taxon_id": 43, "community_taxon": "Rattus norvegicus"},
+            {"id": 2, "quality_grade": "research", "community_taxon_id": 50, "community_taxon": "Mus musculus"},
+            {"id": 3, "quality_grade": "needs_id", "community_taxon_id": None, "community_taxon": None},
+        ]
+
+    monkeypatch.setattr(inaturalist_sync, "batch_poll_observations", poll)
+
+    result = await inaturalist_sync.sync_inat_identifications(user_id="u1")
+
+    assert set(tables) == {"inat_observations", "taxa"}
+    assert [(u["sync_status"], u["quality_grade"], u["community_taxon"], u["community_taxon_id"]) for u in updates] == [
+        ("disagreement", "research", "Rattus norvegicus", "taxon-uuid-1"),
+        ("research", "research", "Mus musculus", None),
+        ("needs_id", "needs_id", None, None),
+    ]
+    assert result == {"checked": 3, "updated": 3, "research": 1, "disagreement": 1, "community_ids": 2}

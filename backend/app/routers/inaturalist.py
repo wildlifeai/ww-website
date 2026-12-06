@@ -295,9 +295,9 @@ async def sync_inat(
 
     Answers ``{job_id}`` at once: follow it with ``GET /api/jobs/{id}``, whose ``message``
     reports progress and, once completed, the counts. The job (``jobs/inat_sync.py``) polls the
-    public iNat API for the taxon + quality_grade of this user's published observations,
-    updates the inat_observations sync state (drives the thumbnail badge), and writes the
-    community taxon back into WW observations as source_type='consensus'. A scheduled job can
+    public iNat API for the quality grade and community taxon of this user's published
+    observations and updates their inat_observations rows: the sync state (drives the thumbnail
+    badge) and the community taxon. It writes no observations row yet (#123). A scheduled job can
     call the same domain function with no user filter to sync everyone.
     """
     if not settings.FF_INAT_ENABLED:
