@@ -34,6 +34,10 @@ services:
       # parsed, then answers upload_job "server_disabled" and stores nothing.
       - S3_BUCKET=${S3_BUCKET:-}
       - S3_REGION=${S3_REGION:-}
+      # Thumbnails, previews and crops go to renditions/ in S3_BUCKET, served from this URL, dev's
+      # CloudFront distribution, which fetch-env reads from the ww-dev stack (#688). Empty, they go
+      # to Supabase Storage's media-renditions bucket (SUPABASE_MEDIA_BUCKET below).
+      - RENDITIONS_BASE_URL=${RENDITIONS_BASE_URL:-}
       # Bare, so an unset AWS_PROFILE stays unset: an empty one is a profile boto3 cannot find.
       - AWS_PROFILE
       - OBJECT_STORE_BACKEND=${OBJECT_STORE_BACKEND:-local}

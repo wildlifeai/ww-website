@@ -3,7 +3,8 @@
 
 Each parameter under /ww/<env>/ becomes the variable named after its last path segment, as the
 functions load them at cold start (backend/app/aws_params.py): /ww/dev/SUPABASE_URL becomes
-SUPABASE_URL. The .env adds LOCAL_OVERRIDES below the fetched settings. The frontend needs no
+SUPABASE_URL. The .env adds STACK_OUTPUTS, read from the ww-dev stack's outputs, and
+LOCAL_OVERRIDES below the fetched settings. The frontend needs no
 VITE_* copies: frontend/vite.config.ts maps SUPABASE_URL and SUPABASE_ANON_KEY itself and defaults
 the API to http://localhost:8000. parity_audit.py lists and reads the parameters through the
 same helpers.
@@ -11,7 +12,9 @@ same helpers.
 Requirements: Python 3.9+ and AWS CLI 2, signed in through IAM Identity Center
 (aws sso login --sso-session wildlife; the profiles are in
 documentation/resources/cloud-infrastructure.md, "Signing in to AWS"). No third-party packages.
-Values go from the CLI's captured output into the .env only, never to the terminal.
+Values go from the CLI's captured output into the .env only, never to the terminal. The profile
+also needs cloudformation:DescribeStacks on the ww-dev stack; without it, or before the stack has
+the output, the .env is written without that variable and the script says so.
 
 Usage (usually through scripts/fetch-env.sh or scripts/fetch-env.ps1):
   python scripts/ssm_env.py --names-only   # the variables /ww/dev/ holds; reads no value
@@ -62,6 +65,13 @@ LOCAL_AI_OFF: dict[str, str] = {
     )
 }
 LOCAL_OVERRIDES: dict[str, str] = {**LOCAL_STORAGE, **LOCAL_AI_OFF}
+# Read from the dev stack's outputs (infra/aws/template.yaml), which the functions get from the
+# template, not from SSM: variable to output key. RENDITIONS_BASE_URL sends a local backend's
+# thumbnails, previews and crops to renditions/ in S3_BUCKET, served by dev's CloudFront
+# distribution, as cloud dev does (#688). Without it they go to Supabase Storage's media-renditions
+# bucket, which ww-backend#428 removes.
+STACK = "ww-dev"
+STACK_OUTPUTS: dict[str, str] = {"RENDITIONS_BASE_URL": "RenditionsUrl"}
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Written bare: python-dotenv (the backend) and dotenv (Vite, compose) read these back unchanged.
@@ -74,8 +84,15 @@ def prefix(env: str) -> str:
     return f"/ww/{env}/"
 
 
-def aws_json(args: list[str], profile: str, region: str) -> Any:
-    """Run the AWS CLI and parse its JSON. The output can hold secrets, so it is never printed."""
+class AwsCallFailed(Exception):
+    """An optional AWS CLI call failed; the message is the CLI's first error line."""
+
+
+def aws_json(args: list[str], profile: str, region: str, required: bool = True) -> Any:
+    """Run the AWS CLI and parse its JSON. The output can hold secrets, so it is never printed.
+
+    A failed call exits, naming the profile, or with ``required=False`` raises ``AwsCallFailed``.
+    """
     exe = shutil.which("aws")
     if not exe:
         sys.exit("aws CLI not found on PATH: install AWS CLI 2 (cloud-infrastructure.md, Signing in to AWS)")
@@ -87,6 +104,8 @@ def aws_json(args: list[str], profile: str, region: str) -> Any:
         timeout=300,
     )
     if res.returncode != 0:
+        if not required:
+            raise AwsCallFailed((res.stderr.strip().splitlines() or ["no error text"])[0][:200])
         sys.exit(
             f"aws {' '.join(args[:2])} failed for profile {profile}:\n{res.stderr.strip()[:400]}\n"
             "If the session expired: aws sso login --sso-session wildlife"
@@ -144,6 +163,20 @@ def read_some(env: str, names: list[str], profile: str, region: str) -> dict[str
     return found
 
 
+def read_stack_outputs(stack: str, profile: str, region: str) -> tuple[dict[str, str], dict[str, str]]:
+    """``(values, missing)`` for STACK_OUTPUTS: variable to output value, and variable to why it
+    was not read. Never exits: the .env is still written without a variable that is missing."""
+    try:
+        args = ["cloudformation", "describe-stacks", "--stack-name", stack, "--query", "Stacks[0].Outputs"]
+        outputs = aws_json(args, profile, region, required=False)
+    except AwsCallFailed as exc:
+        return {}, {name: f"cloudformation describe-stacks {stack} failed: {exc}" for name in STACK_OUTPUTS}
+    found = {str(o.get("OutputKey")): str(o.get("OutputValue") or "") for o in outputs or []}
+    values = {name: found[key] for name, key in STACK_OUTPUTS.items() if found.get(key)}
+    missing = {name: f"stack {stack} has no {key} output" for name, key in STACK_OUTPUTS.items() if name not in values}
+    return values, missing
+
+
 def dotenv_value(name: str, value: str) -> str:
     """``value`` written so python-dotenv and dotenv both read it back unchanged.
 
@@ -164,11 +197,15 @@ def dotenv_value(name: str, value: str) -> str:
     return f"'{value}'"
 
 
-def dotenv_text(values: dict[str, str], source: str, profile: str) -> str:
-    """The .env file: a header, one sorted line per fetched variable, then LOCAL_OVERRIDES, which
-    replace a fetched variable of the same name so that each name has one line."""
+def dotenv_text(values: dict[str, str], source: str, profile: str, stack: Optional[dict[str, str]] = None) -> str:
+    """The .env file: a header, one sorted line per fetched variable, then the stack's outputs, then
+    LOCAL_OVERRIDES. Each replaces a fetched variable of the same name, so each name has one line."""
+    stack = stack or {}
     lines = [f"# Written from {source} by scripts/fetch-env on {date.today().isoformat()}; --force replaces this file"]
-    lines += [f"{name}={dotenv_value(name, values[name])}" for name in sorted(values) if name not in LOCAL_OVERRIDES]
+    lines += [f"{name}={dotenv_value(name, values[name])}" for name in sorted(values) if name not in LOCAL_OVERRIDES and name not in stack]
+    if stack:
+        lines += ["", f"# From the {STACK} stack's outputs, not SSM: renditions go to renditions/ in S3_BUCKET, as on cloud dev."]
+        lines += [f"{name}={dotenv_value(name, value)}" for name, value in stack.items()]
     lines += [
         "",
         "# Local overrides, written by scripts/fetch-env, not fetched: uploads buffer in a local directory",
@@ -222,11 +259,23 @@ def fetch_env(dest: Path, profile: str, region: str, names_only: bool = False, f
     values = read_all("dev", profile, region)
     if not values:
         sys.exit(f"no parameters under {source}: is the profile signed in to ww-dev?")
-    how = write_private(dest, dotenv_text(values, prefix("dev"), profile))
+    stack, stack_missing = read_stack_outputs(STACK, profile, region)
+    how = write_private(dest, dotenv_text(values, prefix("dev"), profile, stack))
     replaced = sorted(set(values) & set(LOCAL_OVERRIDES))
-    print(f"{dest} written: {len(values) - len(replaced)} variables from {source} and {len(LOCAL_OVERRIDES)} local overrides, {how}")
+    from_stack = sorted(set(values) & set(stack))
+    kept = len(values) - len(replaced) - len(from_stack)
+    counts = f"{kept} variables from {source}, {len(stack)} from the {STACK} stack's outputs and {len(LOCAL_OVERRIDES)} local overrides"
+    print(f"{dest} written: {counts}, {how}")
     for name in replaced:
         print(f"  {name}: /ww/dev/'s value replaced by the local override {name}={LOCAL_OVERRIDES[name]}")
+    for name in from_stack:
+        print(f"  {name}: /ww/dev/'s value replaced by the {STACK} stack's {STACK_OUTPUTS[name]}")
+    for name, why in stack_missing.items():
+        print(
+            f"warning: {name} left out ({why}). A backend on this machine then writes thumbnails, previews and crops "
+            "to Supabase Storage's media-renditions bucket, not S3; rerun with --force once the profile can read the stack",
+            file=sys.stderr,
+        )
     missing = [name for name in REQUIRED if not values.get(name)]
     if missing:
         print(f"warning: {source} has no {', '.join(missing)}, which the backend and the frontend need", file=sys.stderr)

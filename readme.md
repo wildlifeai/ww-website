@@ -241,7 +241,7 @@ deletes that image, and the next start builds it again.
 
 This stack stores uploads and reads originals as the venv backend does
 ([00-GETTING-STARTED](./documentation/onboarding/00-GETTING-STARTED.md#2-backend-fastapi)): compose
-passes `S3_BUCKET` and `S3_REGION` from `.env` and `AWS_PROFILE` from the shell or `.env`, and
+passes `S3_BUCKET`, `S3_REGION` and `RENDITIONS_BASE_URL` from `.env` and `AWS_PROFILE` from the shell or `.env`, and
 mounts `~/.aws` read-only, so the container uses your `aws sso login`. Sign in before
 `docker compose up`, and again when the sign-in expires; no credential goes into the image. With
 the fetched `.env` that is the dev bucket and cloud dev's database.

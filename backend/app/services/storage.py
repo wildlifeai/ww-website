@@ -7,8 +7,9 @@ two-step fallback strategy (SDK → public URL).
 
 Renditions (thumbnails, previews, crops) go to ``renditions/`` in ``S3_BUCKET``, served by the
 environment's CloudFront distribution, once ``RENDITIONS_BASE_URL`` is set (the AWS template sets
-it, #688). Without it, on local stacks and in CI, they go to the public Supabase bucket
-``SUPABASE_MEDIA_BUCKET`` as before, until ww-backend#428 removes that bucket.
+it, #688, and scripts/fetch-env writes dev's into a local .env). Without it, in CI and on a local
+Supabase stack, they go to the public Supabase bucket ``SUPABASE_MEDIA_BUCKET`` as before, until
+ww-backend#428 removes that bucket.
 """
 
 from typing import Any, Optional

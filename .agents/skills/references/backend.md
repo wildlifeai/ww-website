@@ -88,8 +88,9 @@ Where each runs, as of 2026-11-29:
   Nothing reads or writes Google Drive since #586.
 * Renditions (thumbnails, previews, crops) go through `services/storage.upload_rendition`, never
   straight to a bucket: to `renditions/` in `S3_BUCKET`, served by the stack's CloudFront
-  distribution, when `RENDITIONS_BASE_URL` is set (AWS, #688), else to the public Supabase bucket
-  (local stacks, CI) until ww-backend#428. A reader of a rendition URL accepts both forms, as
+  distribution, when `RENDITIONS_BASE_URL` is set (AWS, #688, and a local backend with the
+  fetched `.env`), else to the public Supabase bucket (CI, a local Supabase stack, a `.env`
+  without it) until ww-backend#428. A reader of a rendition URL accepts both forms, as
   `batch_lease._public_rendition` does, until the rendition move has rewritten the old ones.
 
 Rules:

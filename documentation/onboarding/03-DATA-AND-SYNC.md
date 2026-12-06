@@ -411,6 +411,6 @@ instant in the **deployment's** timezone at display time.
 
 ## Supabase resources expected
 
-- **Storage buckets**: `firmware`, `ai-models` (private); `media-renditions` (public: thumbnails/previews written before [#688](https://github.com/wildlifeai/ww-website/issues/688) and on local stacks; on AWS they are in S3 behind CloudFront, see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
+- **Storage buckets**: `firmware`, `ai-models` (private); `media-renditions` (public: thumbnails/previews written before [#688](https://github.com/wildlifeai/ww-website/issues/688) and where `RENDITIONS_BASE_URL` is empty, as in CI; on AWS, and locally with the fetched `.env`, they are in S3 behind CloudFront, see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
 - **Auth providers**: GitHub + Google OAuth.
 - **Realtime**: `lorawan_messages` and `lorawan_parsed_messages` in the `supabase_realtime` publication (ww-backend migration `20260711043000`), for the website's Realtime page.
