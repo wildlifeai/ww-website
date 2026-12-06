@@ -83,7 +83,7 @@ async def lifespan(app: FastAPI):
     # recover_stuck_jobs failed EVERY 'processing' job at startup, wrong now that jobs run in
     # other processes, the cpu function or the REANNZ batch, across API restarts.)
     from app.domain import camera_alert_emails
-    from app.jobs import grouping_fill_in
+    from app.jobs import gps_rewrite, grouping_fill_in
     from app.jobs.label_checks import maybe_queue_nightly
     from app.jobs.store import reap_stale_jobs
 
@@ -94,6 +94,7 @@ async def lifespan(app: FastAPI):
                 await maybe_queue_nightly()
                 await grouping_fill_in.maybe_queue_nightly()
                 await camera_alert_emails.send_due()
+                await gps_rewrite.maybe_queue()
             except Exception as e:  # never let the loop die
                 logger.warning("reaper_iteration_failed", error=str(e))
             await asyncio.sleep(15 * 60)
