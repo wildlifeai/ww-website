@@ -8,7 +8,7 @@ Validated at startup — the app refuses to boot if required vars are missing.
 
 from typing import Literal, Optional
 
-from pydantic import AliasChoices, Field
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 from app.aws_params import load_parameters_into_environ
@@ -250,9 +250,6 @@ class Settings(BaseSettings):
     # ── Uploads ──────────────────────────────────────────────────────
     UPLOAD_MAX_FILE_SIZE_MB: int = Field(
         50,
-        # GOOGLE_DRIVE_MAX_FILE_SIZE_MB is its old name, read until /ww/<env>/ holds the new one:
-        # remove in #564's Docs step.
-        validation_alias=AliasChoices("UPLOAD_MAX_FILE_SIZE_MB", "GOOGLE_DRIVE_MAX_FILE_SIZE_MB"),
         description="Largest photo in MB an upload stores; a larger one is left out of the archive",
     )
     MAX_UPLOAD_IMAGES_PER_REQUEST: int = Field(

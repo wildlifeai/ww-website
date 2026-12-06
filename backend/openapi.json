@@ -471,12 +471,6 @@
             "default": true,
             "title": "Run Ai",
             "type": "boolean"
-          },
-          "upload_to_drive": {
-            "default": false,
-            "deprecated": true,
-            "title": "Upload To Drive",
-            "type": "boolean"
           }
         },
         "title": "Body_parse_exif_api_exif_parse_post",
@@ -3762,7 +3756,7 @@
     },
     "/api/exif/parse": {
       "post": {
-        "description": "Parse EXIF metadata from one or more uploaded JPEG files.\n\nOptionally uploads images to Supabase Storage and enqueues the\nasync job that archives the originals to S3 (when ``S3_BUCKET`` is set).\n\nForm fields\n-----------\nfiles : List[UploadFile]\n    JPEG image files to analyse.\npaths : List[str], optional\n    Relative paths from folder upload (e.g. ``MEDIA/655BC4E5/IMAGES.000/file.JPG``).\n    Used to extract deployment IDs from the SD card folder hierarchy.\nproject_id : str, optional\n    User-selected project ID the photos belong to.\ndeployment_id : str, optional\n    User-selected deployment ID the photos belong to.\narchive : bool, optional\n    Whether to store the photos: enqueue the upload job, which archives the originals\n    (default ``False``). ``upload_to_drive`` is its old name, accepted for one release.\nrun_ai : bool, optional\n    Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).\n    ``False`` uploads/archives only \u2014 no SpeciesNet/embedding.",
+        "description": "Parse EXIF metadata from one or more uploaded JPEG files.\n\nOptionally uploads images to Supabase Storage and enqueues the\nasync job that archives the originals to S3 (when ``S3_BUCKET`` is set).\n\nForm fields\n-----------\nfiles : List[UploadFile]\n    JPEG image files to analyse.\npaths : List[str], optional\n    Relative paths from folder upload (e.g. ``MEDIA/655BC4E5/IMAGES.000/file.JPG``).\n    Used to extract deployment IDs from the SD card folder hierarchy.\nproject_id : str, optional\n    User-selected project ID the photos belong to.\ndeployment_id : str, optional\n    User-selected deployment ID the photos belong to.\narchive : bool, optional\n    Whether to store the photos: enqueue the upload job, which archives the originals\n    (default ``False``).\nrun_ai : bool, optional\n    Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).\n    ``False`` uploads/archives only, no SpeciesNet/embedding.",
         "operationId": "parse_exif_api_exif_parse_post",
         "parameters": [
           {

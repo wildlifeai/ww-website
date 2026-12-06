@@ -112,16 +112,16 @@ def test_parse_endpoint_drops_test_photos_and_counts_them(client, upload_job):
     assert upload_job["test_photos_skipped"] == 2
 
 
-def test_parse_endpoint_still_takes_the_old_name_of_archive(client, upload_job):
-    """A page on the previous release sends upload_to_drive (remove in #564's Docs step)."""
+def test_parse_endpoint_no_longer_takes_the_old_name_of_archive(client, upload_job):
+    """upload_to_drive was accepted for one release after #664 (#564): alone, it stores nothing."""
     resp = client.post(
         "/api/exif/parse",
         files=[("files", ("A0000040.JPG", _jpeg(), "image/jpeg"))],
         data={"paths": ["MEDIA/7785FABB/IMAGES.000/A0000040.JPG"], "upload_to_drive": "true"},
     )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["data"]["upload_job"]["job_id"] == "job-1"
-    assert upload_job["folder_prefixes"] == ["7785fabb"]
+    assert resp.json()["data"]["upload_job"] == {"enabled": False, "reason": "not_requested"}
+    assert upload_job == {}
 
 
 def test_parse_endpoint_without_archive_stores_nothing(client, upload_job):
