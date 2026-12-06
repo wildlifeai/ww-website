@@ -120,7 +120,7 @@ From [approach-b.md](approach-b.md), section 4, in approach A's order as the rev
 | 5 | `ww-prod`; the Azure prod API gets the `s3://` read path (in `dev`, live with the release), `S3_BUCKET` and a read-only key | Done 2026-11-29: the account, `ww-shared` and stack `ww-prod` ([checklist](#production-checklist-steps-5-and-6)). Azure's S3 read access is not set up; it matters only for a rollback that must serve photos uploaded on AWS | delete the stack |
 | 6 | Production window, with ww-backend's promotion and the website's release (Victor, 2026-11-28) | Done 2026-11-29, 20:45 to 22:42, brought forward that day from mid-December without step 4's two measuring weeks ([record](#production-checklist-steps-5-and-6)) | none since 2026-12-06, when `WW-AE` was deleted |
 | 7 | Drive archive copy | Done on production 2026-12-04 ([record](#step-7-the-drive-archive-copy)); dev had no `gdrive://` originals | none: the job went with the Drive read path ([#586](https://github.com/wildlifeai/ww-website/issues/586)); the Drive files and the records are kept |
-| 8 | Teardown of `WW-AE` and the Azure, Redis, ARQ, KEDA and Drive code | `WW-AE` deleted 2026-12-06 (Victor), a week early and without a look at the upload buffer's 65 files ([what is left](../../resources/cloud-infrastructure.md#azure)); the code goes in [#564](https://github.com/wildlifeai/ww-website/issues/564) | none |
+| 8 | Teardown of `WW-AE` and the Azure, Redis, ARQ, KEDA and Drive code | `WW-AE` deleted 2026-12-06 (Victor), a week early and without a look at the upload buffer's 65 files ([what is left](../../resources/cloud-infrastructure.md#azure)); the code went in [#564](https://github.com/wildlifeai/ww-website/issues/564)'s pull requests, the last on 2026-12-07 | none |
 
 ## Production checklist (steps 5 and 6)
 
@@ -159,7 +159,7 @@ After the window:
 - Deploys through `deploy-aws.yml`: dev's first run on 2026-11-29, production's, run [46501760332](https://github.com/wildlifeai/ww-website/actions/runs/46501760332) from `main`, on 2026-12-01 ([#468](https://github.com/wildlifeai/ww-website/issues/468)).
 - Staging's backups ([ww-backend#348](https://github.com/wildlifeai/ww-backend/issues/348)), started 2026-11-29; until they are set up the nightly `backup_staging.yml` run fails at its first step. The per-organisation LoRaWAN ingest tokens.
 - Project leads hear that AI results now come "usually within 19 hours": the cluster runs at 12:00 and 17:00.
-- Step 8: `WW-AE` deleted and the pooler password rotated, both on 2026-12-06; the code removal is in [#564](https://github.com/wildlifeai/ww-website/issues/564).
+- Step 8: `WW-AE` deleted and the pooler password rotated, both on 2026-12-06; the code removal ([#564](https://github.com/wildlifeai/ww-website/issues/564)) ended on 2026-12-07, when stored jobs' old archive phase and folder event stopped being read.
 - REANNZ approved Wildlife Watcher's project, `wildlife04955`, on 2026-11-30: the scripts and docs name it, and the cluster's files and scrontab entries move to it ([#469](https://github.com/wildlifeai/ww-website/issues/469)).
 
 ## Step 7, the Drive archive copy
