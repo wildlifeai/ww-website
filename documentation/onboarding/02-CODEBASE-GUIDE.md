@@ -145,7 +145,8 @@ label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp`
 `worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), and
 `lambda_events` (`/events`, mounted only under `WW_LAMBDA_ROLE`).
 
-**Key domain modules**: `exif`, `photo_preprocessing`, `pipeline` (SpeciesNet steps),
+**Key domain modules**: `exif`, `exif_gps` (a deployment's point into a photo's EXIF GPS, #582), `photo_preprocessing`,
+`pipeline` (SpeciesNet steps),
 `wildlife_brain` + `embedding_lifecycle` (the DINOv3 "Brain"),
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
 `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,

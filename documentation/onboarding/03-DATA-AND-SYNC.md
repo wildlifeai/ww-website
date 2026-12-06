@@ -320,6 +320,10 @@ POST /api/exif/parse  → parse EXIF, drop WW500 test photos (domain/exif.py is_
                         (OBJECT_STORE_BACKEND), enqueue upload_images_job
 upload_images_job:
   DOWNLOAD → PREPROCESS (name each photo by its capture time)
+  → GPS              for a project with record_gps_in_images on and a deployment with coordinates,
+                      the deployment's point (and altitude, when set) into each photo whose EXIF GPS
+                      is missing, 0,0 or more than 1 m away (domain/exif_gps.py, #582); only the GPS
+                      bytes change, and media.exif_metadata keeps the camera's values
   → ARCHIVE          the archive (object_store.archive_service): S3 under originals/, a key that
                       already exists is skipped
   → REGISTER MEDIA   insert `media` rows (file_path = s3://..., file_hash) so images
@@ -347,7 +351,8 @@ upload_images_job:
 **Idempotency guards** (so re-uploads / partial uploads are safe):
 - **Guard 1, media dedup + self-heal:** an original's S3 key is its content hash
   (`archive_names.compute_file_hash`, with the deployment id), so a key that already exists is
-  skipped. Media registration then dedups by `media.file_hash` **or** archived path (no duplicate
+  skipped. The hash is of the photo as the camera wrote it, before the GPS step, so a photo keeps
+  one key and one `media.file_hash` whatever its GPS. Media registration then dedups by `media.file_hash` **or** archived path (no duplicate
   rows), and **back-fills a `media` row for any image that's in the archive but has no DB row
   yet**, so re-uploading recovers stranded images.
 - **Guard 2, annotate only un-annotated media:** the auto-trigger runs `only_unannotated=true`, so

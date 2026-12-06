@@ -317,6 +317,16 @@ reader passes the row, a crop its photo's row.
 
 ---
 
+## An original's key hashes the camera's bytes, not the archived ones
+
+For a project with `record_gps_in_images` on, the upload writes the deployment's point into a
+photo's EXIF GPS before archiving it (`domain/exif_gps.py`, #582), but the S3 key and
+`media.file_hash` stay `compute_file_hash` of the photo as the camera wrote it, so a re-upload
+of the same card lands on the same key. The object in S3 then does not hash to its key: never
+check an original's bytes against its `file_hash`. `media.exif_metadata` keeps the camera's GPS.
+
+---
+
 ## A presigned S3 URL dies with the Lambda role that signed it
 
 On Lambda the S3 client signs with the function role's temporary credentials, and a presigned
