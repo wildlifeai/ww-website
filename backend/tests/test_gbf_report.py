@@ -93,6 +93,19 @@ def human(name, reviewer, taxon_id=None, observation_type="animal"):
     }
 
 
+def inat(name, taxon_id=None):
+    """A photo's iNaturalist community identification (#123), as the sync writes it."""
+    return {
+        "id": f"o{next(_ids)}",
+        "observation_type": "animal",
+        "scientific_name": name,
+        "taxon_id": taxon_id,
+        "source_type": "inaturalist",
+        "review_status": "unreviewed",
+        "classification_method": None,
+    }
+
+
 def photo(deployment, ts, *obs):
     return {"id": f"m{next(_ids)}", "deployment_id": deployment, "timestamp": ts, "observations": list(obs)}
 
@@ -179,6 +192,21 @@ def test_a_persons_verdict_wins_and_names_fall_back_to_the_scientific_name():
     )
     assert species(r["target_4"], "Apteryx mantelli")["detections"] == 1
     assert species(r["target_6"], "Rattus rattus")["detections"] == 1
+
+
+def test_an_inaturalist_identification_counts_as_no_row():
+    """ww-backend#435: gbf_report_counts reads no source_type='inaturalist' row, so neither does the reference."""
+    with_inat = [
+        # Written first, so a verdict that read it would make this photo a kiwi.
+        photo(D1, "2026-01-02T10:00:00+00:00", inat("Apteryx mantelli", "t-kiwi"), ai("Rattus rattus", "t-rat")),
+        photo(D2, "2026-01-03T10:00:00+00:00", inat("Apteryx mantelli", "t-kiwi")),
+    ]
+    without = [{**m, "observations": [o for o in m["observations"] if o["source_type"] != "inaturalist"]} for m in with_inat]
+    rows = {"deployments": DEPLOYMENTS, "earlier_media": [], "taxa": TAXA, "first": FIRST, "last": LAST}
+    assert gbf_reference.counts(media=with_inat, **rows) == gbf_reference.counts(media=without, **rows)
+    r = report(with_inat)
+    assert species(r["target_6"], "Rattus rattus")["detections"] == 1
+    assert all(s["scientific_name"] != "Apteryx mantelli" for s in r["target_4"]["species"])
 
 
 def test_a_threatened_invasive_species_counts_under_both_targets():

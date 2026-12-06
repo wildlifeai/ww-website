@@ -3,7 +3,7 @@
 """An in-memory stand-in for the PostgREST calls the public API makes, for scoping tests.
 
 It evaluates ``select`` with embeds (``name!inner(...)``, nested), filters on the table or on
-an embed (``projects.organisation_id``), ``or_`` and ``not_`` on the table, ``order`` (also
+an embed (``projects.organisation_id``), ``or_`` on the table or (``reference_table``) on an embed, ``not_`` on the table, ``order`` (also
 ``foreign_table``), ``range``, ``limit`` and ``count="exact"``, as PostgREST does for these
 cases: a filter on an embed trims that embed, and drops the parent row only when the embed is
 ``!inner``. Two timestamps with a zone compare as instants, as ``timestamptz`` does. ``update``
@@ -21,8 +21,8 @@ and observation provenance columns 25 Oct 2026; ``embedding_runs``, observation_
 annotation_runs 22 Nov 2026; deployment_moves 26 Nov 2026; media file_name, file_mediatype
 and uploaded_by 27 Nov 2026; the observation columns the pipeline steps write and media file_hash
 1 Dec 2026; projects is_archived and is_active, deployments latitude and longitude 5 Dec 2026;
-annotation_runs gpu_seconds 6 Dec 2026).
-``like`` takes ``%`` and ``_``.
+annotation_runs gpu_seconds 6 Dec 2026; inat_observations and inat_observation_media 6 Dec 2026).
+``like`` and ``ilike`` take ``%`` and ``_``.
 """
 
 from __future__ import annotations
@@ -206,6 +206,27 @@ COLUMNS = {
     },
     "api_keys": {"id", "organisation_id", "name", "key_hash", "key_prefix", "scopes", "expires_at", "last_used_at", "revoked_at", "created_at"},
     "api_jobs": {"id", "status", "job_data", "created_at", "updated_at"},
+    # 51_inat_observations.sql and 52_inat_observation_media.sql, 6 Dec 2026 (#123).
+    "inat_observations": {
+        "id",
+        "deployment_id",
+        "observation_event_id",
+        "user_id",
+        "inat_observation_id",
+        "inat_uuid",
+        "inat_uri",
+        "species_guess",
+        "geoprivacy",
+        "sync_status",
+        "quality_grade",
+        "community_taxon",
+        "community_taxon_id",
+        "error_message",
+        "last_synced_at",
+        "created_at",
+        "updated_at",
+    },
+    "inat_observation_media": {"id", "inat_observation_id", "media_id", "inat_photo_id", "original_filename", "created_at"},
     "user_roles": {"id", "user_id", "role", "scope_type", "scope_id", "expires_at", "is_active", "deleted_at", "created_at"},
 }
 
@@ -269,6 +290,8 @@ class Query:
         self.count = False
         self.filters: list[tuple[str, str, Any]] = []
         self.logic: list[Any] = []
+        # ``or_`` bodies on an embed, by the embed's name: they trim it as a filter on it does.
+        self.embed_logic: dict[str, list[str]] = {}
         self.orders: dict[str, list[tuple[str, bool, Optional[bool]]]] = {}
         self.offset, self.limit_n = 0, None
         self.mode, self.payload = "select", None
@@ -333,9 +356,16 @@ class Query:
     def like(self, path, pattern):
         return self._filter(path, "like", pattern)
 
-    def or_(self, filters: str):
-        """``a.lt.1,and(b.eq.2,c.lt.3)``: PostgREST's logic tree, on the table's own columns."""
-        self.logic.append(_logic(self.table, "or", filters))
+    def ilike(self, path, pattern):
+        return self._filter(path, "ilike", pattern)
+
+    def or_(self, filters: str, reference_table: Optional[str] = None):
+        """``a.lt.1,and(b.eq.2,c.lt.3)``: PostgREST's logic tree, on the table's own columns, or
+        with ``reference_table`` on that embed's."""
+        if reference_table:
+            self.embed_logic.setdefault(reference_table, []).append(filters)
+        else:
+            self.logic.append(_logic(self.table, "or", filters))
         return self
 
     def order(self, column, *, desc=False, nullsfirst=None, foreign_table=None):
@@ -381,6 +411,8 @@ class Query:
                 if child.get(remote) != row.get(local) or row.get(local) is None:
                     continue
                 if not all(_test(child, child_table, c, op, v) for c, op, v in self._filters_at(sub_prefix)):
+                    continue
+                if not all(_logic(child_table, "or", body)(child) for body in self.embed_logic.get(sub_prefix[:-1], [])):
                     continue
                 built = self._materialize(child_table, child, sub, sub_prefix)
                 if built is not None:
@@ -511,8 +543,9 @@ def _test(row: dict, table: str, column: str, op: str, value: Any) -> bool:
         return actual in value
     if actual is None:
         return False
-    if op == "like":  # SQL LIKE: % any run of characters, _ one character
-        return re.fullmatch("".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in value), str(actual), re.S) is not None
+    if op in ("like", "ilike"):  # SQL LIKE: % any run of characters, _ one character; ILIKE ignores case
+        pattern = "".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in value)
+        return re.fullmatch(pattern, str(actual), re.S | (re.I if op == "ilike" else 0)) is not None
     actual, value = _instants(actual, value)
     if op in ("eq", "neq"):  # NULL is neither equal nor unequal, so neq drops it too (above)
         same = actual == value if isinstance(actual, datetime) else str(actual) == str(value)

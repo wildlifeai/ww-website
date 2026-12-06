@@ -262,6 +262,18 @@ step directly, or two runs pick the same photos again (#284).
 
 ---
 
+## A photo's iNaturalist row is in `observations` but is never a label
+
+The iNaturalist sync writes a photo's research-grade community ID as one `observations` row,
+`source_type='inaturalist'` (#123, ww-backend#435), and ww-backend counts it nowhere. A new
+reader of a photo's rows goes through `photoVerdict` / `photo_verdict`, reads the grid's records
+(`asMediaRecords` moves the row to `inat_identification`), or skips the row itself
+(`isInatRow`, `is_inaturalist_row`). In a PostgREST filter that is
+`or=(source_type.is.null,source_type.neq.inaturalist)`: `neq` alone also drops rows with no
+`source_type`.
+
+---
+
 ## `consensus_approved` means human truth
 
 `HUMAN_VERDICT_STATES` (`domain/pipeline.py`) and the frontend's `HUMAN_REVIEWED_STATES` read

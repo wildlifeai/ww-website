@@ -126,6 +126,18 @@ class TestAssignSamples:
         assert summary.edge_only_ignored == 1
         assert summary.skipped_unlabelled == 1
 
+    def test_an_inaturalist_identification_is_never_a_sample(self):
+        """#123: the community ID is shown apart and never a verdict, so a photo with only that
+        row is unlabelled and one beside an AI row trains on the AI row."""
+        inat = {"source_type": "inaturalist"}
+        rows = [
+            _media("m1", [{**_obs("o-inat", "Rattus rattus"), **inat}]),
+            _media("m2", [{**_obs("o-inat2", "Rattus rattus"), **inat}, _obs("o-cloud", "Felis catus")]),
+        ]
+        samples, summary = assign_samples(rows, [RAT], include_background=True, background_label="")
+        assert [(s.sample_id, s.label) for s in samples] == [("o-cloud", "not rat")]
+        assert (summary.skipped_unlabelled, summary.edge_only_ignored) == (1, 0)
+
     def test_custom_background_label_is_sanitised(self):
         rows = [_media("m1", [_obs("o1", None, otype="blank")])]
         _, summary = assign_samples(rows, [RAT], include_background=True, background_label="  Nothing Here! ")
