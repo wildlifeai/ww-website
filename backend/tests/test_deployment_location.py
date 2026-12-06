@@ -1,7 +1,8 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Editing a deployment's location (ww-website#288): the write runs as the caller, a 0-row update
-is a refusal, and the time zone follows the new coordinates."""
+"""Editing a deployment's location (ww-website#288, #582): the write runs as the caller through
+set_deployment_location, or a table UPDATE where the database lacks it (a 0-row update is a
+refusal), and the time zone follows the new coordinates."""
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -17,9 +18,21 @@ class _Result:
         self.data = data
 
 
-def _user_client(updated_rows, visible_rows=()):
-    """A user client whose UPDATE answers ``updated_rows`` and whose SELECT answers ``visible_rows``."""
+# What PostgREST raises for a function the database does not have (before ww-backend#416).
+MISSING = APIError({"code": "PGRST202", "message": "Could not find the function public.set_deployment_location"})
+
+
+def _user_client(updated_rows, visible_rows=(), rpc=MISSING):
+    """A user client whose UPDATE answers ``updated_rows`` and whose SELECT answers ``visible_rows``.
+
+    ``rpc`` is what ``set_deployment_location`` answers: its jsonb, or an exception it raises. By
+    default the function is missing, so the table UPDATE runs.
+    """
     client = MagicMock()
+    if isinstance(rpc, Exception):
+        client.rpc.return_value.execute.side_effect = rpc
+    else:
+        client.rpc.return_value.execute.return_value = _Result(rpc)
     update_chain, select_chain = MagicMock(), MagicMock()
     for chain, rows in ((update_chain, updated_rows), (select_chain, list(visible_rows))):
         chain.eq.return_value = chain
@@ -75,6 +88,107 @@ def test_apply_zero_rows_on_an_unseen_deployment_is_not_found():
     assert apply_location_update(client, DEP_ID, {"location_name": "x"}) == ("not_found", None)
 
 
+def _corrected(**changes):
+    """What set_deployment_location returns for DEP_ID."""
+    return {
+        "deployment_id": DEP_ID,
+        "location_name": "Ridge track",
+        "location_description": None,
+        "latitude": -41.2,
+        "longitude": 174.7,
+        "altitude": 120.0,
+        "accuracy": None,
+        "timezone": "Pacific/Auckland",
+        "location_changed_by": "user-1",
+        "location_changed_at": "2026-12-06T10:00:00+00:00",
+        "applied": True,
+        **changes,
+    }
+
+
+UPDATE = {
+    "location_name": "Ridge track",
+    "location_description": None,
+    "latitude": -41.2,
+    "longitude": 174.7,
+    "altitude": 120.0,
+    "accuracy": None,
+    "timezone": "Pacific/Auckland",
+}
+
+
+def test_correct_calls_the_function_with_every_column_as_given():
+    from app.domain.deployment_location import CORRECTION_FUNCTION, correct_location
+
+    client, table = _user_client([], rpc=_corrected())
+    result = correct_location(client, DEP_ID, UPDATE)
+    name, params = client.rpc.call_args.args
+    assert name == CORRECTION_FUNCTION
+    # Unchanged columns go through as they were sent, blanks as null; no p_changed_at, so the server's now.
+    assert params == {
+        "p_deployment_id": DEP_ID,
+        "p_location_name": "Ridge track",
+        "p_location_description": None,
+        "p_latitude": -41.2,
+        "p_longitude": 174.7,
+        "p_altitude": 120.0,
+        "p_accuracy": None,
+        "p_timezone": "Pacific/Auckland",
+    }
+    assert result.outcome == "updated" and result.members
+    assert result.row["id"] == DEP_ID and result.row["timezone"] == "Pacific/Auckland"
+    assert result.row["location_changed_by"] == "user-1" and result.row["applied"] is True
+    table.update.assert_not_called()
+
+
+def test_correct_reports_a_later_correction_that_stands():
+    from app.domain.deployment_location import correct_location
+
+    newer = _corrected(applied=False, latitude=-41.3, location_changed_by="app-user", location_changed_at="2026-12-06T11:00:00+00:00")
+    client, _ = _user_client([], rpc=newer)
+    result = correct_location(client, DEP_ID, UPDATE)
+    assert result.outcome == "updated"
+    assert result.row["applied"] is False and result.row["latitude"] == -41.3 and result.row["location_changed_by"] == "app-user"
+
+
+@pytest.mark.parametrize(("code", "outcome"), [("42501", "forbidden"), ("P0002", "not_found"), ("22004", "not_found")])
+def test_correct_maps_the_function_refusals(code, outcome):
+    from app.domain.deployment_location import correct_location
+
+    client, table = _user_client([], rpc=APIError({"code": code, "message": "no"}))
+    result = correct_location(client, DEP_ID, UPDATE)
+    assert (result.outcome, result.row, result.members) == (outcome, None, True)
+    table.update.assert_not_called()
+
+
+def test_correct_falls_back_to_the_update_where_the_function_is_missing():
+    from app.domain.deployment_location import correct_location
+
+    stored = {"id": DEP_ID, "location_name": "Ridge track", "timezone": "Pacific/Auckland"}
+    client, table = _user_client([stored])
+    result = correct_location(client, DEP_ID, UPDATE)
+    assert result.outcome == "updated" and not result.members
+    assert result.row["location_name"] == "Ridge track" and result.row["applied"] is True
+    assert result.row["location_changed_at"] is None
+    table.update.assert_called_once_with(UPDATE)
+
+
+def test_correct_fallback_refusal_names_the_creator_rule():
+    from app.domain.deployment_location import correct_location
+
+    client, _ = _user_client([], visible_rows=[{"id": DEP_ID}])
+    result = correct_location(client, DEP_ID, UPDATE)
+    assert (result.outcome, result.members) == ("forbidden", False)
+
+
+def test_correct_raises_any_other_error():
+    from app.domain.deployment_location import correct_location
+
+    client, _ = _user_client([], rpc=APIError({"code": "23514", "message": "violates check"}))
+    with pytest.raises(APIError):
+        correct_location(client, DEP_ID, UPDATE)
+
+
 # ── PATCH /api/deployments/{id}/location ─────────────────────────────────────
 
 
@@ -111,6 +225,40 @@ def test_patch_writes_as_the_user_and_returns_the_row(api):
     assert set(sent) == {"location_name", "location_description", "latitude", "longitude", "altitude", "accuracy", "timezone"}
 
 
+def test_patch_corrects_through_the_function_as_any_member(api):
+    client, holder = api
+    holder["client"], table = _user_client([], rpc=_corrected())
+    res = client.patch(f"/api/deployments/{DEP_ID}/location", json=BODY)
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["id"] == DEP_ID and data["location_changed_at"] == "2026-12-06T10:00:00+00:00" and data["applied"] is True
+    params = holder["client"].rpc.call_args.args[1]
+    assert params["p_location_name"] == "Ridge track" and params["p_location_description"] is None
+    assert params["p_timezone"] == "Pacific/Auckland"
+    table.update.assert_not_called()
+
+
+def test_patch_refused_by_the_function_is_403_naming_members(api):
+    client, holder = api
+    holder["client"], _ = _user_client([], rpc=APIError({"code": "42501", "message": "Permission denied"}))
+    res = client.patch(f"/api/deployments/{DEP_ID}/location", json=BODY)
+    assert res.status_code == 403
+    assert "members" in res.json()["detail"]
+
+
+def test_patch_missing_deployment_from_the_function_is_404(api):
+    client, holder = api
+    holder["client"], _ = _user_client([], rpc=APIError({"code": "P0002", "message": "Deployment not found"}))
+    assert client.patch(f"/api/deployments/{DEP_ID}/location", json=BODY).status_code == 404
+
+
+@pytest.mark.parametrize("code", ["23502", "23514"])
+def test_patch_function_constraint_violation_is_422(api, code):
+    client, holder = api
+    holder["client"], _ = _user_client([], rpc=APIError({"code": code, "message": "violates constraint"}))
+    assert client.patch(f"/api/deployments/{DEP_ID}/location", json=BODY).status_code == 422
+
+
 def test_patch_refused_by_rls_is_403(api):
     client, holder = api
     holder["client"], _ = _user_client([], visible_rows=[{"id": DEP_ID}])
@@ -130,6 +278,7 @@ def test_patch_bad_id_is_404(api):
     holder["client"], table = _user_client([])
     assert client.patch("/api/deployments/not-a-uuid/location", json=BODY).status_code == 404
     table.update.assert_not_called()
+    holder["client"].rpc.assert_not_called()
 
 
 def test_patch_check_violation_is_422(api):

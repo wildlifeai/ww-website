@@ -116,6 +116,12 @@ full-screen modal (see [05-ANNOTATION-WORKFLOW](./05-ANNOTATION-WORKFLOW.md)). `
 **Fallback**: any unmatched path renders `FourZeroFourPage` (404) — the wildcard `*` route at the
 end of `App.tsx`. Client-side only: the Cloudflare Pages SPA fallback still serves HTTP 200.
 
+**Edit location** (`components/data/EditLocationDialog.tsx`, #582) opens from `/insights` (the
+Deployments **Actions**, and the map's list without GPS) and from a camera picked on `/field`, for
+any member of the deployment's project outside the demo: a pin map (`LocationPinMap`, loaded
+lazily), a warning beyond 500 m, "Back to the phone's fix" from `location_data`, and who changed
+it last. The save is `PATCH /api/deployments/{id}/location` (`lib/deploymentLocation.ts`).
+
 ## Backend (`backend/app/`)
 
 Layered so HTTP concerns never leak into business logic:
