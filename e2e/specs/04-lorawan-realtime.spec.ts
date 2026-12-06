@@ -17,6 +17,8 @@ import { login, HAS_CREDS } from '../helpers/session'
  * must show how many photos the AI model checked beside its detections, on the Messages tab and in
  * the Cameras table's Analyses 48h and Detections 48h (ww-backend's trigger, #415; #579). The
  * first message's counts have nothing to compare with, so it stays a plain Check-in.
+ * Picking the camera also shows its last 7 days (#580): the history counts each message as it
+ * arrives, and keeps its counts when switched to 30 days.
  * Picking the camera opens its check-in period panel for the run's user (tui@ww.org, a ww_admin,
  * by default). A settings request inserted as the service role, as lorawan-downlink records one,
  * must show there live while it waits, and again once it is answered (#521). No downlink reaches
@@ -153,6 +155,9 @@ test.describe('LoRaWAN realtime telemetry', () => {
       await camera.click()
       const panel = page.locator('.card').filter({ hasText: 'Check-in period:' })
       await expect(panel, 'picking the camera did not open its check-in period panel').toBeVisible({ timeout: 15_000 })
+      // Its history: the one message so far, nothing counted yet.
+      const history = page.getByRole('region', { name: /, last 7 days$/ })
+      await expect(history, 'picking the camera did not show its last 7 days').toContainText('1 message · 0 analyses', { timeout: 15_000 })
 
       // The same message is on the Messages tab, as a check-in with its volts and SD free.
       await page.getByRole('tab', { name: 'Messages' }).click()
@@ -223,6 +228,12 @@ test.describe('LoRaWAN realtime telemetry', () => {
       const cell = (label: string) => camera.getByRole('cell').nth(headers.findIndex(h => h.includes(label)))
       await expect(cell('Analyses 48h'), 'Analyses 48h did not count the check-in live').toHaveText(String(ANALYSES), { timeout: 30_000 })
       await expect(cell('Detections 48h')).toHaveText(String(DETECTIONS))
+      // The history read the two later messages live, and keeps the counts over 30 days.
+      await expect(history, 'the history did not count the later messages live')
+        .toContainText(`3 messages · ${ANALYSES} analyses · ${DETECTIONS} detections`, { timeout: 30_000 })
+      await history.getByRole('button', { name: '30 days' }).click()
+      const month = page.getByRole('region', { name: /, last 30 days$/ })
+      await expect(month).toContainText(`3 messages · ${ANALYSES} analyses · ${DETECTIONS} detections`, { timeout: 15_000 })
 
       // A settings request, as lorawan-downlink records one: waiting, then answered, both live.
       await sb.from('lorawan_downlinks').delete().eq('deployment_id', DEPLOYMENT_ID).is('requested_by', null)

@@ -9,7 +9,8 @@
 // and analyses from the cameras' own LoRaWAN counts (lib/realtimeReads.ts); each camera's state is
 // lib/cameraState.ts. The Messages tab is lib/lorawanFeed.ts, live updates hooks/useFieldLive.ts.
 // A project admin who picks an open camera can read or change its check-in period over LoRaWAN
-// (components/data/CheckInPanel.tsx, #521). Photos stay on the camera's SD card while it is out.
+// (components/data/CheckInPanel.tsx, #521). Any role that picks a camera sees its last 7 or 30
+// days (components/data/CameraHistory.tsx, #580). Photos stay on the camera's SD card while it is out.
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -33,6 +34,7 @@ import { DataTable, type Column } from '../components/ui/DataTable'
 import { DeploymentMap } from '../components/data/DeploymentMap'
 import { LorawanMessages } from '../components/data/LorawanMessages'
 import { CheckInPanel } from '../components/data/CheckInPanel'
+import { CameraHistory } from '../components/data/CameraHistory'
 import { EditLocationButton } from '../components/data/EditLocationDialog'
 import { NoProjectSelected } from '../components/common/NoProjectSelected'
 
@@ -320,6 +322,16 @@ export function FieldPage() {
               deploymentId={settable.id}
               name={cameraName(settable)}
               pingMinutes={settable.lorawan_ping_minutes}
+            />
+          )}
+          {pickedCamera && (
+            <CameraHistory
+              key={pickedCamera.id}
+              deploymentId={pickedCamera.id}
+              name={cameraName(pickedCamera)}
+              pingMinutes={pickedCamera.lorawan_ping_minutes}
+              deploymentStart={pickedCamera.deployment_start}
+              deploymentEnd={pickedCamera.deployment_end}
             />
           )}
 

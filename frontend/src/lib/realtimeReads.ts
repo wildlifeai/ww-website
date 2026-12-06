@@ -91,6 +91,9 @@ export const realtimeKeys = {
   feed: (ids: string[]) => ['realtime', 'feed', ids] as const,
   /** A picked camera's settings request and check-in period (lib/lorawanDownlinks.ts). */
   checkIn: (deploymentId: string) => ['realtime', 'check-in', deploymentId] as const,
+  /** A picked camera's last 7 or 30 days (lib/cameraHistory.ts); without `days`, both. */
+  history: (deploymentId: string, days?: number) =>
+    (days == null ? ['realtime', 'history', deploymentId] : ['realtime', 'history', deploymentId, days]) as readonly unknown[],
 }
 
 type DeploymentRow = Omit<FieldDeployment, 'project_name' | 'device_name' | 'no_dev_eui' | 'ble_firmware' | 'himax_firmware'> & {

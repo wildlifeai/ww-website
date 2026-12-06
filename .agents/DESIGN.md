@@ -171,7 +171,10 @@ site rendered in the system fallback.
   inside.
 - **Icons**: lucide-react, sized to the text they accompany.
 - **Maps & charts**: Leaflet for deployment locations, Vega-Lite for insight
-  charts. Charts inherit the green-first palette.
+  charts. Charts inherit the green-first palette. A small chart on a page that
+  does not load Vega otherwise, such as the Realtime page's camera history
+  (`components/data/CameraHistory.tsx`), is plain SVG in the CSS variables,
+  with a `<title>` on each mark for its hover.
 
 ## Imagery
 
