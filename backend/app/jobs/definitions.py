@@ -263,11 +263,16 @@ async def train_species_brain_job(job_id: str, user_id: str, model_id: str | Non
             path = f"temp/training/{job_id}/{label_slug(req.model_name)}-dataset.zip"
             if not await upload_to_storage("firmware", path, zip_bytes, "application/zip"):
                 raise TrainingError("Could not store the dataset ZIP")
+            # The page downloads from result_url, so a bare storage path would be a dead link:
+            # without a signed URL the job fails and says so, as the SD card package does.
             try:
                 signed = client.storage.from_("firmware").create_signed_url(path, expires_in=3600)
-                result_url = signed.get("signedURL", "") or path
-            except Exception:
-                result_url = path
+                result_url = (signed or {}).get("signedURL", "")
+            except Exception as exc:
+                logger.warning("training_dataset_link_not_signed", job_id=job_id, error=str(exc))
+                result_url = ""
+            if not result_url:
+                raise TrainingError("The dataset ZIP was built, but no download link could be made. Run the export again.")
             await update_job(
                 job_id,
                 status=JobStatus.COMPLETED,
