@@ -394,7 +394,7 @@ def leasing(monkeypatch, s3_folders):
     s3_folders[DEP] = {"p"}
     media = [
         {"id": "m-s3", "deployment_id": DEP, "file_path": f"s3://ww-test-media/originals/p/{DEP}/h.jpg"},
-        {"id": "m-drive", "deployment_id": DEP, "file_path": "gdrive://abc"},
+        {"id": "m-drive", "deployment_id": DEP, "file_path": "s3://ww-test-media/abc"},
     ]
     monkeypatch.setattr("app.domain.pipeline.fetch_pipeline_media", lambda svc, dep, steps, **kw: media)
     monkeypatch.setattr(batch_lease, "create_service_client", lambda: MagicMock())
@@ -524,7 +524,7 @@ def queue(leasing, monkeypatch):
 
     def media(svc, dep, steps, **kw):
         read.append(dep)
-        return [{"id": f"{dep}-{i}", "deployment_id": dep, "file_path": "gdrive://x"} for i in range(to_analyse[dep])]
+        return [{"id": f"{dep}-{i}", "deployment_id": dep, "file_path": "s3://ww-test-media/x"} for i in range(to_analyse[dep])]
 
     async def crops(dep):
         read.append(dep)
@@ -936,20 +936,22 @@ def _burst_media() -> list[dict]:
         for b, size in enumerate(sizes):
             for f in range(size):
                 ts = (start + timedelta(seconds=t + 3 * f)).isoformat()
-                rows.append({"id": f"{folder}{b:02d}-{f}", "deployment_id": DEP, "file_path": f"gdrive://{folder}/{b}-{f}.jpg", "timestamp": ts})
+                rows.append(
+                    {"id": f"{folder}{b:02d}-{f}", "deployment_id": DEP, "file_path": f"s3://ww-test-media/{folder}/{b}-{f}.jpg", "timestamp": ts}
+                )
             t += 600
     rows += [
         {
             "id": f"T-{f}",
             "deployment_id": DEP,
-            "file_path": "gdrive://A/t.jpg",
+            "file_path": "s3://ww-test-media/A/t.jpg",
             "timestamp": rows[f]["timestamp"],
             "trigger_id": "77",
             "frame_index": str(f + 1),
         }
         for f in range(3)
     ]
-    rows.append({"id": "U-0", "deployment_id": DEP, "file_path": "gdrive://A/u.jpg", "timestamp": None})
+    rows.append({"id": "U-0", "deployment_id": DEP, "file_path": "s3://ww-test-media/A/u.jpg", "timestamp": None})
     return sorted(rows, key=lambda r: (r["timestamp"] or "~", r["id"]))
 
 
@@ -1044,7 +1046,7 @@ async def test_items_page_needs_a_paged_job_of_the_lease(leased, monkeypatch, tm
     with pytest.raises(batch_lease.LeaseError):
         await batch_lease.items_page("L1", "someone-elses-job")
     await object_store.put_object(
-        batch_lease.items_key("L1", JOB), json.dumps([{"id": "m1", "deployment_id": DEP, "file_path": "gdrive://a"}]).encode()
+        batch_lease.items_key("L1", JOB), json.dumps([{"id": "m1", "deployment_id": DEP, "file_path": "s3://ww-test-media/a"}]).encode()
     )
     page = await batch_lease.items_page("L1", JOB, 0, 10)
     assert page == {"items": [{"media_id": "m1", "deployment_id": DEP, "path": "/api/worker/lease/L1/media/m1"}], "offset": 0, "total": 1}
@@ -1132,7 +1134,7 @@ async def test_a_done_sent_again_finds_its_jobs_recorded(leased, monkeypatch, tm
 async def test_media_bytes_refuses_media_outside_the_leased_deployments(leased, monkeypatch):
     client = MagicMock()
     client.table.return_value.select.return_value.eq.return_value.execute.return_value = SimpleNamespace(
-        data=[{"id": "m1", "deployment_id": "another-deployment", "file_path": "gdrive://x"}]
+        data=[{"id": "m1", "deployment_id": "another-deployment", "file_path": "s3://ww-test-media/x"}]
     )
     monkeypatch.setattr(batch_lease, "create_service_client", lambda: client)
     with pytest.raises(batch_lease.LeaseError):

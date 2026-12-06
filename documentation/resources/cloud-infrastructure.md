@@ -15,7 +15,7 @@ or orphaned, and both are bugs.
 | **Azure** | Nothing since 2026-12-06, when `WW-AE` was deleted; a soft-deleted Key Vault until 2027-03-05 ([Azure](#azure)) |
 | **Supabase** | Postgres + RLS, Auth, Storage (the renditions written before [#688](https://github.com/wildlifeai/ww-website/issues/688)), the system of record, **two projects** (dev / prod) |
 | **Cloudflare** | Frontend (Pages, builds of `main` and `dev` only), DNS for `wildlifewatcher.ai`, CDN |
-| **Google Drive** | Nothing since [#586](https://github.com/wildlifeai/ww-website/issues/586); a service account and the old `Data` folders wait to be deleted ([Google Drive](#google-drive)) |
+| **Google Drive** | Nothing: the code since [#586](https://github.com/wildlifeai/ww-website/issues/586), and the old `Data` folders and their Google Cloud project were deleted on 2026-12-07 ([Google Drive](#google-drive)) |
 | **AWS** | Dev and production: the `ww-dev` stacks, which the dev site calls since 2026-11-26, and the `ww-prod` stacks, which the production site calls since 2026-11-29 ([AWS](#aws)) |
 | **REANNZ** | GPU batches, dev's since 2026-11-26 and production's since 2026-11-29, under Wildlife Watcher's own project `wildlife04955`, approved 2026-11-30; before it, under Spyfish's project ([REANNZ](#reannz)) |
 
@@ -57,8 +57,8 @@ How the worker was built: the archived
 | Organization | wildlife.ai's own, all features on | The wildlife.ai account left an outside organization on 2026-11-19, so it pays its own bills and receives its own credits |
 | Management account (`Wildlife.ai`) | Billing, the organization and IAM Identity Center, no workloads | Organization policies cannot restrict the management account |
 | `ww-dev` | Member account for the dev stack | A dev mistake cannot reach prod data, and closing the account removes everything in it |
-| In `ww-dev` (2026-11-26) | Stack `ww-shared`: ECR repository `ww-backend`, deploy role `ww-gha-deploy`. Stack `ww-dev`: functions `ww-dev-api` and `ww-dev-cpu`, an HTTP API (its address is the stack's `ApiUrl` output), bucket `wildlifewatcher-dev-media`, queue `ww-dev-dlq`, the 15-minute tick, alarms to the maintainer. SSM under `/ww/dev/`: the three `SUPABASE_*` values, the `FF_*` flags the code reads that dev has on (`FF_SPECIESNET_ENABLED`, `FF_BIOCLIP_ENABLED`, `FF_PER_CROP_CLASSIFY_ENABLED`, `FF_LABEL_CHECKS_ENABLED`, `FF_GEMINI_PRESENCE_ENABLED`, `FF_INAT_ENABLED`, `FF_PUBLIC_API_ENABLED`; the rest were deleted on 2026-12-03 with their code, [#563](https://github.com/wildlifeai/ww-website/issues/563)), `WORKER_TOKEN_SHA256`, `GPU_IMAGE`, `DEMO_EMAIL`, `DEMO_PASSWORD`, `GENERAL_ORG_ID`, `GOOGLE_SERVICE_ACCOUNT_JSON`. Lambda concurrency quota 1,000 | Deployed from a workstation or with `deploy-aws.yml` ([deployment guide](deployment-guide.md#aws-deploy-awsyml)); `infra/aws/` holds both templates |
-| `ww-prod` | Member account for production, created 2026-11-29 like `ww-dev`: Auckland on, the Lambda quota of 1,000 (approved the same day), stack `ww-shared` (`Env=prod`; its deploy role trusts the GitHub environment `staging`). Stack `ww-prod`, created 2026-11-29 from a workstation with the image `prod-c5f003c`, which the production site calls: functions `ww-prod-api` and `ww-prod-cpu`, an HTTP API whose `ApiUrl` is `https://6k42gdoatf.execute-api.ap-southeast-6.amazonaws.com`, bucket `wildlifewatcher-prod-media`, queue `ww-prod-dlq`, the 5-minute tick, alarms to the maintainer (`ww-prod-batch-queue-stuck` at `QueueAlarmMinutes` 1260). SSM under `/ww/prod/`: `FF_SPECIESNET_ENABLED`, the one flag left of those Azure production had on (the rest were deleted on 2026-12-03 with their code, [#563](https://github.com/wildlifeai/ww-website/issues/563)), `FF_PER_CROP_CLASSIFY_ENABLED` and `FF_INAT_ENABLED` with its own `INAT_TOKEN_KEY` (2026-12-04), `ALLOWED_ORIGINS` with the production site first, `GPU_IMAGE` (each `deploy-aws.yml` run writes it), `BATCH_MAX_WAIT_MINUTES` 0, `BATCH_CRON_INTERVAL_MINUTES` 1140, `BATCH_MAX_QUEUE_HOURS` 48, `EXPORT_LINK_SECRET`, `WORKER_TOKEN_SHA256`, and from Azure production by Victor's script the three `SUPABASE_*` values, `GOOGLE_SERVICE_ACCOUNT_JSON`, `DEMO_EMAIL`, `DEMO_PASSWORD`, `GENERAL_ORG_ID`. Off in production, on in dev: Gemini (held 2026-12-04, [deployment guide](deployment-guide.md#full-pipeline-config-checklist-per-subsystem)), BioCLIP, label checks and the public API; the GBF report is off in both | Deployed with `deploy-aws.yml` from `main` since run [46501760332](https://github.com/wildlifeai/ww-website/actions/runs/46501760332) on 2026-12-01 ([#468](https://github.com/wildlifeai/ww-website/issues/468)) |
+| In `ww-dev` (2026-11-26) | Stack `ww-shared`: ECR repository `ww-backend`, deploy role `ww-gha-deploy`. Stack `ww-dev`: functions `ww-dev-api` and `ww-dev-cpu`, an HTTP API (its address is the stack's `ApiUrl` output), bucket `wildlifewatcher-dev-media`, queue `ww-dev-dlq`, the 15-minute tick, alarms to the maintainer. SSM under `/ww/dev/`: the three `SUPABASE_*` values, the `FF_*` flags the code reads that dev has on (`FF_SPECIESNET_ENABLED`, `FF_BIOCLIP_ENABLED`, `FF_PER_CROP_CLASSIFY_ENABLED`, `FF_LABEL_CHECKS_ENABLED`, `FF_GEMINI_PRESENCE_ENABLED`, `FF_INAT_ENABLED`, `FF_PUBLIC_API_ENABLED`; the rest were deleted on 2026-12-03 with their code, [#563](https://github.com/wildlifeai/ww-website/issues/563)), `WORKER_TOKEN_SHA256`, `GPU_IMAGE`, `DEMO_EMAIL`, `DEMO_PASSWORD`, `GENERAL_ORG_ID`. Lambda concurrency quota 1,000 | Deployed from a workstation or with `deploy-aws.yml` ([deployment guide](deployment-guide.md#aws-deploy-awsyml)); `infra/aws/` holds both templates |
+| `ww-prod` | Member account for production, created 2026-11-29 like `ww-dev`: Auckland on, the Lambda quota of 1,000 (approved the same day), stack `ww-shared` (`Env=prod`; its deploy role trusts the GitHub environment `staging`). Stack `ww-prod`, created 2026-11-29 from a workstation with the image `prod-c5f003c`, which the production site calls: functions `ww-prod-api` and `ww-prod-cpu`, an HTTP API whose `ApiUrl` is `https://6k42gdoatf.execute-api.ap-southeast-6.amazonaws.com`, bucket `wildlifewatcher-prod-media`, queue `ww-prod-dlq`, the 5-minute tick, alarms to the maintainer (`ww-prod-batch-queue-stuck` at `QueueAlarmMinutes` 1260). SSM under `/ww/prod/`: `FF_SPECIESNET_ENABLED`, the one flag left of those Azure production had on (the rest were deleted on 2026-12-03 with their code, [#563](https://github.com/wildlifeai/ww-website/issues/563)), `FF_PER_CROP_CLASSIFY_ENABLED` and `FF_INAT_ENABLED` with its own `INAT_TOKEN_KEY` (2026-12-04), `ALLOWED_ORIGINS` with the production site first, `GPU_IMAGE` (each `deploy-aws.yml` run writes it), `BATCH_MAX_WAIT_MINUTES` 0, `BATCH_CRON_INTERVAL_MINUTES` 1140, `BATCH_MAX_QUEUE_HOURS` 48, `EXPORT_LINK_SECRET`, `WORKER_TOKEN_SHA256`, and from Azure production by Victor's script the three `SUPABASE_*` values, `DEMO_EMAIL`, `DEMO_PASSWORD`, `GENERAL_ORG_ID`. Off in production, on in dev: Gemini (held 2026-12-04, [deployment guide](deployment-guide.md#full-pipeline-config-checklist-per-subsystem)), BioCLIP, label checks and the public API; the GBF report is off in both | Deployed with `deploy-aws.yml` from `main` since run [46501760332](https://github.com/wildlifeai/ww-website/actions/runs/46501760332) on 2026-12-01 ([#468](https://github.com/wildlifeai/ww-website/issues/468)) |
 | Region | Asia Pacific (New Zealand), `ap-southeast-6`, in every account | An opt-in region: a new account starts with it off ([Adding an account](#adding-an-aws-account)). It has no Lambda Function URLs and no CloudFormation budget resource (checked 2026-11-20), so the API sits behind an API Gateway HTTP API and the budget is set by hand |
 | IAM Identity Center | Single-Region instance in Auckland, its own user directory | Multi-Region would copy users to US West (Oregon) and needs a KMS key |
 | Permission set | `AdministratorAccess`, 8-hour sessions, assigned on `ww-dev` and `ww-prod` | |
@@ -225,22 +225,12 @@ never in chat.
 
 Nothing in the code reads or writes Google Drive since
 [#586](https://github.com/wildlifeai/ww-website/issues/586). Every original is in S3, those uploaded
-before the move to AWS copied there by [#465](https://github.com/wildlifeai/ww-website/issues/465).
-
-What is left, deleted by #586 after a month without reads:
-
-| What | Where |
-|---|---|
-| The GCP project `ww-drive-upload-photos` and its service account `ww-drive-uploader@ww-drive-upload-photos.iam.gserviceaccount.com`, with its keys | Google Cloud |
-| `GOOGLE_SERVICE_ACCOUNT_JSON`, a key of that account | SSM `/ww/dev/` and `/ww/prod/`; developers' `.env` from `fetch-env`, which the backend ignores |
-| The `Data` folders below | Google Drive; whether they are archived or deleted is still to be decided (#586) |
-
-```
-Data/          1jIWV3OjSEnBK4Z64syHd2ugoRuXdVrK5   ← shared parent; NOT an upload target
-├── dev/       1-F6cQc5lpYOJNSPKRs7i79Gh539N5hUT   ← local dev before #564 (AWS dev archives to S3)
-├── Production/ 1apf13KX075Fv4K0A2nbaTqOmCwZ9vJzr  ← production before 2026-11-29, on Azure
-└── (ad-hoc human folders: AE_photos_charles, temp_Tommy_WW_footage)
-```
+before the move to AWS copied there by [#465](https://github.com/wildlifeai/ww-website/issues/465),
+with each one's Drive path recorded under `migration/drive-archive/` in the production bucket. On
+2026-12-07 the GCP project `ww-drive-upload-photos` (its service account and key with it),
+`GOOGLE_SERVICE_ACCOUNT_JSON` in `/ww/dev/` and `/ww/prod/`, and the `Data` folders in the shared
+drive were deleted. Google sign-in's OAuth clients are in another project, `wwmap-443023`, and
+ww-backend's staging backups in their own.
 
 ---
 

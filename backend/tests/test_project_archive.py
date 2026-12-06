@@ -242,7 +242,7 @@ def claiming(monkeypatch):
     monkeypatch.setattr("app.jobs.definitions.build_pipeline_steps", lambda: [PipelineStepType.SPECIESNET])
     monkeypatch.setattr(
         "app.domain.pipeline.fetch_pipeline_media",
-        lambda svc, dep, steps, **kw: [{"id": f"m-{dep[-1]}", "deployment_id": dep, "file_path": "gdrive://x"}],
+        lambda svc, dep, steps, **kw: [{"id": f"m-{dep[-1]}", "deployment_id": dep, "file_path": "s3://ww-test-media/x"}],
     )
     monkeypatch.setattr(locks, "acquire_lease", lambda name, holder, ttl: True)
     monkeypatch.setattr(locks, "release_lease", lambda name, holder: None)

@@ -36,13 +36,13 @@ def _import(name: str):
 ssm_env = _import("ssm_env")
 parity_audit = _import("parity_audit")  # imports ssm_env, the module patched below
 
-SA_JSON = '{\n  "type": "service_account",\n  "private_key": "-----BEGIN KEY-----\\nMIIE\\n-----END KEY-----\\n"\n}\n'
+KEY_JSON = '{\n  "type": "service_account",\n  "private_key": "-----BEGIN KEY-----\\nMIIE\\n-----END KEY-----\\n"\n}\n'
 DEV = {
     "/ww/dev/SUPABASE_URL": "https://dev-project.supabase.co/",
     "/ww/dev/SUPABASE_ANON_KEY": "eyJdev.anon-secret.sig",
     "/ww/dev/SUPABASE_SERVICE_ROLE_KEY": "eyJdev.service-secret.sig",
     "/ww/dev/DEMO_PASSWORD": "pa$s w#rd",
-    "/ww/dev/GOOGLE_SERVICE_ACCOUNT_JSON": SA_JSON,
+    "/ww/dev/SERVICE_KEY_JSON": KEY_JSON,
     "/ww/dev/FF_PUBLIC_API_ENABLED": "true",
     "/ww/dev/FF_BIOCLIP_ENABLED": "true",
     "/ww/dev/BATCH_CRON_INTERVAL_MINUTES": "240",
@@ -52,7 +52,7 @@ PROD = {
     "/ww/prod/SUPABASE_ANON_KEY": "eyJprod.anon-secret.sig",
     "/ww/prod/SUPABASE_SERVICE_ROLE_KEY": "eyJprod.service-secret.sig",
     "/ww/prod/DEMO_PASSWORD": "pa$s w#rd",
-    "/ww/prod/GOOGLE_SERVICE_ACCOUNT_JSON": SA_JSON,
+    "/ww/prod/SERVICE_KEY_JSON": KEY_JSON,
     "/ww/prod/FF_BIOCLIP_ENABLED": "true",
     "/ww/prod/BATCH_CRON_INTERVAL_MINUTES": "1140",
     "/ww/prod/ALLOWED_ORIGINS": "https://wildlifewatcher.ai",
@@ -144,7 +144,7 @@ def test_every_value_reads_back_unchanged_through_python_dotenv():
     assert fetched.count("\n") == len(kept)  # the header and one line each: the JSON is on one line
     parsed = dotenv_values(stream=StringIO(text))
     for name, value in kept.items():
-        if name == "GOOGLE_SERVICE_ACCOUNT_JSON":
+        if name == "SERVICE_KEY_JSON":
             assert json.loads(parsed[name] or "") == json.loads(value)
         else:
             assert parsed[name] == value
@@ -164,7 +164,7 @@ def test_names_only_reads_no_value_and_writes_nothing(aws, tmp_path, capsys):
     assert ssm_env.fetch_env(dest, "ww-dev", "ap-southeast-6", names_only=True) == 0
     out = capsys.readouterr().out
     assert "/ww/dev/ (profile ww-dev): 8 variables, names only" in out
-    assert "  GOOGLE_SERVICE_ACCOUNT_JSON\n" in out
+    assert "  SERVICE_KEY_JSON\n" in out
     _no_secret_in(out)
     assert [a[:2] for a, _ in aws.calls] == [["ssm", "get-parameters-by-path"]]
     assert not dest.exists()
@@ -372,5 +372,5 @@ def test_audit_with_values_names_the_differences_only(aws, no_supabase, capsys):
     out = capsys.readouterr().out
     assert "GAP BATCH_CRON_INTERVAL_MINUTES: values differ" in out
     assert "(expected) SUPABASE_URL: values differ" in out
-    assert "DEMO_PASSWORD" not in out and "GOOGLE_SERVICE_ACCOUNT_JSON" not in out  # equal on both sides
+    assert "DEMO_PASSWORD" not in out and "SERVICE_KEY_JSON" not in out  # equal on both sides
     _no_secret_in(out)

@@ -43,7 +43,7 @@ def _media(mid, observations, *, animal_crop=None, file_path=None):
     return {
         "id": mid,
         "deployment_id": "dep-1",
-        "file_path": file_path or f"gdrive://{mid}",
+        "file_path": file_path or f"s3://ww-test-media/{mid}",
         "media_assets": {"animal_crop_url": animal_crop},
         "observations": observations,
     }

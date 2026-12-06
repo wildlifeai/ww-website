@@ -175,7 +175,7 @@ def stack(monkeypatch):
         for i, p in enumerate(_photos(random.Random(456), deployments, taxa, list(users.values()))):
             media = {
                 "deployment_id": p["deployment_id"],
-                "file_path": f"gdrive://gbf-{run}-{i}",
+                "file_path": f"s3://ww-test-media/gbf-{run}-{i}",
                 "timestamp": p["timestamp"],
                 "deleted_at": "2026-01-01T00:00:00Z" if p["deleted"] else None,
             }

@@ -488,7 +488,7 @@ def lease_env(monkeypatch):
 
     def fetch(svc, dep, steps, **kw):
         fetched.append((list(steps), kw))
-        return [{"id": "m1", "deployment_id": dep, "file_path": "gdrive://abc"}]
+        return [{"id": "m1", "deployment_id": dep, "file_path": "s3://ww-test-media/abc"}]
 
     monkeypatch.setattr("app.domain.pipeline.fetch_pipeline_media", fetch)
     monkeypatch.setattr(batch_lease, "create_service_client", lambda: MagicMock())
