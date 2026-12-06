@@ -484,7 +484,7 @@ Every frame where a presence model said blank and a human said animal; append-on
 a benchmark run cites its snapshot.
 
 ```text
-fn-dataset/                              (Supabase Storage bucket, private)
+fn-dataset/                              (a prefix in the environment's S3 bucket)
   index.csv
   <deployment_id>/<media_id>.jpg         (the full frame, never a crop)
   snapshots/<YYYY-MM-DD>/index.csv       (frozen copies used by a benchmark run)
@@ -510,6 +510,20 @@ join observations o_human
 where o_model.source_type = 'ai' and o_model.observation_type = 'blank'
   and o_model.deleted_at is null;
 ```
+
+**Status (6 Dec 2026, [#167](https://github.com/wildlifeai/ww-website/issues/167)).**
+`backend/scripts/export_fn_dataset.py` appends the misses of the projects or deployments it is
+given to `index.csv` in a folder (`--out`), with the columns above and each photo's
+`file_path`, `preview_url` and `animal_crop_url`, and `--snapshot` freezes a dated copy. How a
+miss and its stages are worked out is in `backend/app/domain/fn_dataset.py`. A miss is read from
+the database when the export runs, not recorded when a person changes the label, so a label from
+the viewer, the grid or the Wildlife Brain counts alike. A person fills in `taxonomy` and `notes`
+in the index, which only gains rows, so the next export keeps them. `strata` carries what the
+database gives without the image: `burst_len`, and Gemini's `size`. The folder lives under the
+`fn-dataset/` prefix of the environment's S3 bucket (decided 6 Dec 2026, no ww-backend change;
+the buckets are in [cloud infrastructure](../../resources/cloud-infrastructure.md)). The script
+writes a local folder: sync the prefix down first (`aws s3 sync s3://<bucket>/fn-dataset/ <out>`),
+so a person's columns carry over, export, then sync it back up. Not built: the full frames.
 
 ## 16. Learned cascade
 
