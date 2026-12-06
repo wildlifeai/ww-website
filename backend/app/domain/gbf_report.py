@@ -9,9 +9,9 @@ definitions, which the guide's method section quotes (``gbf-contribution-report.
 - **Photo verdict:** the one the grid shows, ``public_api.photo_verdict``. Empty photos and
   deleted rows don't count, and a photo without a timestamp is in no period.
 - **Detection:** photos of one species at one deployment, each within 30 minutes of the one
-  before, count as one, the rule of ``events._cluster_temporal``.
-- **Camera-nights:** the days a deployment's [start, end or now] overlaps the period, as
-  ``events.compute_deployment_effort`` counts trap nights. It assumes the camera ran throughout.
+  before, count as one: the 30-minute rule, kept in ``tests/gbf_reference.py``.
+- **Camera-nights:** the days a deployment's [start, end or now] overlaps the period. It assumes
+  the camera ran throughout.
 - **Rate:** detections per 100 camera-nights. **Site:** a deployment.
 - **Species flags** come from ``taxa``, through ``observations.taxon_id``, else the scientific
   name: invasive is ``invasive_status`` (New Zealand), threatened is an IUCN

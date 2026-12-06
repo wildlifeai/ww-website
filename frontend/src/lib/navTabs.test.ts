@@ -17,7 +17,6 @@ describe('activeNavTab', () => {
     expect(activeNavTab('/review/d1')).toBe('annotations')
     expect(activeNavTab('/umap/d1')).toBe('annotations')
     expect(activeNavTab('/reporting/d1')).toBe('insights')
-    expect(activeNavTab('/intelligence/p1')).toBe('insights')
   })
 
   it('leaves the menu and upload pages without a tab', () => {

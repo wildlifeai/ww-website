@@ -34,10 +34,8 @@ def api():
 @pytest.mark.parametrize(
     ("flag", "method", "path", "body"),
     [
-        ("FF_ACTIVE_LEARNING_ENABLED", "get", "/api/qa/report/project/p1", {}),
-        ("FF_INTELLIGENCE_ENABLED", "get", "/api/intelligence/alerts/p1", {}),
         ("FF_INAT_ENABLED", "get", "/api/inat/status", {}),
-        ("FF_INAT_ENABLED", "get", "/api/inat/callback?code=c&state=s", {}),
+        ("FF_INAT_ENABLED", "post", "/api/inat/token", {"json": {"api_token": "jwt"}}),
         ("FF_INAT_ENABLED", "post", "/api/inat/publish", {"json": {"media_ids": ["m1"]}}),
         ("FF_INAT_ENABLED", "get", "/api/inat/taxa/search?q=kiwi", {}),
     ],
@@ -50,10 +48,10 @@ def test_a_route_whose_flag_is_off_answers_feature_disabled(api, monkeypatch, fl
 
 
 def test_the_schema_lists_the_routes_of_a_switched_off_feature():
-    """The active-learning and intelligence flags are off by default, as when
+    """The GBF report and label-checks flags are off by default, as when
     ``scripts/export_openapi.py`` runs."""
     from app.main import app
 
     paths = app.openapi()["paths"]
-    for path in ("/api/camtrapdp/import", "/api/qa/report/project/{project_id}", "/api/intelligence/alerts/{project_id}"):
+    for path in ("/api/camtrapdp/import", "/api/reports/gbf", "/api/label-checks/{project_id}"):
         assert path in paths

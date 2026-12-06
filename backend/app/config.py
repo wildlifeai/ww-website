@@ -68,8 +68,6 @@ class Settings(BaseSettings):
     )
     FF_BIOCLIP_ENABLED: bool = Field(False, description="Enable the BioCLIP secondary/zero-shot classifier pipeline step")
     FF_PER_CROP_CLASSIFY_ENABLED: bool = Field(False, description="One AI observation per detection (not collapsed per image)")
-    FF_ACTIVE_LEARNING_ENABLED: bool = Field(False, description="Enable active-learning review queue scoring")
-    FF_INTELLIGENCE_ENABLED: bool = Field(False, description="Enable conservation intelligence endpoints (health, alerts, shift)")
     FF_LABEL_CHECKS_ENABLED: bool = Field(
         False,
         description=(
@@ -373,9 +371,7 @@ class Settings(BaseSettings):
         "",
         description="Encrypts the iNaturalist tokens this server stores: any random value of 32 characters or more",
     )
-    INAT_CLIENT_ID: str = Field("", description="The optional OAuth app's ID")
-    INAT_CLIENT_SECRET: str = Field("", description="The optional OAuth app's secret, and the token key while INAT_TOKEN_KEY is unset")
-    INAT_REDIRECT_URI: str = Field("https://wildlifewatcher.ai/inat/callback")
+    INAT_CLIENT_SECRET: str = Field("", description="The token key while INAT_TOKEN_KEY is unset (the name the key had before INAT_TOKEN_KEY)")
 
     # ── Notifications: email channel ─────────────────────────────────
     # Provider for the email notification channel. 'none' = no-op stub (logs instead of

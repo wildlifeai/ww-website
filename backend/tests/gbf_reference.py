@@ -21,7 +21,6 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
-from app.domain.events import _cluster_temporal
 from app.domain.gbf_report import Period, _ts
 from app.domain.public_api import is_human_reviewed, photo_verdict
 from app.services.db_utils import read_all
@@ -100,6 +99,45 @@ def photo_of(media: Row, taxa: Taxa) -> Optional[Photo]:
         reviewed=bool(reviewed),
         reviewers=frozenset(str(r) for o in reviewed if (r := o.get("reviewer_id") or o.get("annotator_id"))),
     )
+
+
+def _cluster_temporal(
+    observations: list[dict],
+    gap_minutes: int,
+) -> list[list[dict]]:
+    """Split observations into clusters by temporal gap: in time order, each within
+    ``gap_minutes`` of the one before. Event clustering's rule (``domain/events.py`` until #562),
+    which ``gbf_report_counts`` counts detections by.
+    """
+    if not observations:
+        return []
+
+    # Sort by timestamp (from media join)
+    sorted_obs = sorted(
+        observations,
+        key=lambda o: o.get("media_timestamp") or o.get("created_at") or "",
+    )
+
+    gap_seconds = gap_minutes * 60
+    clusters: list[list[dict]] = [[sorted_obs[0]]]
+
+    for obs in sorted_obs[1:]:
+        prev_ts = clusters[-1][-1].get("media_timestamp") or clusters[-1][-1].get("created_at")
+        curr_ts = obs.get("media_timestamp") or obs.get("created_at")
+
+        if prev_ts and curr_ts:
+            try:
+                t_prev = datetime.fromisoformat(prev_ts.replace("Z", "+00:00"))
+                t_curr = datetime.fromisoformat(curr_ts.replace("Z", "+00:00"))
+                delta = abs((t_curr - t_prev).total_seconds())
+                if delta > gap_seconds:
+                    clusters.append([])
+            except (ValueError, TypeError):
+                pass
+
+        clusters[-1].append(obs)
+
+    return clusters
 
 
 def detections(photos: Iterable[Photo]) -> List[Detection]:

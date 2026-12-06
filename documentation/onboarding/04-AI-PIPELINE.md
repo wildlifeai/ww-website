@@ -1,7 +1,7 @@
 # 04 — AI Pipeline & Wildlife Brain
 
 How AI annotations are produced. Two tracks: the **SpeciesNet inference pipeline** (detect +
-classify) and the **Wildlife Brain** (DINOv3 embeddings → clustering → active learning).
+classify) and the **Wildlife Brain** (DINOv3 embeddings → clustering).
 
 > **This is the *cloud* AI pipeline** — server-side models that run when images are uploaded
 > to the website. It is distinct from the **on-device (embedded) model** that runs on the camera
@@ -163,11 +163,10 @@ detection notifications read a human verdict first, then the evidence fusion con
 `frontend/src/lib/observations.ts` and `photo_detections` in `backend/app/services/notifications_service.py`.
 A consensus animal no model named is notified as "Unidentified animal".
 
-## Wildlife Brain (embeddings → clustering → active learning)
+## Wildlife Brain (embeddings → clustering)
 
-A second, deeper track (`domain/wildlife_brain.py`, which also runs HDBSCAN, `embedding_lifecycle.py`,
-`active_learning.py`), surfaced through the `/api/brain/*`, `/api/intelligence/*`, and `/api/qa/*`
-routers. The Brain has no flag (#563); active learning is behind `FF_ACTIVE_LEARNING_ENABLED` (off).
+A second, deeper track (`domain/wildlife_brain.py`, which also runs HDBSCAN, and
+`embedding_lifecycle.py`), surfaced through the `/api/brain/*` router. The Brain has no flag (#563).
 After each run, and nightly, the label checks compare each label with the fingerprints around it
 (`domain/label_checks.py`, behind `FF_LABEL_CHECKS_ENABLED`; design and contract:
 [label checks](../development%20reports/2026-11_label-checks.md)). With that flag on, a box a person
@@ -176,12 +175,6 @@ photo's latest such crop in place of the AI's hero crop (`wildlife_brain._fetch_
 
 ```
 animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ clusters (+ outliers)
-                                   │
-                                   ▼
-   active_learning_score = f(novelty, uncertainty, disagreement, is_outlier)
-                                   │
-                                   ▼
-        review queue (highest-value images first) + QA agreement report
 ```
 
 - **Embeddings**: DINOv3 vectors per animal crop → `media_embeddings` / `embedding_runs`. The vector
@@ -202,14 +195,6 @@ animal crop ──DINOv3──▶ media_embeddings ──HDBSCAN──▶ cluste
   **Review** tab with one deployment in view), which bulk-writes labels with cluster provenance. For small deployments the HDBSCAN `min_cluster_size` is scaled down to the
   dataset (`prepare_cluster_input` / `cluster_hdbscan`) so they still form real clusters instead of
   collapsing into one group.
-- **Active learning**: `get_review_queue()` ranks media by `active_learning_score` (novelty =
-  `1 − cluster_confidence`), served by `GET /api/brain/review-queue/{id}`. Since the Review Queue
-  was retired (October 2026) the grid's *Needs review first* order reads the score itself, from
-  `media_embeddings` in its media query (ww-backend #337); the website calls the route only to
-  learn whether the flag is on (`lib/featureFlags.ts`).
-- **QA**: `qa_report()` computes AI-vs-human agreement (a precision proxy over images carrying both
-  an AI and a human label); `qa_project_report()` does it for a whole project in one request,
-  shown on `DatasetHealthPage` (`/intelligence/:id`) via `useProjectQa`.
 
 ## Observation data model (shared by both tracks)
 

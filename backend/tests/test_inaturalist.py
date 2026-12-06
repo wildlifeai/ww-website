@@ -1,6 +1,6 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Unit tests for iNaturalist OAuth service and domain logic."""
+"""Unit tests for the iNaturalist token service and its routes."""
 
 import base64
 import hashlib
@@ -13,76 +13,25 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi.testclient import TestClient
 
 # Ensure iNat config vars exist for import
-os.environ.setdefault("INAT_CLIENT_ID", "test_client_id")
 os.environ.setdefault("INAT_CLIENT_SECRET", "test_client_secret_for_encryption_key_derivation")
-os.environ.setdefault("INAT_REDIRECT_URI", "http://localhost:8000/api/inat/callback")
 
 from app.config import settings
-from app.schemas.inaturalist import INatCallbackParams, INatConnectionStatus
+from app.schemas.inaturalist import INatConnectionStatus
 from app.services import inat_oauth
 from app.services.inat_oauth import (
-    INAT_AUTH_URL,
     INatKeyError,
-    build_authorization_url,
+    INatOAuthError,
     decrypt_token,
     encrypt_token,
-    generate_pkce_pair,
     inat_settings_problems,
     is_token_expired,
+    resolve_api_jwt,
     token_key_problem,
 )
 
 # A sound token key: 32 characters or more.
 SOUND_KEY = "x" * 43
 OTHER_KEY = "y" * 43
-
-
-class TestPKCE:
-    def test_verifier_length(self):
-        verifier, challenge = generate_pkce_pair()
-        assert len(verifier) > 40  # token_urlsafe(64) produces ~86 chars
-
-    def test_challenge_is_base64(self):
-        verifier, challenge = generate_pkce_pair()
-        # Should be valid base64url without padding
-        assert "=" not in challenge
-        assert all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in challenge)
-
-    def test_challenge_matches_verifier(self):
-        verifier, challenge = generate_pkce_pair()
-        # Independently compute expected challenge
-        digest = hashlib.sha256(verifier.encode()).digest()
-        expected = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
-        assert challenge == expected
-
-    def test_pairs_are_unique(self):
-        v1, c1 = generate_pkce_pair()
-        v2, c2 = generate_pkce_pair()
-        assert v1 != v2
-        assert c1 != c2
-
-
-class TestAuthorizationURL:
-    def test_url_contains_client_id(self):
-        url = build_authorization_url("test_state", "test_challenge")
-        assert f"client_id={settings.INAT_CLIENT_ID}" in url
-
-    def test_url_contains_state(self):
-        url = build_authorization_url("my_state_123", "challenge")
-        assert "state=my_state_123" in url
-
-    def test_url_starts_with_inat(self):
-        url = build_authorization_url("s", "c")
-        assert url.startswith(INAT_AUTH_URL)
-
-    def test_url_contains_pkce(self):
-        url = build_authorization_url("s", "my_challenge")
-        assert "code_challenge=my_challenge" in url
-        assert "code_challenge_method=S256" in url
-
-    def test_url_contains_response_type(self):
-        url = build_authorization_url("s", "c")
-        assert "response_type=code" in url
 
 
 class TestTokenEncryption:
@@ -183,23 +132,72 @@ class TestTokenKey:
             await inat_oauth.store_user_token("u1", {"api_token": "jwt"})
         assert await inat_oauth.get_user_token("u1") is None
 
-    def test_settings_check_names_each_problem(self, monkeypatch):
+    def test_settings_check_names_the_key_problem(self, monkeypatch):
         _keys(monkeypatch, "", "")
-        monkeypatch.setattr(settings, "INAT_CLIENT_ID", "")
-        # The site, not the API: wrong for the OAuth app, which is not set up here.
-        monkeypatch.setattr(settings, "INAT_REDIRECT_URI", "https://wildlifewatcher.ai/inat/callback")
         assert inat_settings_problems() == [token_key_problem()]
 
-        # The pasted-token path needs only the key: no OAuth app is no problem.
+        # The pasted token needs only the key.
         monkeypatch.setattr(settings, "INAT_TOKEN_KEY", SOUND_KEY)
         assert inat_settings_problems() == []
 
-        monkeypatch.setattr(settings, "INAT_CLIENT_ID", "app-id")
-        # The site, not the API: nothing there handles the callback.
-        monkeypatch.setattr(settings, "INAT_REDIRECT_URI", "https://wildlifewatcher.ai/inat/callback")
-        assert [p for p in inat_settings_problems() if "INAT_REDIRECT_URI" in p]
-        monkeypatch.setattr(settings, "INAT_REDIRECT_URI", "https://api.example.org/api/inat/callback")
-        assert inat_settings_problems() == []
+
+class _TokenTable:
+    """The ``inat_tokens`` table as the token service reads and writes it."""
+
+    def __init__(self):
+        self.rows: dict[str, dict] = {}
+        self._user = None
+
+    def table(self, name):
+        assert name == "inat_tokens"
+        return self
+
+    def upsert(self, row, on_conflict=None):
+        self.rows[row["user_id"]] = row
+        return self
+
+    def select(self, *_a):
+        return self
+
+    def eq(self, _col, value):
+        self._user = value
+        return self
+
+    def execute(self):
+        row = self.rows.get(self._user)
+        return SimpleNamespace(data=[row] if row else [])
+
+
+class TestPastedToken:
+    """The pasted personal token is the only way to connect (#562)."""
+
+    @pytest.fixture(autouse=True)
+    def _sound_key(self, monkeypatch):
+        monkeypatch.setattr(settings, "INAT_TOKEN_KEY", SOUND_KEY)
+
+    async def test_a_fresh_pasted_token_is_read_back_and_used_as_the_jwt(self, monkeypatch):
+        import time
+
+        db = _TokenTable()
+        monkeypatch.setattr(inat_oauth, "create_service_client", lambda: db)
+        token = {"api_token": "jwt", "manual": True, "inat_username": "kiwi", "obtained_at": int(time.time()), "expires_in": 86400}
+        await inat_oauth.store_user_token("u1", token)
+
+        assert db.rows["u1"]["inat_username"] == "kiwi"
+        stored = await inat_oauth.get_user_token("u1")
+        assert stored == token
+        assert resolve_api_jwt(stored) == "jwt"
+
+    async def test_an_expired_pasted_token_reads_as_not_connected(self, monkeypatch):
+        db = _TokenTable()
+        monkeypatch.setattr(inat_oauth, "create_service_client", lambda: db)
+        await inat_oauth.store_user_token("u1", {"api_token": "jwt", "manual": True, "obtained_at": 1_000_000_000, "expires_in": 86400})
+
+        assert await inat_oauth.get_user_token("u1") is None
+
+    def test_a_token_from_the_removed_oauth_sign_in_asks_for_a_pasted_one(self):
+        with pytest.raises(INatOAuthError, match="paste a new API token"):
+            resolve_api_jwt({"access_token": "at", "refresh_token": "rt"})
 
 
 @pytest.fixture
@@ -208,7 +206,6 @@ def api(monkeypatch):
     from app.main import app
 
     monkeypatch.setattr(settings, "FF_INAT_ENABLED", True)
-    monkeypatch.setattr(settings, "INAT_CLIENT_ID", "app-id")
     _keys(monkeypatch, "", "")
     app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id="u1")
     yield TestClient(app)
@@ -219,7 +216,6 @@ def api(monkeypatch):
     ("method", "path", "body"),
     [
         ("post", "/api/inat/token", {"api_token": "jwt"}),
-        ("get", "/api/inat/auth", None),
         ("get", "/api/inat/status", None),
         ("post", "/api/inat/publish", {"media_ids": ["m1"]}),
     ],
@@ -267,11 +263,6 @@ class TestTokenExpiry:
 
 
 class TestINatSchemas:
-    def test_callback_params(self):
-        params = INatCallbackParams(code="abc123", state="xyz789")
-        assert params.code == "abc123"
-        assert params.state == "xyz789"
-
     def test_connection_status_disconnected(self):
         status = INatConnectionStatus(connected=False)
         assert status.connected is False

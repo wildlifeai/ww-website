@@ -19,7 +19,6 @@ The MANIFEST.zip is what gets deployed to the camera SD card. Structure:
 import asyncio
 import calendar
 import io
-import json
 import re
 import shutil
 import tempfile
@@ -32,13 +31,10 @@ import structlog
 
 from app.registries.camera_configs import CAMERA_CONFIGS
 from app.registries.model_registry import get_model_config
-from app.services.cache import cached
 from app.services.db_utils import rows_of
 from app.services.http_client import DownloadError, download_url_content
 from app.services.storage import download_from_storage
 from app.services.supabase_client import create_service_client
-
-DEFAULT_FIRMWARE_BRANCHES = ["main", "dev", "firmware_updates", "live_video", "ledflash2"]
 
 GROVE_VISION_REPO = "wildlifeai/Seeed_Grove_Vision_AI_Module_V2"
 MANIFEST_BASE = "EPII_CM55M_APP_S/app/ww_projects/ww500_md/MANIFEST"
@@ -552,31 +548,6 @@ async def _resolve_project_model(client, project_id: str) -> dict:
         "model_name": model.get("name"),
         "model_version": model.get("version"),
     }
-
-
-async def _fetch_github_branches_raw() -> list[str]:
-    """Inner fetch — hits the GitHub API directly. Call fetch_github_branches() instead."""
-    url = f"https://api.github.com/repos/{GROVE_VISION_REPO}/branches"
-    try:
-        content = await download_url_content(url)
-        data = json.loads(content)
-        return [b["name"] for b in data]
-    except Exception as exc:
-        logger.warning("github_branches_failed", error=str(exc))
-        return DEFAULT_FIRMWARE_BRANCHES
-
-
-async def fetch_github_branches() -> list[str]:
-    """Return firmware branch names, cached for 1 hour to avoid GitHub rate limits.
-
-    The branch list changes at most a few times per month, so a 1-hour TTL is safe.
-    All users share the same cache entry — no per-user data is involved.
-    """
-    return await cached(
-        key="github:firmware_branches",
-        ttl=3600,
-        fetch_fn=_fetch_github_branches_raw,
-    )
 
 
 # ── Main entry point ─────────────────────────────────────────────────

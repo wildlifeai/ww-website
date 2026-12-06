@@ -38,8 +38,8 @@ export function useINat() {
 
   useEffect(() => { refresh() }, [refresh])
 
-  // Pathway 2: connect with a personal API token the user pastes from
-  // https://www.inaturalist.org/users/api_token (no OAuth app / callback needed).
+  // Connect with a personal API token the user pastes from
+  // https://www.inaturalist.org/users/api_token.
   const setToken = useCallback(async (apiToken: string) => {
     const d = unwrap(await apiClient.post('/api/inat/token', { api_token: apiToken.trim() }))
     setConnected(!!d.connected)

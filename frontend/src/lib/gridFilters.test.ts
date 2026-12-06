@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  advancedFilterCount, applyFilterOps, applyOrder, clearedAdvanced, gridFilterPlan, gridQueryKey, gridScopePlan, gridSortPlan,
+  advancedFilterCount, applyFilterOps, applyOrder, clearedAdvanced, gridFilterPlan, gridQueryKey, gridScopePlan, GRID_ORDER,
   hasAdvancedFilters, hasAnyFilter, NO_FILTERS,
   type FilterableQuery,
 } from './gridFilters'
@@ -170,30 +170,13 @@ describe('applyFilterOps', () => {
   })
 })
 
-describe('gridSortPlan', () => {
-  it('lists newest first, then by id so tied photos keep their place across pages', () => {
-    expect(gridSortPlan('newest')).toEqual({
-      embeds: [],
-      orders: [{ column: 'timestamp', ascending: false, nullsFirst: false }, { column: 'id', ascending: true }],
-    })
-  })
-
-  it('orders by the embedded active-learning score, unscored photos last, then as newest first', () => {
-    const { embeds, orders } = gridSortPlan('review')
-    expect(embeds).toEqual(['media_embeddings(active_learning_score)'])
-    expect(orders).toEqual([
-      { column: 'media_embeddings(active_learning_score)', ascending: false, nullsFirst: false },
-      ...gridSortPlan('newest').orders,
-    ])
-  })
-
-  it('applies each order in turn', () => {
+describe('GRID_ORDER', () => {
+  it('lists newest first, then by id so tied photos keep their place across pages, each order in turn', () => {
     const calls: unknown[][] = []
     type Recorder = { order: (column: string, options: object) => Recorder }
     const q: Recorder = { order: (...a) => { calls.push(a); return q } }
-    applyOrder(q, gridSortPlan('review').orders)
+    applyOrder(q, GRID_ORDER)
     expect(calls).toEqual([
-      ['media_embeddings(active_learning_score)', { ascending: false, nullsFirst: false }],
       ['timestamp', { ascending: false, nullsFirst: false }],
       ['id', { ascending: true }],
     ])

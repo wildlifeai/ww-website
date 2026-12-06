@@ -94,8 +94,6 @@ Errors come in three shapes, so check both the status and the body:
 - [Reports](#reports)
 - [Wildlife Brain — Embeddings & Clustering](#wildlife-brain--embeddings--clustering)
 - [Label Checks](#label-checks)
-- [Conservation Intelligence](#conservation-intelligence)
-- [QA](#qa)
 - [Public Data API (v1)](#public-data-api-v1)
 - [Error Codes](#error-codes)
 
@@ -164,7 +162,6 @@ are readable by any signed-in user, and an API key's jobs are read with `GET /ap
 | `GET /api/jobs` | The caller's jobs, newest first: `{ jobs, next_before }`. Query `limit` (1 to 200, default 50), `status` (repeat for several), `kind` (`upload`, `ai_pipeline`, ...), `before` (the previous page's `next_before`, which is null on the last page). The cursor orders on created time, ties broken on id. Each job carries `batch_wait` as below. Without `kind` it leaves out the iNaturalist sync that runs at each sign-in (`inat_sync`, `store.UNLISTED_KINDS`), which `GET /api/jobs/{job_id}` still answers |
 | `POST /api/jobs/status` | Several of the caller's jobs at once: body `{ job_ids }` (1 to 200 UUIDs), answer `{ jobs }`, each as `GET /api/jobs/{job_id}` gives it, from one database read. A job that is not the caller's, or does not exist, is left out. The upload dock polls with it, one request however many batch jobs an upload made |
 | `GET /api/jobs/{job_id}` | Status + `progress`, `message`, `current_phase`, ordered `events[]`, `summary`, and `result` for a job whose answer is data rather than a file (the CamtrapDP import; an upload's says what its AI did, `{ ai: "ran" }`, `{ ai: "queued", ai_job_id }` or `{ ai: "not_run", ai_reason }`, as its final `message` does, #432, with `usual_wait_minutes` as `batch_wait` gives it when the AI job waits for the GPU batch, #602). `batch_wait` is `{ queued_at, usual_wait_minutes, next_run_at }` while the job waits in the queue for the GPU batch on the REANNZ cluster (`WORKER_BACKEND=lambda`), and null once it is leased or when the job does not wait for the batch. `next_run_at` is the scheduled run that takes the job (`BATCH_CRON_UTC_TIMES`, the first at which it has waited `BATCH_MAX_WAIT_MINUTES`), up to an hour in the past while that run starts; the website counts down to it ("in about 18 hours", then "starting now"). `usual_wait_minutes` is the wait the website states when the server has no schedule: `BATCH_MAX_WAIT_MINUTES` plus `BATCH_CRON_INTERVAL_MINUTES` (which must match the cluster's scrontab), rounded up to whole hours, or to 15 minutes below an hour: the code defaults, 60 and 240, give 300, "usually within 5 hours"; dev's and production's 0 and 1140 (cluster runs at 12:00 and 17:00) give "usually within 19 hours" ([settings](deployment-guide.md#aws-and-the-reannz-batch)). `gpu_batch` is true for the whole life of a batch job, which reports every few minutes rather than seconds |
-| `GET /api/jobs/{job_id}/result` | Result of a completed job (`result_url`); `409` if not yet complete |
 
 **Status values:** `queued` → `processing` → `completed` · `completed_with_errors` (some items failed —
 check `summary`/logs) · `failed` (`error` carries the reason).
@@ -182,7 +179,6 @@ Build a camera `MANIFEST.zip` firmware package. Async (returns a `job_id`). No a
 | Method · Path | Description |
 |---|---|
 | `POST /api/manifest/generate` | Body `ManifestRequest` (`backend/app/schemas/manifest.py`): `model_source` plus the fields that source needs, `camera_type`, `github_branch` (default `main`) → `{ job_id }` |
-| `GET /api/manifest/branches` | The branches of the firmware repo, `wildlifeai/Seeed_Grove_Vision_AI_Module_V2`, fetched by the API to spare the browser a CORS call. No auth |
 
 - **`model_source`:** `My Project` (+ `project_id`, `himax_firmware_id`), which Prepare SD card sends ([AI Model Pipeline](./ai-model-pipeline.md), its "My Project" path) · `Pre-trained Model` (+ `model_name`, `resolution`) · `SenseCap Models` (+ `sscma_model_id`) · `My Organization Models` (+ `org_model_id`) · `No Model`. The older names `project`, `github`, `sscma`, `organisation` and `none` are still accepted. `model_id` and `model_version` (OP 14, OP 15) name the `.TFL`.
 - **GitHub models:** Person Detection `96x96`. The YOLOv8/YOLOv11 detection and pose entries are registered but blocked (the device can only run classifiers; see [AI Model Pipeline](./ai-model-pipeline.md#pre-trained-model-github-zoo)), and `GET /api/models/pretrained/catalog` omits them.
@@ -250,10 +246,10 @@ without S3). Objects under `incoming/` expire after a day.
 
 ## iNaturalist Integration
 
-Connect (a pasted personal token, or the optional OAuth app) + observation publish/poll. Gated by
+Connect with a pasted personal token + observation publish/poll. Gated by
 `FF_INAT_ENABLED` (`FEATURE_DISABLED` when off). JWT unless noted.
-The routes that store or use a person's token (`/auth`, `/callback`, `/token`, `/status`,
-`/observations`, `/publish`) answer `503` with the reason when `INAT_TOKEN_KEY`, which keys the
+The routes that store or use a person's token (`/token`, `/status`, `/publish`) answer `503`
+with the reason when `INAT_TOKEN_KEY`, which keys the
 token encryption ([deployment guide](deployment-guide.md#inaturalist)), is missing or shorter than
 32 characters (`services/inat_oauth.py::token_key_problem`).
 Prefix `/api/inat`. The Annotations bulk "Upload to iNaturalist" / "Sync IDs" flows build on these —
@@ -261,9 +257,7 @@ see [05-ANNOTATION-WORKFLOW](../onboarding/05-ANNOTATION-WORKFLOW.md).
 
 | Method · Path | Auth | Description |
 |---|---|---|
-| `GET /api/inat/auth` | JWT | Start sign-in through the optional OAuth app → `{ authorization_url, state }`; `500` without `INAT_CLIENT_ID` |
-| `GET /api/inat/callback` | None (state) | OAuth redirect handler → stores tokens, 302 to `/toolkit?inat=connected` |
-| `POST /api/inat/token` | JWT | Connect with a personal API token pasted from iNaturalist (no OAuth app), body `{ api_token }`; checked against iNaturalist, then stored encrypted. It lasts about 24 h |
+| `POST /api/inat/token` | JWT | Connect with a personal API token pasted from iNaturalist, body `{ api_token }`; checked against iNaturalist, then stored encrypted. It lasts about 24 h, then `/status` reads not connected until a new one is pasted. The only way to connect: the OAuth sign-in went in [#562](https://github.com/wildlifeai/ww-website/issues/562) |
 | `GET /api/inat/status` | JWT | Connection status (`connected`, `inat_username`, …) |
 | `POST /api/inat/disconnect` | JWT | Revoke stored tokens |
 | `POST /api/inat/publish` | JWT · write | Only photos in projects the caller can **write** to are published, `403` when that is none of them. **Publish WW media to iNat**: consolidates bursts by temporal gap, leaves out a photo whose card label is not an animal or that any row says shows a person, proxy-uploads photos. Body `{ media_ids, gap_seconds?, geoprivacy? }` (default `obscured`) → `observations_created`, `photos_uploaded`, `skipped_*`, `errors`, `remaining_media_ids`. It starts no photo after about 15 s and gives each iNaturalist step (an observation, or one photo's read and upload) at most 10 s, none past 25 s, so it answers inside API Gateway's 30 s on AWS; a step that runs out counts as failed. It hands back the photos it did not reach: send them again (`useINat().publish` does, showing the photos reached after each round) and a burst carries on in the observation it started. A burst holding a photo the caller already published joins that photo's observation |
@@ -278,15 +272,12 @@ see [05-ANNOTATION-WORKFLOW](../onboarding/05-ANNOTATION-WORKFLOW.md).
 
 ## AI Pipeline
 
-Run inference + ecological event/effort computation on a deployment. JWT required. Prefix
+Run inference on a deployment. JWT required. Prefix
 `/api/pipeline`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md).
 
 | Method · Path | Description |
 |---|---|
 | `POST /api/pipeline/run` | **Write** (see [Access](#access)). Queue a pipeline run, body `{ deployment_id, steps?, confidence_threshold?, config?, only_unannotated? }`. Steps: `media_prep`, `gemini_presence`, `speciesnet`, `animal_crop`, `bioclip`, `evidence_fusion` (`custom` is refused, `INVALID_REQUEST`, and so is `speciesnet` while `FF_SPECIESNET_ENABLED` is off, as in a local `.env`, or on a backend that would run it itself without the `speciesnet` package); after them the run adds the steps an upload's run builds from the flags (`gemini_presence`, `evidence_fusion`, never `media_prep`), evidence fusion last. Answers at once with `{ job_id, status: "queued", deployment_id }`; follow it with `GET /api/jobs/{job_id}` (kind `ai_run`). The job writes the observations and an `annotation_run`; on AWS it waits for the next REANNZ GPU batch. Error `PIPELINE_BUSY` (retryable) when an AI job is already queued or running on the deployment |
-| `POST /api/pipeline/events/cluster` | **Write** (see [Access](#access)). Group observations into ecological events by temporal gap: body `{ deployment_id, gap_minutes?, min_images? }` |
-| `POST /api/pipeline/effort/{deployment_id}` | **Write** (see [Access](#access)). Compute + store effort (trap-nights, uptime, false-trigger rate) |
-| `GET /api/pipeline/effort/{deployment_id}` | Retrieve cached effort stats |
 
 > The pipeline also runs **automatically after upload** (`auto_annotate_deployments`) — the endpoints
 > above are the manual trigger. Step set + auto-run details: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md).
@@ -295,14 +286,12 @@ Run inference + ecological event/effort computation on a deployment. JWT require
 
 ## Media Registry
 
-Image rendition resolution, thumbnails/crops, and bulk media operations. JWT required. All return
+Image serving, thumbnails/crops, and bulk media operations. JWT required. All return
 the standard `ApiResponse` envelope.
 
 | Method · Path | Description |
 |---|---|
 | `GET /api/media/{media_id}/image` | Serve/proxy a media image (`?size=thumb\|full`); resolves public files / signed URLs. Needs the Bearer header, so a plain `<img>` cannot load it. With the S3 object store (AWS), an `s3://` original, or any other over 4 MiB (more than Lambda can answer, kept a day under `buffer/media/`), is a `307` to a presigned URL valid `S3_PRESIGN_GET_SECONDS` (5 minutes); everything else comes back as bytes |
-| `GET /api/media/{media_id}/resolve` | Resolve a media id to a URL an `<img>` can load (`?size=thumbnail\|preview\|original`): a rendition or a public original, `null` when only a private original exists |
-| `GET /api/media/registry/{deployment_id}` | A deployment's media with `thumbnail_url`, `preview_url` and `original_url` resolved as for `/resolve`, each `null` when only a private original exists. No page reads it: Cluster Review resolves thumbnails from `media_assets` as the grid does |
 | `POST /api/media/{media_id}/observations/{observation_id}/crop` | **Write** (see [Access](#access)), demo refused, behind `FF_LABEL_CHECKS_ENABLED` ([#449](https://github.com/wildlifeai/ww-website/issues/449)). The viewer calls it after a person's box is drawn, moved or removed, and after its undo: crops the photo to the row's box into `observations.crop_url` (`crops/{deployment}/{media}/{observation}.jpg` among the renditions, `RENDITIONS_BASE_URL` on AWS), or clears it when the row has no box, and clears the photo's fingerprint so the next Wildlife Brain run takes the new crop. → `{ observation_id, crop_url }`. `NOT_FOUND` envelope for an observation that is not a live person's row of the photo, `CROP_FAILED` (retryable) when the photo could not be read or the crop stored |
 | `POST /api/media/thumbnails/{deployment_id}` | Make the missing thumbnails/previews for a deployment (async job, in the caller's job list, progress per 25 photos). The grid's Retry on a "No thumbnail" card calls it, and the grid calls it once by itself per deployment. An upload makes its own photos' thumbnails without it |
 | `DELETE /api/media/batch` | Soft-delete media by id list, body `{ "media_ids": [...] }`. Runs as the caller, so RLS changes only photos they uploaded (while at least `project_member`) or any photo in a project they administer; other ids, and ids already deleted, are skipped without an error. Returns `{ deleted, requested, deleted_at, deleted_ids, skipped_ids }`; `deleted_at` is shared by the batch, for Undo. `POST /api/media/batch/restore` (body `{ media_ids, deleted_at }`) undoes it under the same rule and returns `{ restored, restored_ids, skipped_ids }` |
@@ -363,8 +352,7 @@ Prefix `/api/reports`. JWT required, the demo account included: it only reads. G
 
 ## Wildlife Brain — Embeddings & Clustering
 
-DINOv3 embeddings → UMAP → HDBSCAN clustering → vector-store similarity, and the active-learning review
-queue. JWT required.
+DINOv3 embeddings → UMAP → HDBSCAN clustering → vector-store similarity, and review. JWT required.
 Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md).
 
 > **Vector store:** these endpoints are backed by **`pgvector` in Supabase** (live since 2026-07-09) —
@@ -387,16 +375,13 @@ Prefix `/api/brain`. Architecture: [04-AI-PIPELINE](../onboarding/04-AI-PIPELINE
 | `POST /api/brain/reprocess/deployment/{deployment_id}` | **Write** (see [Access](#access)). Supersede current runs and re-embed a deployment. The worker checks it can embed first, so a failed check leaves the current clusters in place |
 | `POST /api/brain/reprocess/project/{project_id}` | **Write** (see [Access](#access)). Reprocess every deployment in a project. Under `WORKER_BACKEND=lambda` the job queues one deployment reprocess (kind `ai_reprocess`) per deployment for the REANNZ batch and completes, its `result` `{ job_ids }`; each of those finishes after the next GPU run ([#464](https://github.com/wildlifeai/ww-website/issues/464)) |
 | `POST /api/brain/reprocess/all` | System admins only. Platform-wide re-embed: the default dry run returns a cost estimate; `confirm=true` executes, under `WORKER_BACKEND=lambda` as one deployment reprocess per live deployment, as for a project |
-| `GET /api/brain/compare-runs` | Compare cluster assignments between two runs (`?run_a=&run_b=`) |
 
-### Active Learning & Review
+### Review
 
-Same prefix; the queue/score endpoints are gated by **`FF_ACTIVE_LEARNING_ENABLED`** (off: `FEATURE_DISABLED`).
+Same prefix, no flag.
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/brain/recalculate-al-scores/{deployment_id}` | **Write** (see [Access](#access)). Recompute active-learning scores for a deployment |
-| `GET /api/brain/review-queue/{deployment_id}` | Media ranked by `active_learning_score` DESC with AI label + score reasons (`?limit=50`) |
 | `POST /api/brain/review/{media_id}` | **Write** (see [Access](#access)), demo refused, no flag. Record a reviewer decision (`approve` / `reassign` → `human_reviewed`, `expert` → `expert_reviewed`) as the photo's human row: added when it has none, updated when it has one |
 | `POST /api/brain/review/batch` | **Write** per photo, demo refused, no flag. One decision on up to 500 photos: body `{ media_ids, decision: 'reassign' \| 'expert', taxon_id?, scientific_name?, vernacular_name? }` (`reassign` needs `taxon_id` or `scientific_name`; more than 500 is `422`). The same meaning as the per-photo route, written in chunks of 50. Without a species, `expert` keeps a photo's own label and changes its status. Photos the caller may not change are skipped, `403` when that is all of them. → `{ created, updated, observation_ids, skipped: [{ media_id, reason: 'not_writable' \| 'not_found' }] }` |
 
@@ -414,34 +399,6 @@ Flags on labels that look wrong next to the DINOv3 fingerprints around them
 |---|---|
 | `GET /api/label-checks/{project_id}` | Read access. The project's flags in numbers → `{ open: { odd_one_out?, look_alike?, more_specific? }, checked, relabelled, computed_at }`: `checked` against `relabelled` is the feedback that sets the slider's default (decision 15). Also the website's probe for the flag |
 | `POST /api/label-checks/{project_id}/recompute` | **Write** (see [Access](#access)), demo refused, 6 a minute. Recompute the project's flags now, as a `label_checks` job (CPU: the `cpu` function on AWS) → `{ job_id, status: 'queued', project_id }`. It also runs after each Wildlife Brain run and nightly |
-
----
-
-## Conservation Intelligence
-
-Dataset health, alerts, and ecological summaries. JWT required; gated by **`FF_INTELLIGENCE_ENABLED`**
-(`FEATURE_DISABLED` when off).
-Prefix `/api/intelligence`.
-
-| Method · Path | Description |
-|---|---|
-| `POST /api/intelligence/shift-detection/{deployment_id}` | **Write** (see [Access](#access)). Detect distribution shift between two time windows |
-| `GET /api/intelligence/health/{project_id}` | Dataset health: species coverage, review funnel, outlier rate |
-| `GET /api/intelligence/alerts/{project_id}` | Active (unacknowledged) conservation alerts |
-| `GET /api/intelligence/unknown-species/{org_id}` | Provisional taxa awaiting expert confirmation |
-| `GET /api/intelligence/occupancy/{project_id}` | Species-assemblage overlap (Jaccard) between deployments |
-| `GET /api/intelligence/accumulation/{deployment_id}` | Species accumulation curve over time |
-
----
-
-## QA
-
-Prefix `/api/qa`. JWT required; gated by **`FF_ACTIVE_LEARNING_ENABLED`** (`FEATURE_DISABLED` when off).
-
-| Method · Path | Description |
-|---|---|
-| `GET /api/qa/report/{deployment_id}` | **Read** (see [Access](#access)), `404` otherwise. AI-vs-human agreement (a precision proxy over images carrying both an AI and a human label) |
-| `GET /api/qa/report/project/{project_id}` | **Read**, `404` otherwise. The same for the project's live deployments in one answer (Dataset Health): `{ project_id, n_compared, matches, precision, per_deployment: [{ deployment_id, location_name, n_compared, matches, precision }] }`, `per_deployment` holding the deployments with a photo compared, most first |
 
 ---
 

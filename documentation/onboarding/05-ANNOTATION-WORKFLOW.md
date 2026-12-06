@@ -19,8 +19,7 @@ iNaturalist, groups, viewer) and the components `components/data/Grid*.tsx`.
 - **Ribbon body** — grouped categories, each with controls and a small caption.
 - **Dialog launcher** — the ⤢ corner arrow opens advanced settings (Word's group launcher).
 
-Annotations ribbon, in tab order: a **Review** tab, open first (with the active-learning flag on,
-an *Order* choice, *Needs review first*; the Wildlife Brain's *Review clusters* and *UMAP* for the
+Annotations ribbon, in tab order: a **Review** tab, open first (the Wildlife Brain's *Review clusters* and *UMAP* for the
 one deployment in view once it has an embedding run, a *No groups yet* link to why before, and a hint to
 pick one deployment otherwise), a **Filter** tab (Deployment, Species, and an *Advanced filters*
 dialog for status, type, annotator, AI model, person result, sex, life stage, date range and time of day, applied
@@ -34,9 +33,8 @@ A paginated thumbnail grid, 100 photos a page. Every filter runs in the media qu
 again after a write (`lib/gridPage.ts`). With no deployment picked, the query names the selected
 projects through the photo's deployment rather than every deployment id (`gridScopePlan`). The
 species, model and annotator lists cover the whole selection, read from ww-backend's `grid_facets`
-in one call per 150 deployments (`lib/gridFacets.ts`, #336). *Needs review first* orders the same
-query by the photo's active-learning score on `media_embeddings`, highest first, photos with no
-score last, then newest first (`gridSortPlan`, #337). *Time of day* reads `media.local_hour`, the
+in one call per 150 deployments (`lib/gridFacets.ts`, #336). Photos come newest first
+(`GRID_ORDER`). *Time of day* reads `media.local_hour`, the
 capture hour in the deployment's zone (UTC when it has none) that ww-backend keeps (#335): day is
 06:00 to 18:00 (`DAY_START_HOUR` in `lib/time.ts`), and a photo with no capture time is neither.
 *Person result*, which AI says person (#622), opens a cell of the Camera AI and Cloud AI table on Insights >
@@ -160,7 +158,6 @@ confirm fails with `permission denied for table observations`, that's the missin
 | Surface | Route | Purpose |
 |---------|-------|---------|
 | Cluster review | `/clusters/:id` | Bulk-confirm an HDBSCAN cluster to one species; reassign, flag for an expert or publish to iNaturalist the photos selected in a cluster |
-| Dataset health | `/intelligence/:id` | Review funnel + AI-vs-human agreement, one `GET /api/qa/report/project/{id}` for the project |
 
 Cluster review writes the same one human row per photo through the backend
 (`domain/human_verdicts.py`). *Confirm* labels only the members nobody has labelled, and the toast

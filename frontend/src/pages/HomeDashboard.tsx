@@ -13,7 +13,6 @@ import { useAuth } from '../hooks/useAuth'
 import { useProjectSelection } from '../hooks/useProjectSelection'
 import { useWritableProjects } from '../hooks/useWritableProjects'
 import { useCreatableOrgs } from '../hooks/useCreatableOrgs'
-import { useFeatureEnabled } from '../hooks/useFeatureEnabled'
 import { supabase } from '../config/supabase'
 import { ThreeStepGuide } from '../components/common/ThreeStepGuide'
 import { DEFAULT_SIGNED_IN_STEPS, VIEWER_STEPS } from '../components/common/guideSteps'
@@ -58,9 +57,7 @@ const TEXT_BUTTON: React.CSSProperties = {
   background: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: '0.8125rem',
 }
 
-const HEALTH_LINK: React.CSSProperties = { fontSize: '0.75rem', color: 'var(--primary)', whiteSpace: 'nowrap' }
-
-function ProjectCardTile({ project, showHealth, onOpen }: { project: HomeProject; showHealth: boolean; onOpen: () => void }) {
+function ProjectCardTile({ project, onOpen }: { project: HomeProject; onOpen: () => void }) {
   return (
     <div
       className="card"
@@ -95,13 +92,12 @@ function ProjectCardTile({ project, showHealth, onOpen }: { project: HomeProject
         <button onClick={onOpen} className="btn" style={{ flex: 1, fontSize: '0.75rem', padding: '0.375rem 0' }}>
           Open
         </button>
-        {showHealth && <Link to={`/intelligence/${project.id}`} style={HEALTH_LINK}>Dataset health</Link>}
       </div>
     </div>
   )
 }
 
-function ProjectRow({ project, first, showHealth, onOpen }: { project: HomeProject; first: boolean; showHealth: boolean; onOpen: () => void }) {
+function ProjectRow({ project, first, onOpen }: { project: HomeProject; first: boolean; onOpen: () => void }) {
   return (
     <li style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.5rem 0.875rem', borderTop: first ? 'none' : '1px solid var(--border)', fontSize: '0.8125rem' }}>
       <button
@@ -112,7 +108,6 @@ function ProjectRow({ project, first, showHealth, onOpen }: { project: HomeProje
         {project.name}
       </button>
       <span style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{deploymentsLabel(project.deployment_count)}</span>
-      {showHealth && <Link to={`/intelligence/${project.id}`} style={HEALTH_LINK}>Dataset health</Link>}
     </li>
   )
 }
@@ -149,8 +144,6 @@ export function HomeDashboard() {
   })
   const ordered = selectedFirst(projects ?? [], selectedProjectIds)
   const { canCreate } = useCreatableOrgs(!isLoading && ordered.length === 0)
-  // Dataset Health is behind FF_INTELLIGENCE_ENABLED (decision 6): one cached probe, not one per card.
-  const showHealth = useFeatureEnabled('intelligence', ordered[0]?.id)
 
   const open = (id: string) => { clearAll(); toggleProject(id); navigate('/insights?tab=deployments') }
   const hideGuide = (hidden: boolean) => { writeGuideHidden(hidden); setGuideHidden(hidden) }
@@ -184,13 +177,13 @@ export function HomeDashboard() {
           </h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '1rem' }}>
             {ordered.slice(0, CARD_LIMIT).map(p => (
-              <ProjectCardTile key={p.id} project={p} showHealth={showHealth} onOpen={() => open(p.id)} />
+              <ProjectCardTile key={p.id} project={p} onOpen={() => open(p.id)} />
             ))}
           </div>
           {ordered.length > CARD_LIMIT && (
             <ul className="card" style={{ listStyle: 'none', margin: '1rem 0 0', padding: 0, overflow: 'hidden' }}>
               {ordered.slice(CARD_LIMIT).map((p, i) => (
-                <ProjectRow key={p.id} project={p} first={i === 0} showHealth={showHealth} onOpen={() => open(p.id)} />
+                <ProjectRow key={p.id} project={p} first={i === 0} onOpen={() => open(p.id)} />
               ))}
             </ul>
           )}

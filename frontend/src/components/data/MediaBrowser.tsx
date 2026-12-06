@@ -27,7 +27,7 @@ import { useSimilarMedia } from '../../hooks/useSimilarMedia'
 import { useQueryClient } from '@tanstack/react-query'
 import { useUploadStore } from '../../contexts/UploadContext'
 import type { CardIntent } from '../../lib/cardSelection'
-import { advancedFilterCount, clearedAdvanced, gridFilterPlan, gridQueryKey, gridScopePlan, hasAnyFilter, type GridSort } from '../../lib/gridFilters'
+import { advancedFilterCount, clearedAdvanced, gridFilterPlan, gridQueryKey, gridScopePlan, hasAnyFilter } from '../../lib/gridFilters'
 import { labelCards, pageStats, pendingMediaRecord, selectableInOrder, type MediaRecord } from '../../lib/gridMedia'
 import type { GroupBy } from '../../lib/gridGrouping'
 import { pageWindow } from '../../lib/gridPage'
@@ -91,25 +91,18 @@ export function MediaBrowser({ deployments, initialDeploymentId, initialSpecies,
   const queryKey = gridQueryKey(activeDeploymentIds, f.filters)
   const plan = useMemo(() => gridFilterPlan(f.filters), [f.filters])
   const singleDeployment = activeDeploymentIds.length === 1 ? activeDeploymentIds[0] : null
-  // The active-learning order exists only where its backend flag is on (decision 6); the flag is
-  // global, so any deployment in view can be asked.
-  const reviewOrderOn = useFeatureEnabled('activeLearning', activeDeploymentIds[0] ?? null)
   const filterOptions = useGridFilterOptions(activeDeploymentIds, f.wantSpeciesOptions || f.draft !== null)
-  // "Needs review first": the retired Review Queue's order (decision 6), a sort of the media
-  // query, so every filter and the pager apply (lib/gridFilters, ww-backend #337).
-  const sort: GridSort = f.orderBy === 'review' && reviewOrderOn ? 'review' : 'newest'
 
-  // Page and selection belong to one query: a new filter or order goes back to page 1, and a
-  // new page (or the similar list) starts with nothing selected.
-  const listKey = `${queryKey}|${sort}`
+  // Page and selection belong to one query: a new filter goes back to page 1, and a new page
+  // (or the similar list) starts with nothing selected.
   const [pageAt, setPageAt] = useState({ key: '', page: 0 })
-  const page = pageAt.key === listKey ? pageAt.page : 0
+  const page = pageAt.key === queryKey ? pageAt.page : 0
   const goToPage = (p: number) => {
-    setPageAt({ key: listKey, page: Math.max(0, p) })
+    setPageAt({ key: queryKey, page: Math.max(0, p) })
     window.scrollTo({ top: 0 })
   }
 
-  const grid = useGridMedia({ user, deploymentIds: activeDeploymentIds, queryKey, scope, plan, sort, page, uploadActive })
+  const grid = useGridMedia({ user, deploymentIds: activeDeploymentIds, queryKey, scope, plan, page, uploadActive })
   const similar = useSimilarMedia(grid.setError)
   const labelChecksOn = useFeatureEnabled('labelChecks', projectIds[0] ?? null)
   const look = useGridSecondLook({ projectIds, enabled: labelChecksOn, onError: grid.setError })
@@ -140,7 +133,7 @@ export function MediaBrowser({ deployments, initialDeploymentId, initialSpecies,
   const visibleSelectable = visible.filter(isSelectable)
 
   const viewer = useGridViewer(visible, initialMediaId, user?.id)
-  const selection = useGridSelection(`${listKey}|${page}|${similar.similarToId ?? ''}|${look.on}`, visibleSelectable.map(m => m.id), !!viewer.selectedMediaId)
+  const selection = useGridSelection(`${queryKey}|${page}|${similar.similarToId ?? ''}|${look.on}`, visibleSelectable.map(m => m.id), !!viewer.selectedMediaId)
   const { selectedIds, clearSelection } = selection
   const inat = useGridInat({ media: grid.media, flash, showCardNotice, onPublished: clearSelection })
   const bulk = useGridBulkActions({
@@ -214,7 +207,6 @@ export function MediaBrowser({ deployments, initialDeploymentId, initialSpecies,
           onClearAdvanced: () => f.setFilters(clearedAdvanced),
         }}
         review={{
-          order: reviewOrderOn ? { value: f.orderBy, onChange: f.setOrderBy } : null,
           brain: { singleDeployment, embeddingRunId: groups.embeddingRunId, loading: groups.embeddingRunLoading },
           secondLook: look.available ? { on: look.on, onToggle: () => look.setOn(!look.on), count: look.count } : null,
         }}

@@ -7,7 +7,7 @@ Uses the iNaturalist API v1 (api.inaturalist.org) to:
   - Poll for community identifications (public, no token)
   - Fetch user profile info
 
-All operations require a valid iNat access token (obtained via OAuth).
+All operations need the person's pasted iNaturalist API token (services/inat_oauth.py).
 """
 
 from typing import Any, Dict, List, Optional
@@ -46,7 +46,7 @@ async def get_inat_user_profile(user_id: str) -> Dict[str, Any]:
     if not token:
         raise INatDomainError("Not connected to iNaturalist")
 
-    api_jwt = await resolve_api_jwt(token)
+    api_jwt = resolve_api_jwt(token)
 
     async with httpx.AsyncClient(timeout=15) as client:
         response = await client.get(
@@ -94,7 +94,7 @@ async def create_observation(
     if not token:
         raise INatDomainError("Not connected to iNaturalist")
 
-    api_jwt = await resolve_api_jwt(token)
+    api_jwt = resolve_api_jwt(token)
 
     observation_data = {
         "observation": {
@@ -150,7 +150,7 @@ async def upload_observation_photo(
     if not token:
         raise INatDomainError("Not connected to iNaturalist")
 
-    api_jwt = await resolve_api_jwt(token)
+    api_jwt = resolve_api_jwt(token)
 
     files = {
         "file": (filename, photo_bytes, "image/jpeg"),

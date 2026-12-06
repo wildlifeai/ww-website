@@ -154,17 +154,6 @@ async def test_reprocess_covers_every_deployment_past_1000(monkeypatch):
     assert len(await embedding_lifecycle.project_deployment_ids("p1")) == 1250
 
 
-async def test_compare_runs_counts_every_cluster_past_1000(monkeypatch):
-    clusters = [{**_cluster(n, "rb", D_NEW), "is_outlier_cluster": False} for n in range(1001)]
-    db = FakeDB({"cluster_assignments": clusters})
-    monkeypatch.setattr("app.services.supabase_client.create_service_client", lambda: db)
-
-    result = await embedding_lifecycle.compare_runs("ra", "rb")
-
-    assert result["run_b"]["clusters"] == 1001
-    assert result["cluster_delta"] == 1001
-
-
 def test_read_by_media_reads_every_row_of_every_chunk_of_ids():
     ids = [f"m{i:04d}" for i in range(250)]  # three chunks of ids
     rows = [{"id": f"o{i:05d}", "media_id": ids[i % 2], "source_model_version": "v1"} for i in range(1200)]  # 1,200 in chunk one

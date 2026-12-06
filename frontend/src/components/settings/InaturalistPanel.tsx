@@ -5,7 +5,7 @@
  * observation. This replaces the old per-grid "Sync iNaturalist IDs" bulk action; sync also runs
  * automatically on login (see InatAutoSync). IntegrationsSection decides whether it shows.
  * The sync is a job (lib/inatSync.ts): the panel follows it with useJob. Connecting is Toolkit's
- * paste box (a personal token), the one connect UI: no OAuth app is registered.
+ * paste box (a personal token), the only way to connect (#562).
  */
 import { useState } from 'react'
 import { Link } from 'react-router-dom'

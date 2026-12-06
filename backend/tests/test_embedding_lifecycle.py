@@ -1,8 +1,8 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests for embedding-lifecycle pure helpers (cost estimate + run comparison)."""
+"""Tests for the embedding-lifecycle cost estimate."""
 
-from app.domain.embedding_lifecycle import estimate_embedding_cost, summarize_run_comparison
+from app.domain.embedding_lifecycle import estimate_embedding_cost
 
 
 def test_estimate_embedding_cost_zero():
@@ -22,31 +22,3 @@ def test_estimate_embedding_cost_custom_rates():
     # 3.6M images @ 1ms = 3.6M ms = 3600 s = 1.0 GPU-hour → $2.00
     assert est["gpu_hours"] == 1.0
     assert est["est_usd"] == 2.0
-
-
-def test_summarize_run_comparison_counts_and_taxa_diff():
-    rows_a = [
-        {"cluster_id": 0, "taxon_id": "kiwi", "image_count": 10, "is_outlier_cluster": False},
-        {"cluster_id": 1, "taxon_id": "weka", "image_count": 5, "is_outlier_cluster": False},
-        {"cluster_id": -1, "taxon_id": None, "image_count": 2, "is_outlier_cluster": True},
-    ]
-    rows_b = [
-        {"cluster_id": 0, "taxon_id": "kiwi", "image_count": 12, "is_outlier_cluster": False},
-        {"cluster_id": 1, "taxon_id": "stoat", "image_count": 4, "is_outlier_cluster": False},
-        {"cluster_id": 2, "taxon_id": "possum", "image_count": 3, "is_outlier_cluster": False},
-    ]
-    out = summarize_run_comparison(rows_a, rows_b)
-    assert out["run_a"]["clusters"] == 2  # outlier excluded
-    assert out["run_b"]["clusters"] == 3
-    assert out["cluster_delta"] == 1
-    assert out["run_a"]["confirmed_taxa"] == 2
-    assert out["run_a"]["images"] == 17  # includes outlier image_count in totals
-    assert out["taxa_added"] == ["possum", "stoat"]
-    assert out["taxa_removed"] == ["weka"]
-
-
-def test_summarize_run_comparison_empty():
-    out = summarize_run_comparison([], [])
-    assert out["run_a"]["clusters"] == 0
-    assert out["taxa_added"] == []
-    assert out["taxa_removed"] == []

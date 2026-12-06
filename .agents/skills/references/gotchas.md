@@ -92,9 +92,9 @@ CamtrapDP import gives the deployment its own placeholder device.
 `media`, through two-column keys that include `deployment_id`, with `ON DELETE SET NULL`. That
 sets every column of the key to NULL, `deployment_id` included, which is NOT NULL, so deleting an
 event or a photo that still has rows pointing at it fails the whole delete with `23502`. Clear
-the link first: `cluster_deployment_events` sets `observation_event_id` to NULL on the
-deployment's observations before it deletes the old events, which until then made every second
-clustering of a deployment fail (#458, 22 Nov 2026, checked on a local Postgres 17).
+the link first: set `observation_event_id` to NULL on the observations before deleting their
+events. Event clustering did, until #562 removed it; before that every second clustering of a
+deployment failed (#458, 22 Nov 2026, checked on a local Postgres 17).
 [ww-backend#361](https://github.com/wildlifeai/ww-backend/issues/361) changes the three keys to
 `ON DELETE SET NULL (column)`, which keeps `deployment_id`; keep the unlink until it is on every tier.
 
@@ -264,8 +264,9 @@ step directly, or two runs pick the same photos again (#284).
 
 ## `consensus_approved` means human truth
 
-`active_learning` treats `review_status='consensus_approved'` as a human verdict. Machine rows,
-the consensus row included, use `ai_reviewed`.
+`HUMAN_VERDICT_STATES` (`domain/pipeline.py`) and the frontend's `HUMAN_REVIEWED_STATES` read
+`review_status='consensus_approved'` as a person's verdict. Machine rows, the consensus row
+included, use `ai_reviewed`.
 
 ---
 
