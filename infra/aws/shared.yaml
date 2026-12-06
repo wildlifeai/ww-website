@@ -204,13 +204,21 @@ Resources:
                 Effect: Allow
                 Action: [scheduler:CreateSchedule, scheduler:GetSchedule, scheduler:UpdateSchedule, scheduler:DeleteSchedule]
                 Resource: !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/*
-              # The bucket's settings only: no object ARN, so no read or write of the media, and no
-              # DeleteBucket (the template retains it). The name matches AWS_BUCKET_<ENV> in GitHub.
+              # The bucket's settings only: no object ARN, so no read or write of the media (DemoPhotos,
+              # below, writes the demo's photos), and no DeleteBucket (the template retains it). The name
+              # matches AWS_BUCKET_<ENV> in GitHub.
               # The bucket policy is the one that lets CloudFront read renditions/ (#688).
               - Sid: MediaBucket
                 Effect: Allow
                 Action: [s3:CreateBucket, s3:ListBucket, s3:Get*, s3:ListTagsForResource, s3:PutBucketOwnershipControls, s3:PutBucketPublicAccessBlock, s3:PutEncryptionConfiguration, s3:PutBucketCORS, s3:PutLifecycleConfiguration, s3:PutBucketTagging, s3:TagResource, s3:UntagResource, s3:PutBucketPolicy, s3:DeleteBucketPolicy]
                 Resource: !Sub arn:${AWS::Partition}:s3:::wildlifewatcher-${Env}-media
+              # The read-only demo's photos (update-demo.yml, scripts/seed_demo_media.py): public, served by
+              # the renditions distribution, so written under renditions/demo/ and nowhere else. Write
+              # only: no read, list or delete of any object (#688, before ww-backend#428).
+              - Sid: DemoPhotos
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::wildlifewatcher-${Env}-media/renditions/demo/*
               # The renditions distribution, its origin access control and its response headers
               # policy (#688): the actions CloudFormation's handlers for the three types list
               # (CreateDistributionWithTags is authorized as CreateDistribution and TagResource).
