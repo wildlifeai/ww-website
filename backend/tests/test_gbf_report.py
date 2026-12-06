@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The GBF contribution report (#371): each figure on fixed data, counted by the Python reference
 of ``gbf_report_counts`` (``gbf_reference.py``), the report built from the function's counts, the
-figures inside protected and restoration areas (#374), the reads, and the route's access check."""
+figures inside protected and restoration areas (#374), the effort the function counts (#453) and
+the same report from a database before it, the reads, and the route's access check."""
 
 from datetime import date, datetime, timedelta, timezone
 from itertools import count
@@ -112,8 +113,8 @@ def photo(deployment, ts, *obs):
 
 
 def report(media, earlier=(), deployments=DEPLOYMENTS, first=FIRST, last=LAST):
-    """The report of these photos: counted by the reference, built from its counts."""
-    counts = gbf_reference.counts(deployments=deployments, media=media, earlier_media=list(earlier), taxa=TAXA, first=first, last=last)
+    """The report of these photos: counted by the reference, effort included (#453), built from its counts."""
+    counts = gbf_reference.counts(deployments=deployments, media=media, earlier_media=list(earlier), taxa=TAXA, first=first, last=last, now=NOW)
     return build_report(projects=[{"id": P1, "name": "Alpha"}], deployments=deployments, counts=counts, taxa=TAXA, first=first, last=last, now=NOW)
 
 
@@ -286,6 +287,45 @@ def test_no_photos_leaves_the_effort():
     bare = from_counts({}, deployments=[])  # a project with no deployment
     assert bare["camera_nights_by_month"] == [{"month": "2026-01", "camera_nights": 0}]
     assert bare["target_20"]["sites"] == 0 and bare["target_6"]["sites_monitored"] == 0
+
+
+def test_the_effort_is_the_functions_key_by_key():
+    """ww-backend#453: the function's camera-nights, in all and per month, are the report's,
+    rounded here. A key it leaves out, as a database before #453 does, is worked out from the
+    deployments: 19 nights."""
+    rats = {"flagged": [{"taxon_id": "t-rat", "deployment_id": D1, "month": "2026-01", "detections": 2}]}
+    both = from_counts({**rats, "camera_nights": 40.004, "camera_nights_by_month": [{"month": "2026-01", "camera_nights": 40.004}]})
+    assert both["target_20"]["camera_nights"] == 40.0
+    assert both["camera_nights_by_month"] == [{"month": "2026-01", "camera_nights": 40.0}]
+    assert species(both["target_6"], "Rattus rattus")["rate"] == 5.0
+    assert species(both["target_6"], "Rattus rattus")["monthly"] == [{"month": "2026-01", "detections": 2, "rate": 5.0}]
+
+    total = from_counts({**rats, "camera_nights": 40})
+    assert (total["target_20"]["camera_nights"], total["camera_nights_by_month"]) == (40, [{"month": "2026-01", "camera_nights": 19}])
+    monthly = from_counts({**rats, "camera_nights_by_month": [{"month": "2026-01", "camera_nights": 40}]})
+    assert (monthly["target_20"]["camera_nights"], monthly["camera_nights_by_month"]) == (19, [{"month": "2026-01", "camera_nights": 40}])
+    assert from_counts({"camera_nights": 0})["target_20"]["camera_nights"] == 0  # an answer, not a missing key
+
+
+def test_the_function_counts_the_effort_the_report_worked_out():
+    """The reference's effort keys (#453) give the report the deployments gave before them."""
+    media = [
+        photo(D1, "2026-01-02T10:00:00+00:00", ai("Rattus rattus", "t-rat")),
+        photo(D2, "2026-01-07T03:00:00+00:00", ai("Apteryx mantelli", "t-kiwi")),
+    ]
+    first = date(2025, 12, 27)
+    rows = {"deployments": DEPLOYMENTS, "media": media, "earlier_media": [], "taxa": TAXA, "first": first, "last": LAST}
+    counted = gbf_reference.counts(**rows, now=NOW)
+    assert counted["deployments"] == [D1, D2, D3]  # the old deployment too, with no camera-night
+    assert counted["camera_nights"] == 5 + 19
+    assert counted["camera_nights_by_month"] == [{"month": "2025-12", "camera_nights": 5}, {"month": "2026-01", "camera_nights": 19}]
+    before = gbf_reference.counts(**rows)
+    assert set(counted) - set(before) == set(gbf_report.EFFORT)
+
+    def built(counts):
+        return build_report(projects=[], deployments=DEPLOYMENTS, counts=counts, taxa=TAXA, first=first, last=LAST, now=NOW)
+
+    assert built(counted) == built(before)
 
 
 def test_the_counts_become_the_species_figures():
@@ -471,10 +511,11 @@ def _tables():
     }
 
 
-def _counts_function(db, protected=()):
+def _counts_function(db, protected=(), effort=gbf_report.EFFORT):
     """A stand-in for ``gbf_report_counts`` over the fake's tables: the reference's counts of the
     projects' live deployments, without the caller's access, which the route checks here. With
-    ``p_area``, the deployments ``protected`` names are inside a protected area."""
+    ``p_area``, the deployments ``protected`` names are inside a protected area. It answers the
+    ``effort`` keys of ww-backend#453 it is given, none for a database before it."""
 
     def run(params):
         start = datetime.fromisoformat(params["p_from"])
@@ -484,21 +525,23 @@ def _counts_function(db, protected=()):
         deployments = gbf_reference.in_area(live, params.get("p_area"), protected=protected, restoring=restoring)
         ids = [d["id"] for d in deployments]
         flagged = [t for t in db.rows("taxa") if t.get("invasive_status") or t.get("conservation_status") in gbf_report.THREATENED_STATUSES]
-        return gbf_reference.counts(
+        counted = gbf_reference.counts(
             deployments=deployments,
             media=gbf_reference.read_media(db, ids, end, start),
             earlier_media=gbf_reference.read_media(db, ids, start),
             taxa=flagged,
             first=start.date(),
             last=(end - timedelta(days=1)).date(),
+            now=datetime.now(timezone.utc),
         )
+        return {k: v for k, v in counted.items() if k in effort or k not in gbf_report.EFFORT}
 
     return run
 
 
-def _clients(tables, protected=()):
+def _clients(tables, protected=(), effort=gbf_report.EFFORT):
     """The service client, which has no function, and the caller's, which has only ``gbf_report_counts``."""
-    return FakeDB(tables), FakeDB({}, rpcs={gbf_report.COUNTS_FUNCTION: _counts_function(FakeDB(tables), protected)})
+    return FakeDB(tables), FakeDB({}, rpcs={gbf_report.COUNTS_FUNCTION: _counts_function(FakeDB(tables), protected, effort)})
 
 
 JANUARY = {"p_project_ids": [P1], "p_from": "2026-01-01T00:00:00+00:00", "p_to": "2026-02-01T00:00:00+00:00"}
@@ -525,10 +568,11 @@ async def test_the_report_counts_live_rows_in_the_period_as_the_caller(monkeypat
     assert r["target_2"] == {"projects": [], **r["target_3"]}
 
 
-async def test_the_areas_count_the_deployments_inside(monkeypatch):
+@pytest.mark.parametrize("effort", [gbf_report.EFFORT, ()], ids=["effort", "before-453"])
+async def test_the_areas_count_the_deployments_inside(monkeypatch, effort):
     tables = _tables()
     tables["projects"][0]["restoration_site"] = True
-    svc, caller = _clients(tables, protected=[D2])
+    svc, caller = _clients(tables, protected=[D2], effort=effort)
     monkeypatch.setattr(gbf_report, "create_service_client", svc.client)
     r = await gbf_report.gbf_report(caller, [P1], FIRST, LAST)
     assert r is not None
@@ -542,6 +586,27 @@ async def test_the_areas_count_the_deployments_inside(monkeypatch):
     assert restored["projects"] == [{"id": P1, "name": "Alpha"}]
     assert (restored["sites_monitored"], restored["camera_nights"], restored["photos"]) == (2, 9 + 26, 2)
     assert restored["species"] == r["target_6"]["species"]
+
+
+@pytest.mark.parametrize(
+    ("effort", "figures"),
+    [
+        (gbf_report.EFFORT, (1, 26, 0)),
+        (("deployments",), (1, 26, 0)),  # its camera-nights worked out here
+        ((), (0, 0, 0)),  # before it, only a deployment with photos is known to be inside
+    ],
+    ids=["effort", "deployments-only", "before-453"],
+)
+async def test_a_camera_inside_without_photos_is_a_site_once_the_function_names_it(monkeypatch, effort, figures):
+    """ww-backend#453: Stream is inside a protected area and ran from 6 January, with no photo."""
+    tables = _tables()
+    tables["media"] = [m for m in tables["media"] if m["deployment_id"] != D2]
+    svc, caller = _clients(tables, protected=[D2], effort=effort)
+    monkeypatch.setattr(gbf_report, "create_service_client", svc.client)
+    r = await gbf_report.gbf_report(caller, [P1], FIRST, LAST)
+    assert r is not None
+    protected = r["target_3"]
+    assert (protected["sites_monitored"], protected["camera_nights"], protected["photos"], protected["species"]) == (*figures, [])
 
 
 @pytest.mark.parametrize("code", ["PGRST202", "42883"])

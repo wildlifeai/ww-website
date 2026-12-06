@@ -226,14 +226,21 @@ def _caller(stack, who="viewer"):
 
 def _python_counts(stack, projects: list[str], first: date, last: date) -> dict:
     """The reference's counts from the same rows, read with the service role: every live photo of
-    the projects' live deployments before the period's end, and every flagged taxon."""
+    the projects' live deployments before the period's end, every flagged taxon, and the effort
+    (ww-backend#453) from the deployments' dates. They are all closed, so ``now`` changes nothing."""
     from app.domain.gbf_report import Period
     from app.services.db_utils import read_all
 
     svc = stack.svc
     period = Period.of_days(first, last)
     deployments = read_all(
-        lambda: svc.table("deployments").select("id, project_id").in_("project_id", projects).is_("deleted_at", "null").order("id")
+        lambda: (
+            svc.table("deployments")
+            .select("id, project_id, deployment_start, deployment_end")
+            .in_("project_id", projects)
+            .is_("deleted_at", "null")
+            .order("id")
+        )
     )
     ids = [d["id"] for d in deployments]
     invasive = read_all(lambda: svc.table("taxa").select("id, scientific_name").eq("invasive_status", True).order("id"))
@@ -245,7 +252,15 @@ def _python_counts(stack, projects: list[str], first: date, last: date) -> dict:
         taxa=list({t["id"]: t for t in invasive + threatened}.values()),
         first=first,
         last=last,
+        now=datetime.now(timezone.utc),
     )
+
+
+def _effort(counts: dict) -> dict:
+    """Takes the effort keys (#453) out of ``counts``: unrounded numbers, compared to the float."""
+    from app.domain.gbf_report import EFFORT
+
+    return {k: counts.pop(k) for k in EFFORT}
 
 
 def test_the_function_counts_what_the_python_counted(stack):
@@ -256,13 +271,23 @@ def test_the_function_counts_what_the_python_counted(stack):
     for projects in (stack.projects, stack.projects[:1], stack.projects[1:]):
         for first, last in PERIODS:
             expected = _python_counts(stack, projects, first, last)
-            assert read_counts(caller, projects, Period.of_days(first, last)) == expected, (projects, first, last)
+            got = read_counts(caller, projects, Period.of_days(first, last))
+            effort, want = _effort(got), _effort(expected)
+            assert got == expected, (projects, first, last)
+            assert effort["deployments"] == want["deployments"], (projects, first, last)
+            assert effort["camera_nights"] == pytest.approx(want["camera_nights"]), (projects, first, last)
+            assert [m["month"] for m in effort["camera_nights_by_month"]] == [m["month"] for m in want["camera_nights_by_month"]]
+            assert [m["camera_nights"] for m in effort["camera_nights_by_month"]] == pytest.approx(
+                [m["camera_nights"] for m in want["camera_nights_by_month"]]
+            ), (projects, first, last)
             seen_flagged += len(expected["flagged"])
     assert seen_flagged > 0  # the data has flagged detections to compare
 
     # The service role has no auth.uid(): it counts nothing, which is why the route sends the caller's session.
     service = read_counts(stack.svc, stack.projects, Period.of_days(*PERIODS[2]))
     assert (service["photos"], service["deployments_with_photos"], service["flagged"]) == (0, [], [])
+    assert (service["deployments"], service["camera_nights"]) == ([], 0)
+    assert {m["camera_nights"] for m in service["camera_nights_by_month"]} == {0}
 
 
 def test_the_route_builds_the_report_from_the_callers_counts(stack):

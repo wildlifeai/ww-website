@@ -23,23 +23,27 @@ definitions, which the guide's method section quotes (``gbf-contribution-report.
 - **Inside an area** (Targets 3 and 2, #374): the same counts with ``p_area``. Target 3 counts
   the deployments whose location a protected area covers (``protected_areas``, DOC's Public
   Conservation Land), Target 2 those of projects their admins mark as restoration sites
-  (``projects.restoration_site``, self-reported). The function names no deployment inside a
-  protected area that took no photo in the period, so Target 3's sites and camera-nights are
-  those of the deployments there with photos.
+  (``projects.restoration_site``, self-reported). The function lists the deployments it counted
+  (``deployments``, ww-backend#453), so a camera inside that ran in the period and took no photo
+  is a site, with its camera-nights.
 
 The photos are counted in the database (#456): ww-backend's ``gbf_report_counts`` (#362) returns
 the photo, AI, review and reviewer counts, each flagged species' detections per deployment and
-month with their first detections, and the reviewed detections per project. Its header lists the
+month with their first detections, the reviewed detections per project, and the effort: the
+deployments it counted and their camera-nights, in all and per month (#453). Its header lists the
 counting rules; ``tests/gbf_reference.py`` keeps the Python they were ported from, which the
 local-stack test compares with it. It counts only what the caller may read, so it is called with
-the caller's session: as the service role it counts nothing. Here: camera-nights, rates, sites,
-cameras, the taxa's names, the sorting and GBIF's figures. ``build_report`` and ``area_figures``
+the caller's session: as the service role it counts nothing. Here: rates, sites, cameras, the
+taxa's names, the sorting, the rounding and GBIF's figures. ``build_report`` and ``area_figures``
 are pure, so the tests pin each figure on fixed counts; the projects, deployments and taxa are
 read with the service role, so the router checks access first.
 
 ``p_area`` and ``restoration_site`` came in one ww-backend change (#442). Until a database has
 it, the call with ``p_area`` answers that no such function exists, and ``target_3`` and
-``target_2`` are None.
+``target_2`` are None. The effort keys came later (#453). Until a database returns one, it is
+worked out here as before, key by key (``EFFORT``): camera-nights from the deployments' dates,
+and Target 3's deployments as those inside with a photo in the period, which leaves out a camera
+there that recorded nothing.
 
 Dates are UTC days, the period's last day included.
 """
@@ -65,6 +69,9 @@ COUNTS_FUNCTION = "gbf_report_counts"
 # call with it: PostgREST finds no such function (PGRST202), or Postgres (42883).
 PROTECTED, RESTORATION = "protected", "restoration"
 AREA_MISSING = ("PGRST202", "42883")
+# Its effort keys (ww-backend#453): the deployments it counted, and their camera-nights in all and
+# per UTC month, unrounded. A database before it leaves them out.
+EFFORT = ("deployments", "camera_nights", "camera_nights_by_month")
 
 # Taxon ids in one ``in.(...)`` filter, to keep the URL short.
 _CHUNK = 100
@@ -177,13 +184,20 @@ def build_report(
     now: datetime,
 ) -> Row:
     """The report from the database's counts (``gbf_report_counts``), the projects' live
-    deployments and the flagged taxa the counts name."""
+    deployments and the flagged taxa the counts name. Camera-nights, in all and per month, are the
+    counts' when they have them (``EFFORT``), else worked out from the deployments."""
     period = Period.of_days(first, last)
     nights = {str(d["id"]): camera_nights(d, period.start, period.end, now) for d in deployments}
     with_photos = {str(d) for d in counts.get("deployments_with_photos") or []}
     monitored = [d for d in deployments if nights[str(d["id"])] > 0 or str(d["id"]) in with_photos]
-    total_nights = sum(nights.values())
-    nights_by_month = {key: sum(camera_nights(d, start, end, now) for d in deployments) for key, start, end in months(period)}
+    # The function's effort (#453), else worked out from the deployments, each key on its own.
+    counted = counts.get("camera_nights")
+    total_nights = sum(nights.values()) if counted is None else float(counted)
+    by_month = counts.get("camera_nights_by_month")
+    if by_month is None:
+        nights_by_month = {key: sum(camera_nights(d, start, end, now) for d in deployments) for key, start, end in months(period)}
+    else:
+        nights_by_month = {str(m["month"]): float(m["camera_nights"]) for m in by_month}
     names = {str(d["id"]): d.get("name") or "" for d in deployments}
 
     by_id = {str(t["id"]): t for t in taxa}
@@ -235,6 +249,14 @@ def area_figures(*, deployments: List[Row], counts: Row, taxa: List[Row], first:
     effort = inside["target_20"]
     species = {s["taxon_id"]: s for s in inside["target_6"]["species"] + inside["target_4"]["species"]}
     return {"camera_nights": effort["camera_nights"], "photos": effort["photos"], **_target(list(species.values()), effort["sites"])}
+
+
+def deployments_inside(deployments: List[Row], counts: Row, before: Iterable[Any]) -> List[Row]:
+    """The ``deployments`` the counts with ``p_area`` counted: those their ``deployments`` key names
+    (#453), else those ``before`` names, for a database without that key."""
+    counted = counts.get("deployments")
+    ids = {str(i) for i in (before if counted is None else counted)}
+    return [d for d in deployments if str(d["id"]) in ids]
 
 
 # ── Reads ───────────────────────────────────────────────────────────
@@ -309,15 +331,19 @@ def _read_report(user_client, project_ids: List[str], first: date, last: date) -
     report = build_report(projects=projects, deployments=deployments, counts=counts, taxa=taxa, first=first, last=last, now=now)
     report["target_3"] = report["target_2"] = None
     if protected is not None:
-        inside = {str(d) for d in protected.get("deployments_with_photos") or []}
         report["target_3"] = area_figures(
-            deployments=[d for d in deployments if str(d["id"]) in inside], counts=protected, taxa=taxa, first=first, last=last, now=now
+            deployments=deployments_inside(deployments, protected, protected.get("deployments_with_photos") or []),
+            counts=protected,
+            taxa=taxa,
+            first=first,
+            last=last,
+            now=now,
         )
         marked = {p["id"] for p in restoring}
         report["target_2"] = {
             "projects": [{"id": p["id"], "name": p.get("name")} for p in restoring],
             **area_figures(
-                deployments=[d for d in deployments if d["project_id"] in marked],
+                deployments=deployments_inside(deployments, restoration, [d["id"] for d in deployments if d["project_id"] in marked]),
                 counts=restoration,
                 taxa=taxa,
                 first=first,
