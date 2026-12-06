@@ -113,7 +113,10 @@ Rules:
   runs only the models; ingest writes the rows with the same pipeline code. Contracts and status:
   [2026-10_aws-reannz-migration](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md).
   A model call that bypasses `get_speciesnet_service()`, `get_bioclip_service()` or
-  `get_dinov3_service()` breaks that path. A batch job's arguments are read again from its
+  `get_dinov3_service()` breaks that path. So does a model input made at ingest, such as a crop
+  from Gemini's box or the motion ROI: the annotate lease ran before it existed, so its label is a
+  miss. The embed lease runs after ingest; recovered crops are classified there (#165,
+  `domain/crop_recovery.py`). A batch job's arguments are read again from its
   dispatch record by the lease (`domain/batch_lease.py`) and by ingest (`jobs/ingest.py`): an
   argument added to `annotate_deployments_job` that those two do not read is silently dropped on
   AWS (`AnnotateRun.of_dispatch` in `jobs/pipeline_run.py` reads its `pipeline` for both).

@@ -616,6 +616,96 @@ async def test_embed_vectors_are_identical_from_the_cluster(tmp_path):
     assert got == expected
 
 
+async def test_an_embed_lease_labels_only_the_crops_it_marks_classify(tmp_path):
+    """#165: BioCLIP on the recovered crops the lease marks, each label with no box (the hero crop)."""
+    marked = list(PHOTOS)[:2]
+    items = [{"media_id": m, "deployment_id": DEP, "url": f"https://crops/{m}", **({"classify": True} if m in marked else {})} for m in PHOTOS]
+    for models, labelled in (
+        ({"dinov3": settings.EMBEDDING_DEFAULT_MODEL, "bioclip": True}, marked),
+        ({"dinov3": settings.EMBEDDING_DEFAULT_MODEL}, []),
+    ):
+        manifest = _manifest(items, kind="embed", models=models)
+        manifest["part_max_photos"] = 10
+        api = FakeApi(manifest)
+        await batch_infer.run(api, tmp_path / f"work-{len(labelled)}", FAKES)  # pyright: ignore[reportArgumentType]
+        (data,) = api.parts.values()
+        part = inference_cache.decode_part(data)
+        assert part.header["contract"] == inference_cache.INFERENCE_CONTRACT == 1
+        assert sorted(part.dinov3) == sorted(PHOTOS)
+        assert sorted(part.bioclip) == sorted((m, None) for m in labelled)
+
+
+async def test_recovered_crop_species_rows_are_identical_from_the_cluster(tmp_path, monkeypatch, photos_on_disk):
+    """#165: the species rows of the photos only Gemini's box or the motion ROI localised are the
+    same whether BioCLIP runs in process or in the embed lease the annotate job's grouping queues."""
+    from app.domain import batch_lease, crop_recovery
+    from app.services import media_evidence
+    from tests.fake_postgrest import FakeDB
+
+    ids = list(PHOTOS)
+    methods = dict(zip(ids, ["vlm_bbox", "motion_roi", "detector"]))
+
+    def database() -> FakeDB:
+        signal = {
+            "signal": "crop_method",
+            "value": None,
+            "source": "crop",
+            "source_version": "animal-crop-v1",
+            "computed_at": "2026-12-06T00:00:00+00:00",
+        }
+        consensus = {"source_type": "consensus", "observation_type": "animal", "review_status": "ai_reviewed", "deleted_at": None}
+        return FakeDB(
+            {
+                "media": [{"id": m, "deployment_id": DEP, "deleted_at": None} for m in ids],
+                "media_assets": [{"media_id": m, "animal_crop_url": m} for m in ids],  # photos_on_disk serves a path's photo
+                "media_evidence": [{"id": f"e-{m}", "media_id": m, "deployment_id": DEP, "value_text": methods[m], **signal} for m in ids],
+                "observations": [{"id": f"c-{m}", "media_id": m, "deployment_id": DEP, **consensus} for m in ids],
+            }
+        )
+
+    def species(db: FakeDB) -> list[dict]:
+        rows = [
+            {k: v for k, v in r.items() if k not in ("id", "classification_timestamp")}
+            for r in db.rows("observations")
+            if r.get("source_type") == "ai"
+        ]
+        return sorted(rows, key=lambda r: json.dumps(r, sort_keys=True, default=str))
+
+    monkeypatch.setattr(settings, "FF_LABEL_CHECKS_ENABLED", False)
+    monkeypatch.setattr(settings, "BIOCLIP_MIN_SCORE", 0.0)
+    media_evidence.reset_probe()
+
+    real = database()
+    monkeypatch.setattr("app.services.supabase_client.create_service_client", real.client)
+    assert await crop_recovery.classify_recovered_crops(DEP) == 2
+
+    leasing = database()
+    monkeypatch.setattr("app.services.supabase_client.create_service_client", leasing.client)
+    monkeypatch.setattr(batch_lease, "create_service_client", leasing.client)
+    work = await batch_lease._embed_work({"name": "embed_deployments_job", "args": [[DEP]]})
+    job = {
+        "job_id": JOB,
+        "kind": "embed",
+        "models": work["models"],
+        "config": work["config"],
+        "items": await batch_lease._items(LEASE, "embed", work["sources"]),
+    }
+    api = FakeApi({"lease_id": LEASE, "heartbeat_seconds": 3600, "part_max_photos": 10, "jobs": [job]})
+    await batch_infer.run(api, tmp_path / "work", FAKES)  # pyright: ignore[reportArgumentType]
+    (data,) = api.parts.values()
+    part = inference_cache.decode_part(data)
+
+    monkeypatch.setattr(bioclip_service, "_service", None)  # the model must not be reachable now
+    cached = database()
+    monkeypatch.setattr("app.services.supabase_client.create_service_client", cached.client)
+    with inference_cache.use(part):
+        assert await crop_recovery.classify_recovered_crops(DEP) == 2
+
+    assert len(species(real)) == 2 and species(real) == species(cached)
+    assert part.misses["bioclip"] == 0
+    media_evidence.reset_probe()
+
+
 # ── ingest ───────────────────────────────────────────────────────────
 
 

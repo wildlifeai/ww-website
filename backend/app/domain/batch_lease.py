@@ -393,6 +393,8 @@ def _crop_item(lease_id: str, crop: dict) -> dict:
         item["url"] = crop["crop_url"]
     else:
         item["path"] = f"/api/worker/lease/{lease_id}/media/{crop['id']}?crop=1"
+    if crop.get("classify"):
+        item["classify"] = True
     return item
 
 
@@ -508,14 +510,28 @@ async def _annotate_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> 
 
 async def _embed_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> dict:
     """The hero crops (``sources``) of one embed job: DINOv3 embeds the same bytes the website stored.
-    The deployments in ``skip`` are left out."""
+    The deployments in ``skip`` are left out.
+
+    The grouping an annotate job queues (``embed_deployments_job``) also marks ``classify`` the
+    crops no classifier saw, those of the photos localisation recovery found
+    (``domain/crop_recovery.py``, #165), and asks for BioCLIP with the rank the finalise will
+    read them with; only with ``FF_BIOCLIP_ENABLED`` on."""
+    from app.domain.crop_recovery import recovered_media_ids
     from app.domain.wildlife_brain import _fetch_crops
 
     args = dispatch.get("args") or []
     model = (dispatch.get("kwargs") or {}).get("model_name") or (args[1] if len(args) > 1 else None) or settings.EMBEDDING_DEFAULT_MODEL
+    recover = settings.FF_BIOCLIP_ENABLED and dispatch.get("name") == "embed_deployments_job"
+    svc = create_service_client() if recover else None
     sources: list[dict] = []
     for dep in (d for d in _job_deployments(dispatch) if d not in skip):
-        sources.extend({"id": c["id"], "deployment_id": c.get("deployment_id"), "crop_url": c.get("crop_url")} for c in await _fetch_crops(dep))
+        recovered = await asyncio.to_thread(recovered_media_ids, svc, dep) if svc is not None else set()
+        for c in await _fetch_crops(dep):
+            source = {"id": c["id"], "deployment_id": c.get("deployment_id"), "crop_url": c.get("crop_url")}
+            sources.append({**source, "classify": True} if c["id"] in recovered else source)
+    if any(s.get("classify") for s in sources):
+        config = {"bioclip_rank": settings.BIOCLIP_RANK, "bioclip_labels": None}
+        return {"models": {"dinov3": model, "bioclip": True}, "config": config, "sources": sources}
     return {"models": {"dinov3": model}, "config": {}, "sources": sources}
 
 

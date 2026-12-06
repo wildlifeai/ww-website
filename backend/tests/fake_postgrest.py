@@ -153,6 +153,8 @@ COLUMNS = {
     },
     # 46_media_assets.sql, 27 Nov 2026 (#449).
     "media_assets": {"media_id", "storage_provider", "storage_key", "thumbnail_url", "preview_url", "animal_crop_url", "created_at"},
+    # 47b_media_evidence.sql (6 Dec 2026, #165).
+    "media_evidence": {"id", "media_id", "deployment_id", "signal", "value", "value_text", "source", "source_version", "computed_at", "run_id"},
     # 60_label_checks.sql, 27 Nov 2026 (#448).
     "label_checks": {
         "id",

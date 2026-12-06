@@ -203,17 +203,22 @@ def hero_detection(rows: list[dict]) -> Optional[dict]:
     return max(boxed, key=lambda r: float(r.get("confidence") or 0.0)) if boxed else None
 
 
+ANIMAL_CROP_VERSION = "animal-crop-v1"
+
+
 class AnimalCropStep(PipelineStep):
     """Crop every AI animal detection on each frame.
 
     Writes one crop per observation to observations.crop_url and points the
     media's hero media_assets.animal_crop_url at the highest-confidence crop.
     Runs after SpeciesNet (needs the detection bboxes it wrote). Creates no
-    observations; produces the crop DINOv3 consumes in Phase 5.
+    observations; produces the crop DINOv3 consumes in Phase 5. Records how
+    each cropped photo's animal was localised, the ``crop_method`` signal
+    (``domain/crop_recovery.py``, #165).
     """
 
     step_type = PipelineStepType.ANIMAL_CROP
-    model_version = "animal-crop-v1"
+    model_version = ANIMAL_CROP_VERSION
 
     async def run(
         self,
@@ -222,11 +227,13 @@ class AnimalCropStep(PipelineStep):
         config: dict[str, Any],
     ) -> PipelineStepResult:
         from app.config import settings
+        from app.domain.crop_recovery import record_crop_methods
         from app.domain.media_registry import generate_motion_roi_crops, generate_observation_crops
 
         start = time.monotonic()
         errors = 0
         cropped_ids: set[str] = set()
+        motion_ids: list[str] = []
         for m in media:
             try:
                 if await generate_observation_crops(m["id"]):
@@ -240,7 +247,7 @@ class AnimalCropStep(PipelineStep):
         # image where SpeciesNet can't load). Gated, off by default.
         if settings.FF_MOTION_ROI_FALLBACK_ENABLED and len(cropped_ids) < len(media):
             try:
-                await generate_motion_roi_crops(
+                motion_ids = await generate_motion_roi_crops(
                     deployment_id,
                     media,
                     skip_media_ids=cropped_ids,
@@ -248,6 +255,20 @@ class AnimalCropStep(PipelineStep):
                 )
             except Exception as exc:
                 logger.warning("motion_roi_fallback_error", deployment_id=deployment_id, error=str(exc))
+
+        try:
+            svc = create_service_client()
+            await asyncio.to_thread(
+                record_crop_methods,
+                svc,
+                [m["id"] for m in media],
+                deployment_id,
+                motion_ids,
+                source_version=ANIMAL_CROP_VERSION,
+                run_id=str(uuid.uuid4()),
+            )
+        except Exception as exc:  # best-effort, as the other steps' signals; the crops are already in
+            logger.warning("crop_method_write_failed", deployment_id=deployment_id, error=str(exc))
 
         return PipelineStepResult(
             step=self.step_type,

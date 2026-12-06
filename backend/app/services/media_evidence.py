@@ -47,8 +47,10 @@ SIGNALS = (
     "evidence_score",
     "evidence_threshold",
     "evidence_weights_version",
+    # How the photo's animal was localised (#165, domain/crop_recovery.py).
+    "crop_method",
 )
-SOURCES = ("speciesnet", "gemini", "edge", "motion", "bursts", "fusion")
+SOURCES = ("speciesnet", "gemini", "edge", "motion", "bursts", "fusion", "crop")
 
 UPSERT_CONFLICT = "media_id,signal,source,source_version"
 _CHUNK = 200

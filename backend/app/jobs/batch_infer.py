@@ -22,7 +22,8 @@ is held, leaves the lease to expire; the reaper requeues the jobs.
 
 Per photo the job records the SpeciesNet prediction, a BioCLIP label for every crop the
 pipeline will make (the boxes ``build_speciesnet_observations`` keeps, or the whole frame
-where there is none) and, for an embed lease, the DINOv3 vector of the hero crop. Each part's
+where there is none) and, for an embed lease, the DINOv3 vector of the hero crop, with a BioCLIP
+label of that crop when the lease marks it ``classify`` (localisation recovery, #165). Each part's
 header carries ``gpu_seconds``, the time of its model calls with the models already loaded
 (:func:`load_models`), which ingest writes to ``annotation_runs`` for the cost split (#585,
 ``domain/gpu_usage.py``).
@@ -279,39 +280,45 @@ async def infer_annotate(fetched: list[dict], job: dict, models: Models, work: P
         for mid, box, path in crops:
             p = by_path.get(path)
             if p is not None:
-                records[mid]["bioclip"].append(
-                    {
-                        "bbox": list(box) if box else None,
-                        "scientific_name": p.scientific_name,
-                        "common_name": p.common_name,
-                        "score": p.score,
-                        "rank": p.rank,
-                    }
-                )
+                records[mid]["bioclip"].append(_label(p, box))
     return list(records.values())
 
 
+def _label(p: Any, box: Optional[tuple[float, float, float, float]]) -> dict:
+    """A BioCLIP prediction as a part records it: ``bbox`` null for a whole frame, or in an embed part the hero crop."""
+    return {"bbox": list(box) if box else None, "scientific_name": p.scientific_name, "common_name": p.common_name, "score": p.score, "rank": p.rank}
+
+
 async def infer_embed(fetched: list[dict], job: dict, models: Models) -> list[dict]:
-    """DINOv3 on the hero crops the website stored."""
+    """DINOv3 on the hero crops the website stored, and BioCLIP on those the lease marks
+    ``classify``, the crops localisation recovery found (#165), each label with no box."""
     if not fetched:
         return []
-    model_name = (job.get("models") or {}).get("dinov3")
-    vectors = await models.dinov3(model_name).embed([f["bytes"] for f in fetched])
-    return [{"media_id": f["media_id"], "deployment_id": f.get("deployment_id"), "dinov3": v} for f, v in zip(fetched, vectors)]
+    flags, config = job.get("models") or {}, job.get("config") or {}
+    vectors = await models.dinov3(flags.get("dinov3")).embed([f["bytes"] for f in fetched])
+    records = [{"media_id": f["media_id"], "deployment_id": f.get("deployment_id"), "dinov3": v} for f, v in zip(fetched, vectors)]
+    marked = [f["local_path"] for f in fetched if f.get("classify")]
+    if flags.get("bioclip") and marked:
+        found = await models.bioclip().predict(marked, labels=config.get("bioclip_labels") or None, rank=config.get("bioclip_rank", "species"))
+        by_path = {p.filepath: p for p in found}
+        for record, f in zip(records, fetched):
+            p = by_path.get(f["local_path"]) if f.get("classify") else None
+            if p is not None:
+                record["bioclip"] = [_label(p, None)]
+    return records
 
 
 async def load_models(job: dict, models: Models) -> None:
     """Load the models ``job`` uses before its part is timed, so the part's ``gpu_seconds`` leave
     loading out (#585). A service without a ``load`` method (the tests' fakes) loads on its first call."""
     flags, config = job.get("models") or {}, job.get("config") or {}
+    services: list[tuple[Any, tuple]] = []
     if job.get("kind") == "embed":
-        services: list[tuple[Any, tuple]] = [(models.dinov3(flags.get("dinov3")), ())]
-    else:
-        services = []
-        if flags.get("speciesnet"):
-            services.append((models.speciesnet(), ()))
-        if flags.get("bioclip"):
-            services.append((models.bioclip(), (config.get("bioclip_labels") or None,)))
+        services.append((models.dinov3(flags.get("dinov3")), ()))
+    elif flags.get("speciesnet"):
+        services.append((models.speciesnet(), ()))
+    if flags.get("bioclip"):
+        services.append((models.bioclip(), (config.get("bioclip_labels") or None,)))
     for service, args in services:
         load = getattr(service, "load", None)
         if callable(load):
