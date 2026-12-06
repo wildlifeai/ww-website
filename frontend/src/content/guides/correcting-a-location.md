@@ -41,9 +41,10 @@ so each site keeps its own photos. You can still save.
 ## Photos' GPS
 
 If your project records GPS in its photos, each photo you upload carries the deployment's point in
-its GPS, the corrected one after a correction, and its altitude when the deployment has one. A
-photo already within a metre of it keeps the camera's GPS. The camera's own values stay in the
-photo's details.
+its GPS, and its altitude when the deployment has one. After a correction, made here or in the
+app, the photos already uploaded take the new point within about a quarter of an hour. A photo
+already within a metre of the point keeps the camera's GPS, and the camera's own values stay in
+the photo's details.
 
 ## Who changed it
 

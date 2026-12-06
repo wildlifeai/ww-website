@@ -348,6 +348,19 @@ upload_images_job:
 |-----|-------|
 | `S3_BUCKET` | The archive. Unset means the API parses EXIF, stores **nothing**, and reports `enabled: false`. The AWS template sets it ([AWS settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)); the `.env` from `scripts/fetch-env.sh` writes the dev bucket. |
 
+**A later correction** ([#582](https://github.com/wildlifeai/ww-website/issues/582)): the photos
+archived before a deployment's location is corrected carry the old point. `set_deployment_location`
+stamps `deployments.location_changed_at`, from the website or the app, and the tick (every 5
+minutes in production, 15 on dev; the reaper loop locally) queues `rewrite_gps_job` for each
+deployment of a GPS-recording project corrected in the last 30 days since its last rewrite, an
+`api_jobs` row of kind `gps_rewrite` (`domain/gps_rewrite.py`). The job reads each of the
+deployment's originals in its own S3 folder and writes back, at the same key, the photos whose GPS
+is off, in calls of at most 10 minutes like the rendition move; a second tick finds nothing to do.
+Every original is in S3 since [#465](https://github.com/wildlifeai/ww-website/issues/465) copied those on Google Drive; a path anywhere else, or in
+another deployment's folder, is left and counted as `not_in_s3` in the job's result. A failed job is tried again an hour later, three times per
+correction. Overwriting an original moved to Glacier Instant Retrieval (after 90 days) costs its
+retrieval and the rest of its 90-day minimum there.
+
 **Idempotency guards** (so re-uploads / partial uploads are safe):
 - **Guard 1, media dedup + self-heal:** an original's S3 key is its content hash
   (`archive_names.compute_file_hash`, with the deployment id), so a key that already exists is

@@ -145,7 +145,8 @@ label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp`
 `worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), and
 `lambda_events` (`/events`, mounted only under `WW_LAMBDA_ROLE`).
 
-**Key domain modules**: `exif`, `exif_gps` (a deployment's point into a photo's EXIF GPS, #582), `photo_preprocessing`,
+**Key domain modules**: `exif`, `exif_gps` (a deployment's point into a photo's EXIF GPS, #582) + `gps_rewrite` (the
+archived originals of a corrected deployment), `photo_preprocessing`,
 `pipeline` (SpeciesNet steps),
 `wildlife_brain` + `embedding_lifecycle` (the DINOv3 "Brain"),
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
@@ -163,7 +164,8 @@ local directory, and the archive), `services/incoming.py` (presigned uploads),
 inference) and `jobs/ingest.py` (its results into the pipeline). Other jobs with a file of their own:
 `jobs/upload.py` (the upload job, one function per phase), `jobs/pipeline_run.py` (*Run AI again*),
 `jobs/camtrapdp_import.py`, `jobs/inat_sync.py`, `jobs/rendition_move.py` (`move_renditions_job`, run by hand,
-[#688](https://github.com/wildlifeai/ww-website/issues/688)).
+[#688](https://github.com/wildlifeai/ww-website/issues/688)), `jobs/gps_rewrite.py` (`rewrite_gps_job`, queued by the
+tick for a corrected deployment, [#582](https://github.com/wildlifeai/ww-website/issues/582)).
 
 ### Adding a feature (backend)
 

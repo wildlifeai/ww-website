@@ -15,6 +15,7 @@ from typing import Any
 
 import structlog
 
+from app.jobs.gps_rewrite import rewrite_gps_job
 from app.jobs.inat_sync import sync_inat_job
 from app.jobs.rendition_move import move_renditions_job
 from app.jobs.store import (
@@ -1188,4 +1189,5 @@ JOBS = [
     nightly_label_checks_job,
     grouping_fill_in_job,
     move_renditions_job,
+    rewrite_gps_job,
 ]
