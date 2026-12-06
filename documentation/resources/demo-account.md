@@ -155,6 +155,10 @@ and persists. Steps, against the staging/prod Supabase project and the `ww-prod`
    which `/api/auth/demo-session` signs in with. A function reads SSM when it starts, so after
    changing one, reload the `api` function, the only one that signs in as the demo
    ([AWS and the REANNZ batch](deployment-guide.md#aws-and-the-reannz-batch)).
+   The demo user's password is changed only by ww-backend's
+   [Rotating the demo password](https://github.com/wildlifeai/wildlife-watcher-backend/blob/dev/documentation/resources/USER-CREDENTIALS-REFERENCE.md#rotating-the-demo-password)
+   step, not in the Supabase dashboard. Set `DEMO_PASSWORD` in `/ww/<env>/` to the same value
+   straight after, then reload the `api` function; until then the demo button fails.
 4. **CORS** is already handled: `/ww/prod/ALLOWED_ORIGINS` names the production site first, and
    any `*.ww-website.pages.dev` is allowed by regex (`backend/app/main.py`).
 

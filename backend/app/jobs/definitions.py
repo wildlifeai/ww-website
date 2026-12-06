@@ -435,23 +435,33 @@ async def generate_manifest_job(job_id: str, params: dict):
         uploaded = await upload_to_storage("firmware", result_path, manifest_bytes, "application/zip")
 
         if uploaded:
+            # The page downloads from result_url, so a bare storage path would be a dead link:
+            # without a signed URL the job fails and says so.
             client = create_service_client()
             try:
                 signed = client.storage.from_("firmware").create_signed_url(
                     result_path,
                     expires_in=900,  # 15 minutes
                 )
-                result_url = signed.get("signedURL", "")
-            except Exception:
-                result_url = result_path
+                result_url = (signed or {}).get("signedURL", "")
+            except Exception as exc:
+                logger.warning("manifest_link_not_signed", job_id=job_id, error=str(exc))
+                result_url = ""
 
-            await update_job(
-                job_id,
-                status=JobStatus.COMPLETED,
-                progress=1.0,
-                result_url=result_url,
-                message="✅ Setup_Package.zip ready for download",
-            )
+            if result_url:
+                await update_job(
+                    job_id,
+                    status=JobStatus.COMPLETED,
+                    progress=1.0,
+                    result_url=result_url,
+                    message="✅ Setup_Package.zip ready for download",
+                )
+            else:
+                await update_job(
+                    job_id,
+                    status=JobStatus.FAILED,
+                    error="Setup_Package.zip was built, but no download link could be made. Generate it again.",
+                )
         else:
             await update_job(
                 job_id,
