@@ -11,7 +11,7 @@ import { Download } from 'lucide-react'
 import { DataTable, type Column } from '../ui/DataTable'
 import { supabase } from '../../config/supabase'
 import {
-  agoLabel, batteryText, feedTime, isNew, messageText, sdFreeText, type FeedRow,
+  agoLabel, batteryText, feedTime, gatewaysText, isNew, messageText, sdFreeText, signalText, type FeedRow,
 } from '../../lib/lorawanFeed'
 import { dayBoundary, fetchMessageLog, logCsv, logFilename, selfTestText } from '../../lib/lorawanLog'
 import { downloadBlob } from '../../lib/liveViewFiles'
@@ -86,6 +86,9 @@ export function LorawanMessages({ feed, names, deploymentIds, cameras }: {
       getValue: messageText },
     { key: 'battery', label: 'Battery', cellStyle: { whiteSpace: 'nowrap' }, getValue: batteryText },
     { key: 'sdFree', label: 'SD free', getValue: sdFreeText },
+    // The gateway that heard it best; how many heard it on hover (#578).
+    { key: 'signal', label: 'Signal', cellStyle: { whiteSpace: 'nowrap' },
+      render: r => <span title={gatewaysText(r)}>{signalText(r)}</span>, getValue: signalText },
     // What the message's health report names; blank when it carries none.
     { key: 'health', label: 'Health', getValue: r => selfTestText(r.selfTestBits) },
   ], [names])
