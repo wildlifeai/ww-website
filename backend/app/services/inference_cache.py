@@ -184,7 +184,8 @@ class PrecomputedSpeciesNet:
         self.part = part
         self.version = SPECIESNET_VERSION
 
-    async def predict(self, image_paths: Sequence[str]) -> list[ImagePrediction]:
+    async def predict(self, image_paths: Sequence[str], locations: Any = None) -> list[ImagePrediction]:
+        """The cluster's predictions; ``locations`` is the in-process signature's, already applied there."""
         out: list[ImagePrediction] = []
         for path in image_paths:
             found = self.part.speciesnet.get(media_id_of(path))

@@ -241,8 +241,19 @@ class SpeciesNetService:
         if self._model is None:
             from speciesnet import SpeciesNet  # heavy (torch/tf) — imported on first use
 
+            from app.services.speciesnet_geofence import allow_in_country
+
             logger.info("speciesnet_loading", model=self.model_name)
-            self._model = SpeciesNet(self.model_name)
+            model = SpeciesNet(self.model_name)
+            # The release's geofence leaves New Zealand's possums, rabbits, deer and mustelids out of
+            # NZL; it applies only to a photo given a country (#714, services/speciesnet_geofence.py).
+            geofence = getattr(getattr(model, "ensemble", None), "geofence_map", None)
+            if isinstance(geofence, dict):
+                logger.info("speciesnet_geofence_amended", country="NZL", entries=len(allow_in_country(geofence)))
+            else:
+                # A release that keeps its geofence elsewhere: New Zealand's taxa stay fenced, so say so.
+                logger.warning("speciesnet_geofence_not_amended", model=self.model_name)
+            self._model = model
         return self._model
 
     def load(self) -> None:
@@ -250,12 +261,22 @@ class SpeciesNetService:
         with self._lock:
             self._get_model()
 
-    async def predict(self, image_paths: Sequence[str]) -> list[ImagePrediction]:
-        """Run the ensemble on local image paths (off the event loop)."""
+    async def predict(self, image_paths: Sequence[str], locations: Optional[Sequence[Optional[Sequence[float]]]] = None) -> list[ImagePrediction]:
+        """Run the ensemble on local image paths (off the event loop).
+
+        ``locations``: one ``[latitude, longitude]`` or None per path, the photo's deployment point.
+        A photo with one is given its country, so SpeciesNet's geofence applies to it (#714).
+        """
         if not image_paths:
             return []
 
         from app.config import settings
+
+        instances: Optional[list[dict]] = None
+        if locations and any(loc is not None for loc in locations):
+            from app.services.speciesnet_geofence import located_instances
+
+            instances = await asyncio.to_thread(located_instances, list(image_paths), list(locations))
 
         def _run() -> dict[str, Any]:
             # Hold the lock across BOTH construction and inference so concurrent
@@ -265,6 +286,12 @@ class SpeciesNetService:
                 # run_mode='single_thread' additionally avoids SpeciesNet's internal
                 # ThreadPool tracing the detector concurrently *within* one predict.
                 try:
+                    if instances is not None:
+                        return model.predict(
+                            instances_dict={"instances": instances},
+                            run_mode=settings.SPECIESNET_RUN_MODE,
+                            progress_bars=False,
+                        )
                     return model.predict(
                         filepaths=list(image_paths),
                         run_mode=settings.SPECIESNET_RUN_MODE,

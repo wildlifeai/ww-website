@@ -66,6 +66,13 @@ class Settings(BaseSettings):
             "across threads/forks and fail with NameError('module is not installed as a submodule')."
         ),
     )
+    FF_SPECIESNET_GEOFENCE_ENABLED: bool = Field(
+        False,
+        description=(
+            "Give SpeciesNet each photo's country, from its deployment's coordinates, so its geofence applies, "
+            "with New Zealand's introduced species allowed (#714, services/speciesnet_geofence.py). Off: no country, as before"
+        ),
+    )
     FF_BIOCLIP_ENABLED: bool = Field(False, description="Enable the BioCLIP secondary/zero-shot classifier pipeline step")
     FF_PER_CROP_CLASSIFY_ENABLED: bool = Field(False, description="One AI observation per detection (not collapsed per image)")
     FF_LABEL_CHECKS_ENABLED: bool = Field(

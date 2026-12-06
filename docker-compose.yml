@@ -60,6 +60,7 @@ services:
       - LOG_LEVEL=${LOG_LEVEL:-info}
       # Wildlife Brain (vectors → Supabase pgvector) / Media Registry
       - FF_SPECIESNET_ENABLED=${FF_SPECIESNET_ENABLED:-false}
+      - FF_SPECIESNET_GEOFENCE_ENABLED=${FF_SPECIESNET_GEOFENCE_ENABLED:-false}
       - FF_BIOCLIP_ENABLED=${FF_BIOCLIP_ENABLED:-false}
       - BIOCLIP_DEVICE=${BIOCLIP_DEVICE:-cpu}
       - FF_PER_CROP_CLASSIFY_ENABLED=${FF_PER_CROP_CLASSIFY_ENABLED:-false}

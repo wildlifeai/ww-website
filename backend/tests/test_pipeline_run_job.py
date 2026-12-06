@@ -509,6 +509,18 @@ async def test_the_lease_runs_the_models_with_the_jobs_settings(lease_env):
     assert steps == [PipelineStepType.SPECIESNET, PipelineStepType.BIOCLIP] and kw["only_unannotated"] is False
 
 
+async def test_the_lease_sends_each_deployments_point_with_the_geofence_on(lease_env, monkeypatch):
+    """#714: the cluster gives SpeciesNet each photo's country from these; off, the config has none."""
+    asked = []
+    monkeypatch.setattr("app.services.speciesnet_geofence.deployment_locations", lambda svc, ids: asked.append(set(ids)) or {DEP: [-41.29, 174.78]})
+    monkeypatch.setattr(settings, "FF_SPECIESNET_GEOFENCE_ENABLED", False)
+    assert "locations" not in (await batch_lease._annotate_work(_dispatch()))["config"]
+
+    monkeypatch.setattr(settings, "FF_SPECIESNET_GEOFENCE_ENABLED", True)
+    work = await batch_lease._annotate_work(_dispatch())
+    assert work["config"]["locations"] == {DEP: [-41.29, 174.78]} and asked == [{DEP}]
+
+
 async def test_the_lease_sends_only_the_selected_photos(lease_env):
     dispatch = {**_dispatch(SELECTED), "args": [[DEP, DEP_B], "u1", False, ["m1", "m2", "m3"]]}
 

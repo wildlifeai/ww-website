@@ -76,6 +76,7 @@ Toggle behaviour without code changes (defined in `backend/app/config.py`):
 | `FF_PUBLIC_API_ENABLED` | `false` | Public data API (`/api/v1/*`) |
 | `FF_GBF_REPORT_ENABLED` | `false` | The GBF contribution report (`GET /api/reports/gbf`) |
 | `FF_SPECIESNET_ENABLED` | `false` | SpeciesNet detector+classifier step |
+| `FF_SPECIESNET_GEOFENCE_ENABLED` | `false` | SpeciesNet's geofence from each deployment's coordinates, New Zealand's introduced species allowed; see [04-AI-PIPELINE](./04-AI-PIPELINE.md) |
 | `FF_BIOCLIP_ENABLED` | `false` | BioCLIP secondary/zero-shot classifier step |
 | `FF_PER_CROP_CLASSIFY_ENABLED` | `false` | One AI observation per detection (not collapsed per image); requires the GPU (the REANNZ batch on AWS); see [04-AI-PIPELINE](./04-AI-PIPELINE.md) |
 | `FF_MOTION_ROI_FALLBACK_ENABLED` | `false` | Motion-ROI crop fallback when SpeciesNet finds no bbox |

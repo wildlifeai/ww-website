@@ -254,6 +254,30 @@ async def test_the_cluster_job_times_each_parts_model_calls_with_the_models_load
     assert events == ["load", "predict", "load", "predict"]
 
 
+async def test_annotate_gives_speciesnet_each_photos_deployment_point(tmp_path):
+    """#714: the lease's points reach SpeciesNet, one per photo; without them it is called as before."""
+    seen: list = []
+
+    class Located(FakeSpeciesNet):
+        async def predict(self, image_paths, locations=None):
+            seen.append(locations)
+            return await super().predict(image_paths)
+
+    fetched = []
+    for n, (mid, dep) in enumerate([("m1", DEP), ("m2", "elsewhere")]):
+        path = tmp_path / f"{mid}.jpg"
+        path.write_bytes(bytes([n + 1]) * 16)
+        fetched.append({"media_id": mid, "deployment_id": dep, "local_path": str(path), "bytes": path.read_bytes()})
+    models = batch_infer.Models(speciesnet=Located, bioclip=FakeBioCLIP, dinov3=FakeDino)  # pyright: ignore[reportArgumentType]
+
+    job = {"models": {"speciesnet": True}, "config": {"locations": {DEP: [-41.29, 174.78]}}}
+    records = await batch_infer.infer_annotate(fetched, job, models, tmp_path)
+    await batch_infer.infer_annotate(fetched, {"models": {"speciesnet": True}, "config": {}}, models, tmp_path)
+
+    assert seen == [[[-41.29, 174.78], None], None]
+    assert all(r["speciesnet"] for r in records)
+
+
 def test_the_cluster_job_keeps_one_dinov3_per_model(monkeypatch):
     """A new DINOv3 service per part loaded the weights again for every part, inside its timing."""
     monkeypatch.setattr(dinov3, "DinoV3Service", FakeDino)
