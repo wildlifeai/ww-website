@@ -21,6 +21,7 @@ from typing import Callable, Dict, List, Optional, TypeVar
 
 import structlog
 from postgrest import CountMethod, ReturnMethod
+from pydantic import ValidationError
 
 from app.schemas.job import (
     EventType,
@@ -830,8 +831,12 @@ async def get_job(job_id: str) -> Optional[JobInfo]:
     return _job_info(job_id, data)
 
 
-def _job_info(job_id: str, data: dict) -> JobInfo:
-    """The job as the API answers it: ``data`` with its newest events and the batch fields."""
+def _job_info(job_id: str, data: dict) -> Optional[JobInfo]:
+    """The job as the API answers it: ``data`` with its newest events and the batch fields.
+
+    None for a stored job that no longer reads as a ``JobInfo`` (a phase or event type since
+    renamed or removed), so one old row reads as not found instead of failing a read of many.
+    """
     event_key = f"job:{job_id}:events"
     mem_events = _memory_events.get(event_key, [])
     events = [json.loads(e) for e in mem_events[-MAX_EVENTS_RETURNED:]]
@@ -842,7 +847,11 @@ def _job_info(job_id: str, data: dict) -> JobInfo:
     data["gpu_batch"] = on_gpu_batch(data)
     data.pop("_next_seq", None)
 
-    return JobInfo(**data)
+    try:
+        return JobInfo(**data)
+    except ValidationError as exc:
+        logger.warning("job_unreadable", job_id=job_id, errors=exc.error_count(), first=str(exc.errors()[0].get("msg")))
+        return None
 
 
 # The most jobs one read answers: POST /api/jobs/status takes this many ids.
@@ -893,8 +902,8 @@ async def get_jobs(job_ids: list[str]) -> list[JobInfo]:
             _memory_events[f"job:{job_id}:events"] = [json.dumps(e) for e in events]
             raw = json.dumps(db_data)
             _memory_store[f"job:{job_id}"] = raw
-        if raw:
-            jobs.append(_job_info(job_id, json.loads(raw)))
+        if raw and (info := _job_info(job_id, json.loads(raw))) is not None:
+            jobs.append(info)
     return jobs
 
 

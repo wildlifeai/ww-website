@@ -17,8 +17,6 @@ export type EventType =
   | 'file_success'
   | 'file_failure'
   | 'file_skip'
-  // No emitter since #564's C4; only in jobs stored before then (backend EventType).
-  | 'folder_created'
   | 'heartbeat'
   | 'stall_warning'
 
