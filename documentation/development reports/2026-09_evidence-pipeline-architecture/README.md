@@ -72,7 +72,7 @@ frames from the SD card, one burst per trigger
 | L3 | `domain/motion_roi.py::compute_motion_roi_per_frame`; `domain/active_learning.py::combine_al_score` | No model calls |
 | L4 | `domain/pipeline.py::GeminiPresenceStep`*, `EvidenceFusionStep`* | Only the consensus row carries the verdict |
 | L5 | `domain/pipeline.py::BioCLIPStep` | Species classifiers never decide presence |
-| L6 | `domain/active_learning.py::get_review_queue`, `qa_report`; `scripts/label_presence.py`*, `scripts/eval_presence.py`* | Only a human closes a case |
+| L6 | `domain/active_learning.py::get_review_queue`, `qa_report`; `scripts/label_presence.py`*, `scripts/eval_presence.py`*, `scripts/eval_quality.py` | Only a human closes a case |
 
 ## 3. The fourteen points
 
@@ -83,7 +83,7 @@ frames from the SD card, one burst per trigger
 | 3 | Never overwrite a model's verdict | L4 | `domain/pipeline.py::delete_superseded_ai_observations` honours it; `BioCLIPStep._refine_crops_per_detection` breaks it | Item 3; P5 |
 | 4 | Presence, localise, species, confidence, human as separate stages | L2, L4 to L6 | `build_speciesnet_observations` decides blank from the detector only; `build_edge_observations` records nothing below threshold | Item 2 records `edge_presence = 0`; P6 |
 | 5 | Localisation recovery | L4 | `domain/crop_recovery.py` ([#165](https://github.com/wildlifeai/ww-website/issues/165)): the animal-crop step records `crop_method` (section 8); a consensus-animal photo cropped from Gemini's box or the motion ROI (`generate_motion_roi_crops`, `FF_MOTION_ROI_FALLBACK_ENABLED`, off) gets BioCLIP's species row, on AWS from the embed lease ([contracts](../2026-10_aws-reannz-migration/README.md#contracts)). Needs `FF_BIOCLIP_ENABLED` and evidence fusion. No DINO attention crop | Issue 6 |
-| 6 | Image-quality class before presence | L1 | no | Issue 5 |
+| 6 | Image-quality class before presence | L1 | `domain/image_quality.py::assess` gives a `quality_class` from pixels and EXIF, and `scripts/eval_quality.py` scores it against human labels; nothing writes it yet ([#164](https://github.com/wildlifeai/ww-website/issues/164)) | Issue 5 |
 | 7 | VLM confidence is not a probability | L4 | `services/gemini_presence.py`* prompt v1 | Item 1 (prompt v2) |
 | 8 | Close the human-review loop | L6 | `domain/active_learning.py::get_review_queue`, `qa_report` | Issue 8 |
 | 9 | Stratified benchmark | L6 | `scripts/eval_presence.py::metrics_by_stratum` (section 10) | Item 1; issue 4 |
@@ -340,12 +340,12 @@ Recall per stratum with `n` and a 95% Wilson interval; no stratum reported as a 
 
 | Stratum | Derivation | How |
 |---|---|---|
-| day / night IR | automatic | EXIF `flash_fired` (tag 0x9209 bit 0, or MakerNote field 8: visible 1, IR 2), else the WW500 exposure, else the greyscale ratio (`scripts/eval_presence.py::light_of`, [#302](https://github.com/wildlifeai/ww-website/issues/302)) |
+| day / night IR | automatic | EXIF `flash_fired` (tag 0x9209 bit 0, or MakerNote field 8: visible 1, IR 2), else the WW500 exposure, else the greyscale ratio (`domain/image_quality.py::light_of`, [#302](https://github.com/wildlifeai/ww-website/issues/302)) |
 | deployment | automatic | `media.deployment_id`; in file-based tools the EXIF deployment id it is matched from, first 8 characters, plus the export folder |
 | burst length | automatic | `burst_len` |
 | size | automatic with a box | box area over frame area, SpeciesNet box else Gemini box, in prompt v2's four sizes (tiny under 2%, small to 10%, medium to 30%, large above) so box, model and human share one vocabulary; else `gemini_size` |
 | border | automatic with a box | box within 2% of a frame edge; else `animal_location` in (`edge`, `corner`) |
-| motion blur | automatic proxy, human confirms | `laplacian_variance_sharpness` below a per-camera cut set from the labelled frames (not built; the human `motion_blur` condition stands in) |
+| motion blur | automatic proxy, human confirms | `domain/image_quality.py::laplacian_sharpness` below a cut set from labelled frames. The cut is provisional: JPEG compression alone lowers the measure (the same WW500 scene reads about 25 as a JPEG and 68 as a BMP), and the labelled set has no human `motion_blur` labels yet, so `eval_presence.py` still leaves this stratum out |
 | close / distant | human | `distance` column |
 | camouflaged, partial | human | `visibility` column |
 | rain, vegetation, fog, obstruction | human | `conditions` column; the quality stage (issue 5) automates these later |

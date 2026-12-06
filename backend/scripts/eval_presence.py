@@ -67,7 +67,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import io
 import json
 import os
 import statistics
@@ -83,31 +82,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.domain.burst_evidence import DEFAULT_GAP_SECONDS  # noqa: E402
 from app.domain.burst_evidence import group_bursts as group_media_bursts  # noqa: E402
 from app.domain.exif import parse_exif_from_bytes  # noqa: E402
+from app.domain.image_quality import light_of  # noqa: E402
 from app.services import gemini_presence as gp  # noqa: E402
 from app.services.gemini_pricing import DEFAULT_MODEL, PRICE_READ_ON, PRICE_SOURCE_URL  # noqa: E402
 from scripts.label_presence import make_frame, media_row  # noqa: E402
 
 T3_MIN_EMPTY_REMOVED = 0.85
 T3_MAX_FALSE_NEGATIVE_RATE = 0.015
-
-# A frame whose colour channels differ by less than this (mean absolute
-# difference on 0-255, after downscaling) is treated as greyscale, i.e. night IR.
-# Only for frames without flash or exposure metadata: the WW500's HM0360 is
-# monochrome, so every frame it takes is greyscale (#302).
-GREYSCALE_MAX_CHANNEL_DIFF = 3.0
-
-# Exposure (``exposure_of``: integration lines x analog gain x digital gain) at or
-# above which a WW500 frame without a fired flash counts as night_ir: full
-# integration (376 lines), analog code 4 (16x) and digital gain 2x, so the AE has
-# run past the analog gain and is spending digital gain. Chosen from the labelled
-# set (2026-09-26, Tommy_WW_Tests left out): integration is 376 lines on all 658
-# frames with a MakerNote, and on the Colorado deployment the analog code climbs
-# from 1 at 17:30 to 4 at 20:15 local time, daylight to dusk. The highest
-# ambient-lit exposure is 6,110 (376, code 4, digital 65); the one frame above the
-# cut (376, code 4, digital 192, ae_mean 5, not converged) is black. The firmware's
-# flash rule (lightSensor.c, analog code above 2) would put 94 of these ambient-lit
-# frames in night_ir.
-LOW_LIGHT_MIN_EXPOSURE = 376 * 16 * 2
 
 # A stratum's recall is reported as a number only from this many answered animal
 # frames (its empty removal from this many empty frames); below, "too few".
@@ -400,50 +381,6 @@ def render_markdown(results: dict[tuple, Metrics], dry_run: bool, n_unsure: int 
 
 
 # ── Strata (derived, no extra labels) ────────────────────────────────
-
-
-def is_greyscale(data: bytes, max_channel_diff: float = GREYSCALE_MAX_CHANNEL_DIFF) -> bool:
-    """True when the frame's colour channels agree within ``max_channel_diff``: a night IR capture."""
-    import numpy as np
-    from PIL import Image
-
-    img = Image.open(io.BytesIO(data)).convert("RGB")
-    img.thumbnail((64, 64))
-    px = np.asarray(img, dtype=np.int16).reshape(-1, 3)
-    if not len(px):
-        return True
-    diff = float((px.max(axis=1) - px.min(axis=1)).mean())
-    return diff <= max_channel_diff
-
-
-def exposure_of(exif: dict) -> Optional[float]:
-    """Integration lines x analog x digital gain from the WW500 MakerNote fields, or None without them.
-
-    The analog code (ANALOG_GAIN bits 4-6, ``hm0360_md.c``) is read as a power of
-    two and the digital gain as 64 = 1x. An all-zero read (no sensor) is None.
-    """
-    lines, analog, digital = (exif.get(k) for k in ("integration_lines", "analog_gain", "digital_gain"))
-    if not lines or analog is None or not digital:
-        return None
-    return lines * 2**analog * digital / 64
-
-
-def light_of(data: bytes, exif: Optional[dict] = None) -> tuple[str, str]:
-    """``(night_ir | day, source)`` for one frame, from the first source it carries.
-
-    ``flash``: EXIF Flash (or the MakerNote copy) says the flash fired, night_ir; a
-    flash that did not fire decides nothing, since the flash can be switched off.
-    ``exposure``: the WW500 MakerNote AE fields against ``LOW_LIGHT_MIN_EXPOSURE``.
-    ``greyscale``: the channel ratio, for frames with neither (other cameras).
-    ``exif`` is the parsed EXIF when the caller already has it.
-    """
-    exif = parse_exif_from_bytes(data) if exif is None else exif
-    if exif.get("flash_fired"):
-        return "night_ir", "flash"
-    exposure = exposure_of(exif)
-    if exposure is not None:
-        return ("night_ir" if exposure >= LOW_LIGHT_MIN_EXPOSURE else "day"), "exposure"
-    return ("night_ir" if is_greyscale(data) else "day"), "greyscale"
 
 
 def source_line(strata: dict[str, dict[str, StratumValue]], family: str, title: str) -> str:
