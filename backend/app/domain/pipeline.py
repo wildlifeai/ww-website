@@ -1194,6 +1194,22 @@ def delete_superseded_ai_observations(svc, media_ids, model_version: str) -> Non
         )
 
 
+async def _deployment_point(svc: Any, deployment_id: str) -> Optional[list[float]]:
+    """The deployment's ``[latitude, longitude]`` for SpeciesNet's geofence (#714), or None: with the
+    flag off, at ingest (the cluster applied it), or for a deployment with no valid point."""
+    from app.config import settings
+    from app.services import inference_cache
+    from app.services.speciesnet_geofence import deployment_locations
+
+    if not settings.FF_SPECIESNET_GEOFENCE_ENABLED or inference_cache.active() is not None:
+        return None
+    try:
+        return (await asyncio.to_thread(deployment_locations, svc, [deployment_id])).get(str(deployment_id))
+    except Exception as exc:  # noqa: BLE001 - without a point the photos run as before, unfenced
+        logger.warning("speciesnet_deployment_point_unread", deployment_id=deployment_id, error=str(exc))
+        return None
+
+
 class SpeciesNetStep(PipelineStep):
     """SpeciesNet ensemble — detection + species classification in one pass.
 
@@ -1251,7 +1267,10 @@ class SpeciesNetStep(PipelineStep):
                     logger.warning("speciesnet_resolve_error", media_id=m.get("id"), error=str(exc))
                     errors += 1
 
-            predictions = await get_speciesnet_service().predict(list(path_to_media.keys()))
+            paths = list(path_to_media.keys())
+            speciesnet = get_speciesnet_service()
+            point = await _deployment_point(svc, deployment_id) if paths else None
+            predictions = await (speciesnet.predict(paths, locations=[point] * len(paths)) if point else speciesnet.predict(paths))
 
             timestamp = datetime.now(timezone.utc).isoformat()
             from app.config import settings

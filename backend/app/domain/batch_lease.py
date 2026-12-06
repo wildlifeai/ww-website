@@ -505,7 +505,14 @@ async def _annotate_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> 
             fetch_pipeline_media, svc, dep, steps, only_unannotated=run.only_unannotated, force=force, media_ids=media_ids, sequence_tag=True
         )
         sources.extend(_burst_sources(media, gap, sources[-1]["burst"] + 1 if sources else 0))
-    return {"models": {"speciesnet": speciesnet, "bioclip": bioclip}, "config": _annotate_config(run), "sources": sources}
+    config = _annotate_config(run)
+    if speciesnet and sources and settings.FF_SPECIESNET_GEOFENCE_ENABLED:
+        # Each deployment's point, from which the cluster gives SpeciesNet the photo's country (#714).
+        # An image from before it ignores the field and runs without, as before: the contract stays 1.
+        from app.services.speciesnet_geofence import deployment_locations
+
+        config["locations"] = await asyncio.to_thread(deployment_locations, svc, {str(s.get("deployment_id") or "") for s in sources})
+    return {"models": {"speciesnet": speciesnet, "bioclip": bioclip}, "config": config, "sources": sources}
 
 
 async def _embed_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> dict:

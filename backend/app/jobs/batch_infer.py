@@ -257,7 +257,12 @@ async def infer_annotate(fetched: list[dict], job: dict, models: Models, work: P
     }
     preds: dict[str, Any] = {}
     if flags.get("speciesnet") and fetched:
-        for pred in await models.speciesnet().predict([f["local_path"] for f in fetched]):
+        paths = [f["local_path"] for f in fetched]
+        # Each photo's deployment point, sent with FF_SPECIESNET_GEOFENCE_ENABLED on, for its country (#714).
+        points = config.get("locations") or {}
+        located = [points.get(str(f.get("deployment_id"))) for f in fetched]
+        service = models.speciesnet()
+        for pred in await (service.predict(paths, locations=located) if any(located) else service.predict(paths)):
             preds[media_id_of(pred.filepath)] = pred
             records[media_id_of(pred.filepath)]["speciesnet"] = prediction_to_json(pred)
     if not flags.get("bioclip"):
