@@ -18,7 +18,7 @@ from fastapi.responses import RedirectResponse
 
 from app.authz import assert_access
 from app.config import settings
-from app.dependencies import get_current_user
+from app.dependencies import get_current_user, require_not_demo
 from app.domain.camtrapdp_export import ExportCaller, ExportSelection, open_signed_link
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job
@@ -30,7 +30,7 @@ from app.schemas.job import JobCreateResponse
 router = APIRouter(prefix="/api/exports", tags=["exports"])
 
 
-@router.post("/camtrapdp")
+@router.post("/camtrapdp", dependencies=[Depends(require_not_demo)])
 @limiter.limit("5/minute")
 async def start_camtrapdp_export(
     request: Request,

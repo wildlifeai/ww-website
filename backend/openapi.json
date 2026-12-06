@@ -2259,7 +2259,7 @@
     },
     "/api/auth/demo-session": {
       "post": {
-        "description": "Mint a session for the shared demo account.\n\nUnauthenticated by design \u2014 this is the \"Try the demo\" button. The\nendpoint self-disables when DEMO_EMAIL/DEMO_PASSWORD are not configured.",
+        "description": "Mint a session for the shared demo account.\n\nUnauthenticated by design \u2014 this is the \"Try the demo\" button. The\nendpoint self-disables when DEMO_EMAIL/DEMO_PASSWORD are not configured.\nEach caller's IP gets 10 a minute, and all callers together 60 a minute (per Lambda\nenvironment), which bounds the sign-ins this server asks Supabase Auth for.",
         "operationId": "create_demo_session_api_auth_demo_session_post",
         "responses": {
           "200": {
@@ -4342,7 +4342,7 @@
     },
     "/api/manifest/generate": {
       "post": {
-        "description": "Enqueue a MANIFEST.zip generation job.\n\nReturns a job_id for polling via GET /api/jobs/{id}.",
+        "description": "Enqueue a MANIFEST.zip generation job.\n\nReturns a job_id for polling via GET /api/jobs/{id}. A project's model, or an\norganisation's own model, is packaged only for a caller who may read it\n(``authz.assert_manifest_access``); the job belongs to the signed-in caller.",
         "operationId": "generate_manifest_api_manifest_generate_post",
         "parameters": [
           {
@@ -4553,7 +4553,7 @@
     },
     "/api/media/thumbnails/{deployment_id}": {
       "post": {
-        "description": "Enqueue an async job to generate thumbnails/previews for existing media.",
+        "description": "Enqueue an async job to generate thumbnails/previews for existing media.\n\nOpen to every reader of the deployment, the demo included, since the grid asks for it on\nits own when a photo has no thumbnail; 6 a minute per account.",
         "operationId": "enqueue_thumbnail_backfill_api_media_thumbnails__deployment_id__post",
         "parameters": [
           {

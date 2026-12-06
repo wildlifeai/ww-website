@@ -119,7 +119,7 @@ router exists only to mint the shared read-only demo session server-side. Detail
 
 | Method · Path | Auth | Description |
 |---|---|---|
-| `POST /api/auth/demo-session` | None (rate-limited 10/min per IP) | Mint a session for the shared demo account → `{ access_token, refresh_token }`. Returns `DEMO_DISABLED` when `DEMO_EMAIL`/`DEMO_PASSWORD` are unset on the server |
+| `POST /api/auth/demo-session` | None (rate-limited 10/min per IP, and 60/min for all callers together in each Lambda environment) | Mint a session for the shared demo account → `{ access_token, refresh_token }`. Returns `DEMO_DISABLED` when `DEMO_EMAIL`/`DEMO_PASSWORD` are unset on the server |
 
 ---
 
@@ -174,13 +174,14 @@ Contract: [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-re
 
 ## Manifest Generation
 
-Build a camera `MANIFEST.zip` firmware package. Async (returns a `job_id`). No auth. Prefix `/api/manifest`.
+Build a camera `MANIFEST.zip` firmware package. Async (returns a `job_id`). Prefix `/api/manifest`. Sign-in is optional, except for a project's model or an organisation's own model (see `model_source`). Rate limit 10/minute.
 
 | Method · Path | Description |
 |---|---|
 | `POST /api/manifest/generate` | Body `ManifestRequest` (`backend/app/schemas/manifest.py`): `model_source` plus the fields that source needs, `camera_type`, `github_branch` (default `main`) → `{ job_id }` |
 
 - **`model_source`:** `My Project` (+ `project_id`, `himax_firmware_id`), which Prepare SD card sends ([AI Model Pipeline](./ai-model-pipeline.md), its "My Project" path) · `Pre-trained Model` (+ `model_name`, `resolution`) · `SenseCap Models` (+ `sscma_model_id`) · `My Organization Models` (+ `org_model_id`) · `No Model`. The older names `project`, `github`, `sscma`, `organisation` and `none` are still accepted. `model_id` and `model_version` (OP 14, OP 15) name the `.TFL`.
+- **Who may package which model:** `My Project` needs read access to the project, and `My Organization Models` with a model outside the General organisation needs a role in one of that model's organisations (or `ww_admin`). Both need a signed-in account with a confirmed email that is not the demo: `401` signed out, `403` for an unconfirmed email or the demo, `404` without access or for an unknown model. A General organisation model, `Pre-trained Model`, `SenseCap Models` and `No Model` need no sign-in. The job belongs to the signed-in caller (`authz.assert_manifest_access`).
 - **GitHub models:** Person Detection `96x96`. The YOLOv8/YOLOv11 detection and pose entries are registered but blocked (the device can only run classifiers; see [AI Model Pipeline](./ai-model-pipeline.md#pre-trained-model-github-zoo)), and `GET /api/models/pretrained/catalog` omits them.
 - **`camera_type`:** default `Grove Vision AI V2`; the per-camera settings are keyed `Raspberry Pi` and `HM0360` (`backend/app/registries/camera_configs.py`).
 
@@ -293,7 +294,7 @@ the standard `ApiResponse` envelope.
 |---|---|
 | `GET /api/media/{media_id}/image` | Serve/proxy a media image (`?size=thumb\|full`); resolves public files / signed URLs. Needs the Bearer header, so a plain `<img>` cannot load it. With the S3 object store (AWS), an `s3://` original, or any other over 4 MiB (more than Lambda can answer, kept a day under `buffer/media/`), is a `307` to a presigned URL valid `S3_PRESIGN_GET_SECONDS` (5 minutes); everything else comes back as bytes |
 | `POST /api/media/{media_id}/observations/{observation_id}/crop` | **Write** (see [Access](#access)), demo refused, behind `FF_LABEL_CHECKS_ENABLED` ([#449](https://github.com/wildlifeai/ww-website/issues/449)). The viewer calls it after a person's box is drawn, moved or removed, and after its undo: crops the photo to the row's box into `observations.crop_url` (`crops/{deployment}/{media}/{observation}.jpg` among the renditions, `RENDITIONS_BASE_URL` on AWS), or clears it when the row has no box, and clears the photo's fingerprint so the next Wildlife Brain run takes the new crop. → `{ observation_id, crop_url }`. `NOT_FOUND` envelope for an observation that is not a live person's row of the photo, `CROP_FAILED` (retryable) when the photo could not be read or the crop stored |
-| `POST /api/media/thumbnails/{deployment_id}` | Make the missing thumbnails/previews for a deployment (async job, in the caller's job list, progress per 25 photos). The grid's Retry on a "No thumbnail" card calls it, and the grid calls it once by itself per deployment. An upload makes its own photos' thumbnails without it |
+| `POST /api/media/thumbnails/{deployment_id}` | Make the missing thumbnails/previews for a deployment (async job, in the caller's job list, progress per 25 photos). The grid's Retry on a "No thumbnail" card calls it, and the grid calls it once by itself per deployment. An upload makes its own photos' thumbnails without it. Rate limit 6/minute |
 | `DELETE /api/media/batch` | Soft-delete media by id list, body `{ "media_ids": [...] }`. Runs as the caller, so RLS changes only photos they uploaded (while at least `project_member`) or any photo in a project they administer; other ids, and ids already deleted, are skipped without an error. Returns `{ deleted, requested, deleted_at, deleted_ids, skipped_ids }`; `deleted_at` is shared by the batch, for Undo. `POST /api/media/batch/restore` (body `{ media_ids, deleted_at }`) undoes it under the same rule and returns `{ restored, restored_ids, skipped_ids }` |
 | `POST /api/media/run-selected` | **Write** per photo (see [Access](#access)): photos the caller cannot change are left out, `403` when that is all of them. The grid's *Run AI again*: body `{ media_ids (up to 200), steps?, confidence_threshold? }`, steps as for `POST /api/pipeline/run` (default `["speciesnet"]`, at least one), with the same flag-built steps added after them. Answers at once with `{ job_id, status: "queued", deployment_ids, media_count }`: one `ai_run` job runs the steps on those photos only, with `only_unannotated` off, so a model skips only the photos it has done itself and those with a human verdict. On AWS it waits for the next REANNZ GPU batch. `PIPELINE_BUSY` (retryable) while an AI job is queued or running on any of their deployments; `INVALID_REQUEST` for `speciesnet` where `POST /api/pipeline/run` refuses it |
 
@@ -334,7 +335,7 @@ Prefix `/api/exports`. JWT required, except the signed download link. Without an
 
 | Method · Path | Description |
 |---|---|
-| `POST /api/exports/camtrapdp` | Start an export of one project with its original photos (#328). Body `{ project_id, deployment_ids?, date_from?, date_to? }`, the filters of ww-backend's `export-camtrap-dp`. Returns `{ job_id }`; poll `GET /api/jobs/{id}`. The job calls the function as the caller, so its `project_viewer` check decides (viewers and organisation managers export too, ww-backend #331); `404` here when the project is in another organisation. Each original goes into the ZIP at the `media/<deploymentID>/<mediaID>.<ext>` path media.csv gives it, read from the archive (S3) with three tries; one that cannot be read stays in media.csv and is named in `datapackage.json`'s description, and the job ends `completed_with_errors`. The ZIP goes to the object store as `exports/<job_id>.zip` (in `S3_BUCKET` on AWS), `result_url` is a read-only link valid for 24 hours that needs no sign-in (on S3 the signed download route below, or a presigned GET while `EXPORT_LINK_SECRET` is unset; a `file:` URL on the `local` backend), and on S3 a lifecycle rule deletes the ZIP 7 days after it is written. Without an object store for the ZIP (`S3_BUCKET` on `s3`; `settings.object_store_configured`) the route answers `FEATURE_DISABLED`, and the website falls back to the metadata-only package. Refused above `CAMTRAPDP_EXPORT_MAX_BYTES` (default 4 GiB). Rate limit 5/minute |
+| `POST /api/exports/camtrapdp` | Start an export of one project with its original photos (#328). Body `{ project_id, deployment_ids?, date_from?, date_to? }`, the filters of ww-backend's `export-camtrap-dp`. Returns `{ job_id }`; poll `GET /api/jobs/{id}`. The job calls the function as the caller, so its `project_viewer` check decides (viewers and organisation managers export too, ww-backend #331); `404` here when the project is in another organisation, `403` for the demo account. Each original goes into the ZIP at the `media/<deploymentID>/<mediaID>.<ext>` path media.csv gives it, read from the archive (S3) with three tries; one that cannot be read stays in media.csv and is named in `datapackage.json`'s description, and the job ends `completed_with_errors`. The ZIP goes to the object store as `exports/<job_id>.zip` (in `S3_BUCKET` on AWS), `result_url` is a read-only link valid for 24 hours that needs no sign-in (on S3 the signed download route below, or a presigned GET while `EXPORT_LINK_SECRET` is unset; a `file:` URL on the `local` backend), and on S3 a lifecycle rule deletes the ZIP 7 days after it is written. Without an object store for the ZIP (`S3_BUCKET` on `s3`; `settings.object_store_configured`) the route answers `FEATURE_DISABLED`, and the website falls back to the metadata-only package. Refused above `CAMTRAPDP_EXPORT_MAX_BYTES` (default 4 GiB). Rate limit 5/minute |
 | `GET /api/exports/camtrapdp/{job_id}/download` | The export's `result_url` on S3 once `EXPORT_LINK_SECRET` is set (#462). No sign-in: the query `name`, `expires` (Unix seconds) and `sig` are the authorisation, `sig` being the hex HMAC-SHA256, keyed with `EXPORT_LINK_SECRET`, of the job id, `name` and `expires`. Each open answers `307` to a fresh presigned GET of `exports/<job_id>.zip` that saves as `name` and lasts `S3_PRESIGN_GET_SECONDS` (300 s), so the link works its whole 24 hours even though a presigned URL dies with the Lambda role session that signed it. `403` for an expired, altered or malformed link, with no reason; `404` on another backend or with the secret unset |
 
 ---
@@ -468,9 +469,12 @@ the HTTP statuses.
 ### Rate Limiting
 
 There is no global limit. Limits are per route (`@limiter.limit`, `backend/app/middleware/rate_limit.py`),
-keyed by the signed-in user (the JWT `sub`), else the IP: `POST /api/auth/demo-session` 10,
-`POST /api/exif/parse` 30, `POST /api/pipeline/run` 10, `POST /api/brain/embed/{deployment_id}` 10,
-`POST /api/models/train` 10, `POST /api/exports/camtrapdp` 5 and `GET /api/reports/gbf` 10 a minute.
+keyed by the signed-in account once the route's auth dependency has verified its token, else the
+client IP: `POST /api/auth/demo-session` 10, `POST /api/exif/parse` 30, `POST /api/manifest/generate` 10,
+`POST /api/pipeline/run` 10, `POST /api/brain/embed/{deployment_id}` 10, `POST /api/models/train` 10,
+`POST /api/media/thumbnails/{deployment_id}` 6, `POST /api/exports/camtrapdp` 5 and
+`GET /api/reports/gbf` 10 a minute. `POST /api/auth/demo-session` also has a cap of 60 a minute
+for all callers together. The counts are kept in memory, so each Lambda environment counts its own.
 The `/api/v1` limits are per API key ([public API guide](public-api-guide.md)). When exceeded, a
 429 in the error envelope, with `retry_after`, the seconds until the caller's next call gets
 through, also sent as `Retry-After` (#647):

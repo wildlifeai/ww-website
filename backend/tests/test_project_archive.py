@@ -170,7 +170,7 @@ def intake(monkeypatch):
     stored: list[bytes] = []
     queued: list[str] = []
 
-    async def user(_authorization):
+    async def user(_request, _authorization):
         return USER
 
     async def classify(_user_id, ids):

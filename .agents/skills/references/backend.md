@@ -201,6 +201,10 @@ itself with `app/authz.py` (levels and status codes:
 * Creating a project needs an active organisation role (`project_creator_org_id`).
 * A route that adds photos or starts AI work in a project also calls `refuse_if_archived`
   (`domain/project_archive.py`) after the access check, answered as `409 PROJECT_ARCHIVED` (#657).
+* A rate-limited route resolves its caller as a dependency (`get_current_user`,
+  `get_optional_user`), never inside the handler: the limiter counts per account only by the id
+  those dependencies record once the token is verified, and by IP otherwise
+  (`middleware/rate_limit.py`).
   A new GPU job kind needs its deployments in `batch_lease._job_deployments`, or neither
   `pending_summary` nor the claim can end it when its project is archived (#682).
 

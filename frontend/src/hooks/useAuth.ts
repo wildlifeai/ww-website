@@ -27,6 +27,15 @@ export async function loginAsDemo() {
   if (error) throw error
 }
 
+/** Sign this browser out: the account menu's Log out and the demo's Exit demo.
+ *
+ * Local scope ends this browser's session only. The global default would also end the
+ * account's sessions on other devices, which for the shared demo account are other visitors'.
+ */
+export async function signOutHere() {
+  await supabase.auth.signOut({ scope: 'local' })
+}
+
 export function useAuth() {
   const [user, setUser] = useState<User | null>(null)
   const [loading, setLoading] = useState(true)
@@ -45,9 +54,7 @@ export function useAuth() {
     return () => subscription.unsubscribe()
   }, [])
 
-  const logout = async () => {
-    await supabase.auth.signOut()
-  }
+  const logout = signOutHere
 
   // The demo account is flagged via app_metadata by scripts/seed_demo.py.
   // Used only for UI affordances (banner, hiding upload); enforcement is RLS.
