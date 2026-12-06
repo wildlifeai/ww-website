@@ -6,7 +6,8 @@ data without signing up — and they can't change anything.
 
 - **Account:** `demo@wildlife.ai` (a real Supabase user, flagged `app_metadata.is_demo = true`)
 - **Access level:** `project_viewer` on a single curated demo project — browse everything, write nothing
-- **Sign-in:** server-side via `POST /api/auth/demo-session` (keeps the password out of the bundle, rate-limited per IP)
+- **Sign-in:** server-side via `POST /api/auth/demo-session` (keeps the password out of the bundle, rate-limited per IP and in total, [API reference](api-reference.md#rate-limiting))
+- **Sign-out:** Exit demo, like Log out, ends only that browser's session (`signOutHere` in `frontend/src/hooks/useAuth.ts`), so other visitors stay signed in
 
 ---
 
@@ -17,8 +18,8 @@ The demo can never mutate data, even though it's a normal signed-in session:
 | Layer | Mechanism | Where |
 |-------|-----------|-------|
 | **Database** | The `project_viewer` role grants `SELECT` on project data; **no write policy accepts it** | `ww-backend` RLS (migration `add_project_viewer_readonly_role`) |
-| **API** | The write check refuses a `project_viewer`, so the demo, with **403** on every route that changes project data with the service role ([Access](api-reference.md#access)); `require_not_demo` also returns **403** on the mutating endpoints (CamtrapDP import, pipeline run, effort, annotations, iNat, …) | `backend/app/authz.py`, `backend/app/dependencies.py` |
-| **UI** | `DemoGuard` disables write controls with a tooltip, guards write routes, and shows a friendly toast instead of a raw error | `frontend/src/components/common/DemoGuard.tsx` |
+| **API** | The write check refuses a `project_viewer`, so the demo, with **403** on every route that changes project data with the service role ([Access](api-reference.md#access)); `require_not_demo` also returns **403** on the mutating endpoints (CamtrapDP import and export, pipeline run, effort, annotations, iNat, …), and `get_verified_user` on the ones that start work (uploads, AI runs, SD card packages of a project's model) | `backend/app/authz.py`, `backend/app/dependencies.py` |
+| **UI** | `DemoGuard` disables write controls with a tooltip, guards write routes (Prepare SD card among them), and shows a friendly toast instead of a raw error; the invitations banner is not shown to the demo | `frontend/src/components/common/DemoGuard.tsx` |
 
 A demo visitor therefore sees disabled buttons and "read-only demo" notices — never a
 `new row violates row-level security policy` or a 403 in the console.

@@ -2,11 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Rate limiting (slowapi).
 
-Keyed by **authenticated user** when a Bearer JWT is present, else by client IP.
-This keeps shared-NAT users from throttling each other and pins abuse to the
-account, not just the IP. The JWT ``sub`` is read unverified (route handlers
-still verify auth via ``get_current_user``); a forged ``sub`` only changes the
-caller's own bucket, and anonymous callers have no token so fall back to IP.
+Keyed by **account** once the route's auth dependency (``get_current_user`` or
+``get_optional_user``) has verified the caller's token, else by client IP. FastAPI resolves a
+route's dependencies before slowapi counts the call, so the verified id is on ``request.state``
+by then; a token that was not verified never picks the key. This keeps shared-NAT users from
+throttling each other and pins a limit to the account.
+
+The client IP is ``request.client.host``. On AWS the Lambda Web Adapter forwards each request
+to uvicorn from 127.0.0.1, which uvicorn trusts for ``X-Forwarded-For`` by default, so the
+host is the address API Gateway records for the caller.
 
 Enforcement is per-route via ``@limiter.limit(...)`` on the abuse-prone /
 expensive endpoints (uploads, AI pipeline, embedding). It is intentionally NOT a
@@ -19,8 +23,6 @@ A refused call gets :func:`rate_limit_exceeded`'s answer, which says when to cal
 browser waits that long and sends the same request again (#647).
 """
 
-import base64
-import json
 import math
 import time
 from typing import Optional
@@ -37,19 +39,19 @@ _FALLBACK_RETRY_AFTER_SECONDS = 60
 
 
 def _user_or_ip(request: Request) -> str:
-    """Rate-limit key: ``user:<sub>`` from the Bearer JWT, else ``ip:<addr>``."""
-    auth = request.headers.get("authorization") or request.headers.get("Authorization")
-    if auth and auth.lower().startswith("bearer "):
-        parts = auth[7:].strip().split(".")
-        if len(parts) == 3:
-            try:
-                payload = parts[1] + "=" * (-len(parts[1]) % 4)  # pad base64url
-                sub = json.loads(base64.urlsafe_b64decode(payload)).get("sub")
-                if sub:
-                    return f"user:{sub}"
-            except Exception:
-                pass  # malformed token → fall through to IP
+    """Rate-limit key: ``user:<id>`` once the auth dependency verified the caller, else ``ip:<addr>``."""
+    user_id = getattr(request.state, "verified_user_id", None)
+    if user_id:
+        return f"user:{user_id}"
     return f"ip:{get_remote_address(request)}"
+
+
+def everyone(request: Request) -> str:
+    """Rate-limit key shared by every caller of a route, for a cap on its total calls.
+
+    The limiter's storage is in memory, so the cap holds per Lambda environment.
+    """
+    return "all"
 
 
 limiter = Limiter(key_func=_user_or_ip)

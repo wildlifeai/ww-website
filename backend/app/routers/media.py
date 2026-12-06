@@ -24,6 +24,7 @@ from app.domain.pipeline import PipelineBusyError
 from app.domain.project_archive import refuse_if_archived
 from app.domain.soft_delete import now_iso, restore_media_as_user, soft_delete_media_as_user
 from app.jobs.pipeline_run import start_selected_run
+from app.middleware.rate_limit import limiter
 from app.schemas.common import ApiError, ApiMeta, ApiResponse, feature_disabled
 from app.schemas.pipeline import PipelineStepType
 from app.services import supabase_client
@@ -105,12 +106,17 @@ async def box_crop(request: Request, media_id: str, observation_id: str, user=De
 
 
 @router.post("/thumbnails/{deployment_id}", dependencies=[Depends(require_deployment_access)])
+@limiter.limit("6/minute")
 async def enqueue_thumbnail_backfill(
     request: Request,
     deployment_id: str,
     user=Depends(get_current_user),
 ):
-    """Enqueue an async job to generate thumbnails/previews for existing media."""
+    """Enqueue an async job to generate thumbnails/previews for existing media.
+
+    Open to every reader of the deployment, the demo included, since the grid asks for it on
+    its own when a photo has no thumbnail; 6 a minute per account.
+    """
     req_id = getattr(request.state, "request_id", None)
 
     from app.jobs.definitions import start_thumbnail_backfill

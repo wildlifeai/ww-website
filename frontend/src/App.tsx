@@ -376,7 +376,7 @@ function Layout({ children }: { children: React.ReactNode }) {
         <div className="container">
           {/* One place for notices above the page (UI audit 01 A5). */}
           <BannerSlot>
-            {user && <InvitationsBanner />}
+            {user && !isDemo && <InvitationsBanner />}
             <UploadQuotaBanner />
             {/* The demo session is a real (read-only) login, so the rest of the app needs no
                 demo-specific code paths. */}
@@ -493,7 +493,7 @@ export default function App() {
               <Route path="/analyse-images" element={<Navigate to="/upload-data" replace />} />
 
               {/* Toolkit */}
-              <Route path="/manifest"     element={<RequireAuth><ManifestPage /></RequireAuth>} />
+              <Route path="/manifest"     element={<RequireAuth><RequireNotDemo feature="Preparing an SD card"><ManifestPage /></RequireNotDemo></RequireAuth>} />
               <Route path="/live-view"    element={<RequireAuth><LiveViewPage /></RequireAuth>} />
               <Route path="/upload-model" element={<RequireAuth><RequireNotDemo feature="Uploading models"><UploadModelPage /></RequireNotDemo></RequireAuth>} />
 

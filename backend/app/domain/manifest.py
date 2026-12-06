@@ -550,6 +550,20 @@ async def _resolve_project_model(client, project_id: str) -> dict:
     }
 
 
+_SOURCE_NAMES = {
+    "My Project": "project",
+    "Pre-trained Model": "github",
+    "SenseCap Models": "sscma",
+    "My Organization Models": "organisation",
+    "No Model": "none",
+}
+
+
+def normalise_model_source(model_source: str) -> str:
+    """The backend name of a manifest's model source: the frontend's label, or already a backend name."""
+    return _SOURCE_NAMES.get(model_source, model_source)
+
+
 # ── Main entry point ─────────────────────────────────────────────────
 
 
@@ -585,18 +599,9 @@ async def generate_manifest(
         himax_firmware_id: Supabase firmware.id for Himax firmware.
     """
     # Map frontend friendly names to backend legacy names
-    if model_source == "My Project":
-        model_source = "project"
-    elif model_source == "Pre-trained Model":
-        model_source = "github"
-        if model_name:
-            model_type = model_name.rsplit(" (", 1)[0]
-    elif model_source == "SenseCap Models":
-        model_source = "sscma"
-    elif model_source == "My Organization Models":
-        model_source = "organisation"
-    elif model_source == "No Model":
-        model_source = "none"
+    if model_source == "Pre-trained Model" and model_name:
+        model_type = model_name.rsplit(" (", 1)[0]
+    model_source = normalise_model_source(model_source)
 
     client = create_service_client()
 
