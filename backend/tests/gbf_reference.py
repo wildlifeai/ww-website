@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
-from app.domain.gbf_report import Period, _ts
+from app.domain.gbf_report import Period, _ts, camera_nights, months
 from app.domain.public_api import is_human_reviewed, is_inaturalist_row, photo_verdict
 from app.services.db_utils import read_all
 
@@ -159,11 +159,22 @@ def _utc(when: datetime) -> str:
     return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def counts(*, deployments: List[Row], media: List[Row], earlier_media: List[Row], taxa: List[Row], first: date, last: date) -> Row:
+def counts(
+    *,
+    deployments: List[Row],
+    media: List[Row],
+    earlier_media: List[Row],
+    taxa: List[Row],
+    first: date,
+    last: date,
+    now: Optional[datetime] = None,
+) -> Row:
     """``gbf_report_counts``' result from rows already read: the projects' live ``deployments``, the
     period's live photos (``media``) and the earlier ones at the same deployments
     (``earlier_media``), each with its live observations in the order written, and the flagged
-    ``taxa``."""
+    ``taxa``. With ``now``, the database's ``now()``, it adds the effort keys of ww-backend#453
+    (``gbf_report.EFFORT``) from the deployments' dates, as ``gbf_report.camera_nights`` and
+    ``months`` count them, unrounded; without, it answers as a database before #453."""
     period = Period.of_days(first, last)
     flagged = Taxa(taxa)
     photos = [p for m in media if (p := photo_of(m, flagged)) and period.start <= p.taken < period.end]
@@ -187,7 +198,7 @@ def counts(*, deployments: List[Row], media: List[Row], earlier_media: List[Row]
     for d in detections(p for p in photos if p.reviewed):
         reviewed[project_of[d.deployment_id]] += 1
 
-    return {
+    out: Row = {
         "photos": len(photos),
         "photos_with_ai": sum(p.ai for p in photos),
         "photos_reviewed": sum(p.reviewed for p in photos),
@@ -200,6 +211,13 @@ def counts(*, deployments: List[Row], media: List[Row], earlier_media: List[Row]
         ],
         "reviewed_detections": [{"project_id": p, "detections": n} for p, n in sorted(reviewed.items())],
     }
+    if now is not None:
+        out["deployments"] = sorted(str(d["id"]) for d in deployments)
+        out["camera_nights"] = sum(camera_nights(d, period.start, period.end, now) for d in deployments)
+        out["camera_nights_by_month"] = [
+            {"month": key, "camera_nights": sum(camera_nights(d, start, end, now) for d in deployments)} for key, start, end in months(period)
+        ]
+    return out
 
 
 def in_area(deployments: List[Row], area: Optional[str], *, protected: Iterable[str] = (), restoring: Iterable[str] = ()) -> List[Row]:
