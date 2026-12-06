@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The GBF contribution report (#371): each figure on fixed data, counted by the Python reference
 of ``gbf_report_counts`` (``gbf_reference.py``), the report built from the function's counts, the
-reads, and the route's access check."""
+figures inside protected and restoration areas (#374), the reads, and the route's access check."""
 
 from datetime import date, datetime, timedelta, timezone
 from itertools import count
 from types import SimpleNamespace
 
 import pytest
+from postgrest.exceptions import APIError
 
 from app.domain import gbf_report
-from app.domain.gbf_report import Period, build_report, camera_nights
+from app.domain.gbf_report import Period, area_figures, build_report, camera_nights
 from tests import gbf_reference
 from tests.fake_postgrest import FakeDB
 
@@ -381,6 +382,44 @@ def test_reviewed_detections_are_per_project():
     assert r["target_20"]["sites"] == 2 and r["target_20"]["cameras"] == 2
 
 
+# ── Inside protected and restoration areas (#374) ───────────────────
+
+
+def test_area_figures_are_the_effort_and_flagged_species_inside():
+    counts = {
+        **NO_COUNTS,
+        "photos": 4,
+        "deployments_with_photos": [D2],
+        "flagged": [
+            {"taxon_id": "t-rabbit", "deployment_id": D2, "month": "2026-01", "detections": 2},
+            {"taxon_id": "t-kiwi", "deployment_id": D2, "month": "2026-01", "detections": 1},
+        ],
+    }
+    inside = area_figures(deployments=[DEPLOYMENTS[1]], counts=counts, taxa=TAXA, first=FIRST, last=LAST, now=NOW)
+    assert (inside["camera_nights"], inside["photos"], inside["sites_monitored"], inside["species_recorded"]) == (10, 4, 1, 2)
+    # The rabbit is invasive and threatened: listed once, highest rate first.
+    assert [(s["scientific_name"], s["detections"], s["rate"]) for s in inside["species"]] == [
+        ("Oryctolagus cuniculus", 2, 20.0),
+        ("Apteryx mantelli", 1, 10.0),
+    ]
+    assert area_figures(deployments=[], counts={}, taxa=TAXA, first=FIRST, last=LAST, now=NOW) == {
+        "camera_nights": 0,
+        "photos": 0,
+        "sites_monitored": 0,
+        "species_recorded": 0,
+        "species": [],
+    }
+
+
+def test_the_reference_counts_the_deployments_inside_the_area():
+    assert gbf_reference.in_area(DEPLOYMENTS, None) == DEPLOYMENTS
+    assert [d["id"] for d in gbf_reference.in_area(DEPLOYMENTS, "protected", protected=[D2])] == [D2]
+    assert gbf_reference.in_area(DEPLOYMENTS, "restoration", restoring=[P2]) == []
+    assert len(gbf_reference.in_area(DEPLOYMENTS, "restoration", restoring=[P1])) == 3
+    with pytest.raises(ValueError, match="p_area"):
+        gbf_reference.in_area(DEPLOYMENTS, "wetland")
+
+
 # ── Reads, against the fake PostgREST ───────────────────────────────
 
 
@@ -432,14 +471,17 @@ def _tables():
     }
 
 
-def _counts_function(db):
+def _counts_function(db, protected=()):
     """A stand-in for ``gbf_report_counts`` over the fake's tables: the reference's counts of the
-    projects' live deployments, without the caller's access, which the route checks here."""
+    projects' live deployments, without the caller's access, which the route checks here. With
+    ``p_area``, the deployments ``protected`` names are inside a protected area."""
 
     def run(params):
         start = datetime.fromisoformat(params["p_from"])
         end = datetime.fromisoformat(params["p_to"])
-        deployments = [d for d in db.rows("deployments") if d["project_id"] in params["p_project_ids"] and d.get("deleted_at") is None]
+        live = [d for d in db.rows("deployments") if d["project_id"] in params["p_project_ids"] and d.get("deleted_at") is None]
+        restoring = [p["id"] for p in db.rows("projects") if p.get("restoration_site")]
+        deployments = gbf_reference.in_area(live, params.get("p_area"), protected=protected, restoring=restoring)
         ids = [d["id"] for d in deployments]
         flagged = [t for t in db.rows("taxa") if t.get("invasive_status") or t.get("conservation_status") in gbf_report.THREATENED_STATUSES]
         return gbf_reference.counts(
@@ -454,9 +496,12 @@ def _counts_function(db):
     return run
 
 
-def _clients(tables):
+def _clients(tables, protected=()):
     """The service client, which has no function, and the caller's, which has only ``gbf_report_counts``."""
-    return FakeDB(tables), FakeDB({}, rpcs={gbf_report.COUNTS_FUNCTION: _counts_function(FakeDB(tables))})
+    return FakeDB(tables), FakeDB({}, rpcs={gbf_report.COUNTS_FUNCTION: _counts_function(FakeDB(tables), protected)})
+
+
+JANUARY = {"p_project_ids": [P1], "p_from": "2026-01-01T00:00:00+00:00", "p_to": "2026-02-01T00:00:00+00:00"}
 
 
 async def test_the_report_counts_live_rows_in_the_period_as_the_caller(monkeypatch):
@@ -464,9 +509,8 @@ async def test_the_report_counts_live_rows_in_the_period_as_the_caller(monkeypat
     monkeypatch.setattr(gbf_report, "create_service_client", svc.client)
     r = await gbf_report.gbf_report(caller, [P1], FIRST, LAST)
     assert r is not None
-    assert caller.calls == [
-        ("gbf_report_counts", {"p_project_ids": [P1], "p_from": "2026-01-01T00:00:00+00:00", "p_to": "2026-02-01T00:00:00+00:00"})
-    ]
+    # Every deployment, then those inside protected areas; no project is a restoration site, so no third call.
+    assert caller.calls == [("gbf_report_counts", JANUARY), ("gbf_report_counts", {**JANUARY, "p_area": "protected"})]
     rat = species(r["target_6"], "Rattus rattus")
     assert rat["detections"] == 2  # m1 and m2; m3 is deleted, m4 is before and m5 after the period
     assert rat["first_detections"] == [{"deployment_id": D2, "deployment_name": "Stream", "date": "2026-01-08"}]
@@ -477,6 +521,61 @@ async def test_the_report_counts_live_rows_in_the_period_as_the_caller(monkeypat
     # Only the taxa the counts name are read.
     assert [rq.filters for rq in svc.requests if rq.table == "taxa"] == [[("id", "in", ["t-rat"])]]
     assert caller.requests == []  # the caller's session only calls the function
+    assert r["target_3"] == {"camera_nights": 0, "photos": 0, "sites_monitored": 0, "species_recorded": 0, "species": []}
+    assert r["target_2"] == {"projects": [], **r["target_3"]}
+
+
+async def test_the_areas_count_the_deployments_inside(monkeypatch):
+    tables = _tables()
+    tables["projects"][0]["restoration_site"] = True
+    svc, caller = _clients(tables, protected=[D2])
+    monkeypatch.setattr(gbf_report, "create_service_client", svc.client)
+    r = await gbf_report.gbf_report(caller, [P1], FIRST, LAST)
+    assert r is not None
+    assert [params.get("p_area") for _, params in caller.calls] == [None, "protected", "restoration"]
+    # Inside a protected area: Stream alone, open from 6 January to past the period, and its rat.
+    protected = r["target_3"]
+    assert (protected["sites_monitored"], protected["camera_nights"], protected["photos"]) == (1, 26, 1)
+    assert [(s["scientific_name"], s["detections"], s["rate"]) for s in protected["species"]] == [("Rattus rattus", 1, 3.85)]
+    # Alpha is a restoration site: every deployment of it, as the whole report.
+    restored = r["target_2"]
+    assert restored["projects"] == [{"id": P1, "name": "Alpha"}]
+    assert (restored["sites_monitored"], restored["camera_nights"], restored["photos"]) == (2, 9 + 26, 2)
+    assert restored["species"] == r["target_6"]["species"]
+
+
+@pytest.mark.parametrize("code", ["PGRST202", "42883"])
+async def test_a_database_without_areas_leaves_them_out(monkeypatch, code):
+    svc, caller = _clients(_tables(), protected=[D2])
+    whole = caller.rpcs[gbf_report.COUNTS_FUNCTION]
+
+    def before_442(params):  # the function before ww-backend#442, which has no p_area
+        if "p_area" in params:
+            raise APIError({"code": code, "message": "Could not find the function public.gbf_report_counts"})
+        return whole(params)
+
+    caller.rpcs[gbf_report.COUNTS_FUNCTION] = before_442
+    monkeypatch.setattr(gbf_report, "create_service_client", svc.client)
+    r = await gbf_report.gbf_report(caller, [P1], FIRST, LAST)
+    assert r is not None
+    assert (r["target_3"], r["target_2"]) == (None, None)
+    assert r["target_20"]["photos"] == 2  # the rest as before
+    assert all("restoration_site" not in [f[0] for f in rq.filters] for rq in svc.requests)  # a column it may not have
+
+
+async def test_another_error_inside_an_area_fails_the_report(monkeypatch):
+    svc, caller = _clients(_tables())
+    whole = caller.rpcs[gbf_report.COUNTS_FUNCTION]
+
+    def timing_out(params):
+        if "p_area" in params:
+            raise APIError({"code": "57014", "message": "canceling statement due to statement timeout"})
+        return whole(params)
+
+    caller.rpcs[gbf_report.COUNTS_FUNCTION] = timing_out
+    monkeypatch.setattr(gbf_report, "create_service_client", svc.client)
+    with pytest.raises(APIError):
+        await gbf_report.gbf_report(caller, [P1], FIRST, LAST)
 
 
 async def test_a_deleted_or_unknown_project_is_no_report(monkeypatch):
@@ -531,7 +630,7 @@ def test_route_answers_a_viewer_and_the_demo(api):
     res = _get(api, P1)
     assert res.status_code == 200
     assert res.json()["data"]["target_20"]["photos"] == 2
-    assert [name for name, _ in api.caller.calls] == ["gbf_report_counts"]
+    assert [name for name, _ in api.caller.calls] == ["gbf_report_counts", "gbf_report_counts"]
 
 
 def test_route_refuses_a_project_the_caller_cannot_see(api):

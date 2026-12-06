@@ -33,6 +33,8 @@ const report: GbfReport = {
     }],
   },
   target_22: { reviewers: 2 },
+  target_3: { camera_nights: 10, photos: 12, sites_monitored: 1, species_recorded: 1, species: [{ ...rat, detections: 1, rate: 10 }] },
+  target_2: { projects: [{ id: 'p1', name: 'Alpha, north' }], camera_nights: 0, photos: 0, sites_monitored: 0, species_recorded: 0, species: [] },
 }
 
 describe('defaultPeriod', () => {
@@ -106,6 +108,15 @@ describe('gbfCsv', () => {
     expect(table).toContain('21,"Alpha, north",published_records,,1234')
     expect(table).toContain('21,"Alpha, north",reviewed_detections,,4')
     expect(table).toContain('21,"Alpha, north",doi,,10.15468/abc123')
+    expect(table).toContain('3,,camera_nights,,10')
+    expect(table).toContain('3,Rattus rattus,rate_per_100_camera_nights,,10')
+    expect(table).toContain('2,"Alpha, north",restoration_site,,yes')
+    expect(table).toContain('2,,sites_monitored,,0')
     expect(table.every(row => row.replace(/"[^"]*"/g, 'x').split(',').length === 5)).toBe(true)
+  })
+
+  it('leaves Targets 3 and 2 out of a report without them', () => {
+    const table = gbfCsv({ ...report, target_3: null, target_2: null }).trimEnd().split('\n').slice(8)
+    expect(table.some(row => /^[32],/.test(row))).toBe(false)
   })
 })

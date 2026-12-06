@@ -3,7 +3,8 @@
 //
 // GbfReportCard: the GBF contribution report on the Toolkit page (#372), one tile per target for
 // the projects picked in the header over a period, with CSV and JSON downloads. Lazy, and shown
-// only while FF_GBF_REPORT_ENABLED is on. What each figure means is in the guide, not here.
+// only while FF_GBF_REPORT_ENABLED is on. Targets 3 and 2 (#374) only where the database counts
+// by area (ww-backend#442). What each figure means is in the guide, not here.
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, Leaf } from 'lucide-react'
@@ -12,8 +13,8 @@ import { apiClient } from '../../lib/apiClient'
 import { saveFile } from '../../lib/camtrapExport'
 import { gbifDatasetUrl } from '../../lib/gbifDataset'
 import {
-  GBF_CAVEAT, GBF_GUIDE, defaultPeriod, fetchGbfReport, gbfCsv, gbfFilename, periodProblem, speciesLabel, targetUrl,
-  type GbfDataset, type GbfReport, type GbfSpecies, type GbfSpeciesTarget,
+  CC_BY, DOC_CREDIT, GBF_CAVEAT, GBF_GUIDE, defaultPeriod, fetchGbfReport, gbfCsv, gbfFilename, periodProblem, speciesLabel, targetUrl,
+  type GbfArea, type GbfDataset, type GbfReport, type GbfSpecies, type GbfSpeciesTarget,
 } from '../../lib/gbfReport'
 import { useProjectSelection } from '../../hooks/useProjectSelection'
 import { ToolCard } from './ToolCard'
@@ -122,6 +123,26 @@ function ReportTiles({ report }: { report: GbfReport }) {
         <Tile target={22} title="Participation">
           <div>{plural(report.target_22.reviewers, 'person', 'people')} reviewed photos</div>
         </Tile>
+        {report.target_3 && (
+          <Tile target={3} title="Protected areas">
+            <AreaFigures area={report.target_3} where="inside DOC protected areas" />
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
+              {DOC_CREDIT}, <a href={CC_BY} target="_blank" rel="noopener noreferrer">CC BY 4.0</a>
+            </div>
+          </Tile>
+        )}
+        {report.target_2 && (
+          <Tile target={2} title="Restoration">
+            {report.target_2.projects.length === 0 ? (
+              <div style={{ color: 'var(--text-muted)' }}>No selected project is marked as a restoration site.</div>
+            ) : (
+              <AreaFigures
+                area={report.target_2}
+                where={`in projects their admins mark as restoration sites: ${report.target_2.projects.map(p => p.name ?? p.id).join(', ')}`}
+              />
+            )}
+          </Tile>
+        )}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
         <button type="button" style={OUTLINE} onClick={() => download(gbfCsv(report), 'text/csv', gbfFilename(report, 'csv'))}>
@@ -165,6 +186,16 @@ function SpeciesFigures({ target, none }: { target: GbfSpeciesTarget; none: stri
         </div>
       ))}
       {target.species.length > 3 && <div style={{ color: 'var(--text-muted)' }}>and {n(target.species.length - 3)} more in the download</div>}
+    </>
+  )
+}
+
+function AreaFigures({ area, where }: { area: GbfArea; where: string }) {
+  return (
+    <>
+      <div>{plural(area.sites_monitored, 'site', 'sites')} {where}</div>
+      <div>{plural(area.camera_nights, 'camera-night', 'camera-nights')}, {plural(area.photos, 'photo', 'photos')}</div>
+      <SpeciesFigures target={area} none="No invasive or threatened species detected there." />
     </>
   )
 }

@@ -8,8 +8,9 @@
  * key, so production asks the failing way once, not on every read.
  *
  * Keys in use: `location_change` (`deployments.location_changed_by`, `location_changed_at`,
- * ww-backend#416, ww-website#582). A key can go once ww-backend's promotion has put its columns on
- * staging: `lorawan_signal` (ww-backend#414, ww-website#578) went with ww-website#579.
+ * ww-backend#416, ww-website#582); `restoration_site` (`projects.restoration_site`, ww-backend#442,
+ * ww-website#374). A key can go once ww-backend's promotion has put its columns on staging:
+ * `lorawan_signal` (ww-backend#414, ww-website#578) went with ww-website#579.
  */
 
 /** A supabase-js answer: what every read here returns. */

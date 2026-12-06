@@ -297,4 +297,7 @@ def test_the_route_builds_the_report_from_the_callers_counts(stack):
         projects=projects, deployments=deployments, counts=counts, taxa=taxa, first=first, last=last, now=datetime.now(timezone.utc)
     )
     expected["target_21"]["datasets"] = asyncio.run(with_gbif_figures(expected["target_21"]["datasets"]))  # no keys: GBIF is not asked
-    assert res.json()["data"] == expected
+    data = res.json()["data"]
+    # Targets 3 and 2 (#374) are counted again inside each area: there, only that ww-backend dev has them.
+    assert isinstance(data.pop("target_3"), dict) and isinstance(data.pop("target_2"), dict)
+    assert data == expected
