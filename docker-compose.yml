@@ -27,10 +27,15 @@ services:
       - EMAIL_FROM=${EMAIL_FROM:-}
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       # AWS + REANNZ batch (2026-10_aws-reannz-migration). The object store is a directory in
-      # the container (local). Originals are archived to S3 whenever S3_BUCKET is set, and S3_*
-      # are not passed, so a compose stack has no archive: an upload is parsed, then
-      # answers upload_job "server_disabled" and stores nothing. To keep originals, list
-      # S3_BUCKET, S3_REGION and AWS credentials here.
+      # the container (local). Originals are archived to S3_BUCKET and read back from it, as the
+      # venv backend does: with the fetched .env that is the dev bucket, reached with the AWS
+      # sign-in of the shell that runs compose (AWS_PROFILE, after `aws sso login`) through the
+      # read-only ~/.aws below. No credential is in the image. Without S3_BUCKET an upload is
+      # parsed, then answers upload_job "server_disabled" and stores nothing.
+      - S3_BUCKET=${S3_BUCKET:-}
+      - S3_REGION=${S3_REGION:-}
+      # Bare, so an unset AWS_PROFILE stays unset: an empty one is a profile boto3 cannot find.
+      - AWS_PROFILE
       - OBJECT_STORE_BACKEND=${OBJECT_STORE_BACKEND:-local}
       - LOCAL_OBJECT_STORE_DIR=${LOCAL_OBJECT_STORE_DIR:-}
       - WORKER_BACKEND=${WORKER_BACKEND:-local}
@@ -67,6 +72,11 @@ services:
       - HF_TOKEN=${HF_TOKEN:-}
       - EMBEDDING_DEFAULT_MODEL=${EMBEDDING_DEFAULT_MODEL:-dinov3-vith}
       - EMBEDDING_DEVICE=${EMBEDDING_DEVICE:-cpu}
+    volumes:
+      # The host's AWS profiles and SSO token cache, read-only: botocore reads the token
+      # `aws sso login` cached and cannot write a refreshed one, so sign in again on the host
+      # when it expires. The container runs as root, so its home is /root.
+      - ~/.aws:/root/.aws:ro
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 30s

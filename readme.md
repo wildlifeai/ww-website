@@ -239,9 +239,12 @@ base-only `docker compose up` can't clobber the ~10 GB ML image, which was the r
 `No module named 'speciesnet'`. After `docker compose down`, a host-wide `docker image prune -a`
 deletes that image, and the next start builds it again.
 
-This stack has no AWS access: compose passes no `S3_*` setting and no AWS sign-in, so it stores
-no upload and reads no original from S3. The local path that does is the venv backend
-([00-GETTING-STARTED](./documentation/onboarding/00-GETTING-STARTED.md#2-backend-fastapi)).
+This stack stores uploads and reads originals as the venv backend does
+([00-GETTING-STARTED](./documentation/onboarding/00-GETTING-STARTED.md#2-backend-fastapi)): compose
+passes `S3_BUCKET` and `S3_REGION` from `.env` and `AWS_PROFILE` from the shell or `.env`, and
+mounts `~/.aws` read-only, so the container uses your `aws sso login`. Sign in before
+`docker compose up`, and again when the sign-in expires; no credential goes into the image. With
+the fetched `.env` that is the dev bucket and cloud dev's database.
 
 **Enable the flags** in `.env`: `FF_SPECIESNET_ENABLED` and `FF_BIOCLIP_ENABLED`, both off by
 default; the Wildlife Brain has no flag, and skips the embed without `HF_TOKEN`. What each does:
@@ -266,7 +269,7 @@ HF model, put a token in `HF_TOKEN` (SpeciesNet/BioCLIP need none). Architecture
 | iNaturalist / pipeline endpoints answer `FEATURE_DISABLED` | They are feature-flagged off by default, see [the flag table](./documentation/onboarding/01-TECHNOLOGY-STACK.md#feature-flags). |
 | `No module named 'speciesnet'` / `torch` in a job | The container is on the lean base image. Rebuild + start with **both** compose files, see [Running the AI/ML pipeline locally](#running-the-aiml-pipeline-locally). |
 | `libxcb.so.1: cannot open shared object file` during inference | OpenCV system libs missing, rebuild the **dev** image (the Dockerfile installs `libgl1`, `libxcb1`, …). |
-| Uploaded images don't appear in Media | With the fetched `.env`, the upload job archives to the dev bucket: start the backend with `AWS_PROFILE=ww-dev` in its shell, after `aws sso login`. Without `S3_BUCKET` the backend archives nothing: the upload answers `upload_job` `server_disabled` and the dock fails the run. |
+| Uploaded images don't appear in Media | With the fetched `.env`, the upload job archives to the dev bucket: start the backend, venv or Docker, with `AWS_PROFILE=ww-dev` in its shell, after `aws sso login`. Without `S3_BUCKET` the backend archives nothing: the upload answers `upload_job` `server_disabled` and the dock fails the run. |
 | Upload ends "✅ Pipeline Complete" but no images appear anywhere | The upload buffer (`OBJECT_STORE_BACKEND`) failed before any job was enqueued, check `upload_job.status`/`error` in the `POST /api/exif/parse` response. Compose reads `.env` at container start, recreate the API container (both compose files) after editing it. |
 | A venv `uvicorn` on :8000 never receives requests | The Docker stack already publishes port 8000, browsers resolve `localhost` to `::1` first and reach the container, silently shadowing a venv server bound to `127.0.0.1`. Use the container, or stop it before running `uvicorn`. |
 | Vite env vars undefined | Root `.env` only; `vite.config.ts` maps `SUPABASE_URL`→`VITE_SUPABASE_URL`, etc. No `frontend/.env` needed. |

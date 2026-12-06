@@ -1,6 +1,6 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Every feature flag reaches the API container that docker compose starts (issue 435).
+"""Every feature flag (issue 435), and the AWS access uploads need, reach the API container compose starts.
 
 Compose gives the ``api`` service only the variables its ``environment`` names, so a flag that
 is not named there stays at its default in the container, whatever the root ``.env`` says. The
@@ -75,3 +75,15 @@ def test_source_reads_only_the_variable_itself():
     assert _source("true") == ""
     assert _source("${FF_X:-false} ") == ""
     assert _source("x${FF_X}") == ""
+
+
+def test_the_api_reaches_the_bucket_with_the_host_sign_in_and_no_key():
+    """The api archives to S3 as a venv backend does: the bucket from .env, the profile from the
+    shell or .env, the host's ~/.aws read-only, and no AWS key in the compose files."""
+    env = _merged_environment()
+    assert _source(env["S3_BUCKET"]) == "S3_BUCKET" and _source(env["S3_REGION"]) == "S3_REGION"
+    # Bare: unset stays unset, as boto3 cannot find an empty profile.
+    assert env["AWS_PROFILE"] == "${AWS_PROFILE}"
+    assert not [name for name in env if name in {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}]
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    assert "~/.aws:/root/.aws:ro" in services["api"]["volumes"]

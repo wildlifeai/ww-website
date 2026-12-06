@@ -109,10 +109,12 @@ How the accounts are laid out and how a person signs in:
   pipeline step's flag fails a test until it does. A flag there is the local switch, so it stays
   when dev and production both have it on, as `FF_SPECIESNET_ENABLED` did in #563), so a local
   backend's uploads need
-  `AWS_PROFILE` set in the shell that starts it; `.env` cannot
-  set it, as pydantic-settings does not export to `os.environ`, where boto3 looks. That is a venv
-  backend: the compose stack passes no `S3_*` setting and no AWS sign-in, so it stores no upload
-  and reads no original from S3. Either way it writes to cloud dev's database and bucket.
+  `AWS_PROFILE` set in the shell that starts it. For a venv backend `.env` cannot set it, as
+  pydantic-settings does not export to `os.environ`, where boto3 looks. The compose stack passes
+  `S3_BUCKET`, `S3_REGION` and `AWS_PROFILE` (from the shell or `.env`) and mounts `~/.aws`
+  read-only at `/root/.aws`, so the container signs in with the host's cached `aws sso login`
+  token and stores uploads like a venv backend; it cannot write a refreshed token, so an expired
+  sign-in is renewed on the host. Either way it writes to cloud dev's database and bucket.
 * Deploying from a workstation, including the Windows ECR login trap: the "Setting up step 1"
   table in the
   [migration report](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
