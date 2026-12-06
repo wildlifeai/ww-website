@@ -3,7 +3,7 @@ title: Project settings and roles
 description: What each project role can change on the Settings page, and how defaults, notifications and members work.
 category: Setup
 order: 30
-updated: 2026-12-05
+updated: 2026-12-06
 ---
 
 Open **Settings** from your avatar menu. Click a project's row to see its settings in a panel on
@@ -21,6 +21,7 @@ use; the demo account can look but not change anything.
 | Members | See | See, invite, change roles and remove |
 | Defaults | See | Change |
 | Notifications | Change your own | Change your own |
+| Usage | | See |
 
 If a default needs changing and you are not an admin, ask one of the project's admins; the
 Members tab shows who they are.
@@ -79,6 +80,17 @@ starts once an email provider is set up for the site, and mobile notifications a
 Wildlife Watcher app.
 For species detections you can type part of a species name, for example "rat", to hear only
 about matching detections.
+
+## Usage
+
+The **Usage** tab shows, for a month, what each person in the project used: photos uploaded in
+the month, gigabytes of original photos held at the month's end, and minutes of GPU time spent on
+the AI runs they or their uploads started. Months are UTC: in New Zealand a month starts at 1 pm
+on the 1st in summer, noon in winter. GPU time is recorded from December 2026, so earlier months
+show none.
+
+System admins see every project's usage, and the month's hosting costs shared out by it, under
+**Usage** in the avatar menu.
 
 ## Your password
 

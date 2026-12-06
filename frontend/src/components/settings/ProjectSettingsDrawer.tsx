@@ -5,9 +5,11 @@
 // row on Settings (UI audit 05 #9). The header names the project. The tabs follow the user's role
 // (decisions 1 and 8): Details and Delete for project admins; Members for everyone who can see
 // the project, with invite and remove for admins; Defaults for everyone, read-only below admin;
-// Notifications for members and admins, since saving a rule needs project_member.
+// Notifications for members and admins, since saving a rule needs project_member; Usage, the
+// project's monthly counts by user (#585), for admins and never the demo account.
 import { useState } from 'react'
 import { Trash2, X } from 'lucide-react'
+import { useAuth } from '../../hooks/useAuth'
 import { useProjectRoles } from '../../hooks/useProjectRoles'
 import { useSaveStatus } from '../../hooks/useSaveStatus'
 import type { ProjectDetails } from '../../lib/projectDetails'
@@ -16,12 +18,13 @@ import { NotificationRulesPanel } from './NotificationRulesPanel'
 import { ProjectDefaultsPanel } from './ProjectDefaultsPanel'
 import { GbifDatasetField } from './GbifDatasetField'
 import { ProjectDetailsPanel } from './ProjectDetailsPanel'
+import { ProjectUsagePanel } from './ProjectUsagePanel'
 import { SaveStatus } from './SaveStatus'
 
-type Tab = 'details' | 'members' | 'defaults' | 'notifications'
+type Tab = 'details' | 'members' | 'defaults' | 'notifications' | 'usage'
 
 const TAB_LABEL: Record<Tab, string> = {
-  details: 'Details', members: 'Members', defaults: 'Defaults', notifications: 'Notifications',
+  details: 'Details', members: 'Members', defaults: 'Defaults', notifications: 'Notifications', usage: 'Usage',
 }
 
 const MUTED: React.CSSProperties = { color: 'var(--text-muted)' }
@@ -35,12 +38,14 @@ export function ProjectSettingsDrawer({ project, onClose, onDetailsSaved, onDele
   onDelete: () => void
 }) {
   const roles = useProjectRoles()
+  const { isDemo } = useAuth()
   const admin = roles.isProjectAdmin(project.id)
   const tabs: Tab[] = roles.loading ? [] : [
     ...(admin ? ['details' as const] : []),
     'members',
     'defaults',
     ...(roles.canWrite(project.id) ? ['notifications' as const] : []),
+    ...(admin && !isDemo ? ['usage' as const] : []),
   ]
   const [picked, setPicked] = useState<Tab | null>(null)
   const tab = picked && tabs.includes(picked) ? picked : tabs[0]
@@ -138,6 +143,7 @@ export function ProjectSettingsDrawer({ project, onClose, onDetailsSaved, onDele
           {tab === 'notifications' && (
             <NotificationRulesPanel projectId={project.id} onSaved={save.report} />
           )}
+          {tab === 'usage' && <ProjectUsagePanel projectId={project.id} />}
         </div>
 
         {save.status && (

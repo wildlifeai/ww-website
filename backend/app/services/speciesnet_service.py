@@ -245,6 +245,11 @@ class SpeciesNetService:
             self._model = SpeciesNet(self.model_name)
         return self._model
 
+    def load(self) -> None:
+        """Load the ensemble now, under the lock, so a timed call does not (``jobs/batch_infer.py``). Blocking."""
+        with self._lock:
+            self._get_model()
+
     async def predict(self, image_paths: Sequence[str]) -> list[ImagePrediction]:
         """Run the ensemble on local image paths (off the event loop)."""
         if not image_paths:

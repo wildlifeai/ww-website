@@ -25,6 +25,7 @@ import pytest
 from PIL import Image
 
 from app.config import settings
+from app.domain import gpu_usage
 from app.jobs import batch_infer, ingest
 from app.services import bioclip_service, dinov3, inference_cache, locks, object_store, speciesnet_service
 from app.services.bioclip_service import CropPrediction
@@ -226,6 +227,38 @@ async def test_the_cluster_job_uploads_parts_reports_failures_and_stops_when_the
     first = inference_cache.decode_part(api.parts[f"/parts/{JOB}/1"])
     assert all(r["speciesnet"] and len(r["bioclip"]) == 2 for r in first.records)
     assert not list((tmp_path / "work").iterdir())  # the photos are cleaned up after each part
+
+
+async def test_the_cluster_job_times_each_parts_model_calls_with_the_models_loaded(tmp_path, monkeypatch):
+    """#585: a part's header carries its model calls' time, the models loaded before the clock starts."""
+    from types import SimpleNamespace
+
+    events: list[str] = []
+
+    class Loaded(FakeSpeciesNet):
+        def load(self):
+            events.append("load")
+
+        async def predict(self, image_paths):
+            events.append("predict")
+            return await super().predict(image_paths)
+
+    clock = iter([100.0, 102.25, 200.0, 201.0])
+    monkeypatch.setattr(batch_infer, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    api = FakeApi(_manifest([{"media_id": m, "deployment_id": DEP, "path": f"/media/{m}"} for m in PHOTOS]))
+    models = batch_infer.Models(speciesnet=Loaded, bioclip=FakeBioCLIP, dinov3=FakeDino)
+    assert await batch_infer.run(api, tmp_path / "work", models) == 1  # pyright: ignore[reportArgumentType]
+
+    headers = [inference_cache.decode_part(api.parts[f"/parts/{JOB}/{n}"]).header for n in (1, 2)]
+    assert [h["gpu_seconds"] for h in headers] == [2.25, 1.0]
+    assert events == ["load", "predict", "load", "predict"]
+
+
+def test_the_cluster_job_keeps_one_dinov3_per_model(monkeypatch):
+    """A new DINOv3 service per part loaded the weights again for every part, inside its timing."""
+    monkeypatch.setattr(dinov3, "DinoV3Service", FakeDino)
+    models = batch_infer.default_models()
+    assert models.dinov3(None) is models.dinov3(None)
 
 
 async def test_the_cluster_job_asks_for_pages_and_reads_each_part_just_before_it(tmp_path):
@@ -586,10 +619,10 @@ async def test_embed_vectors_are_identical_from_the_cluster(tmp_path):
 # ── ingest ───────────────────────────────────────────────────────────
 
 
-async def _store_part(records, part=1, kind="annotate"):
+async def _store_part(records, part=1, kind="annotate", **header):
     from app.domain.batch_lease import part_key
 
-    data = inference_cache.encode_part({"lease_id": LEASE, "job_id": JOB, "part": part, "kind": kind}, records)
+    data = inference_cache.encode_part({"lease_id": LEASE, "job_id": JOB, "part": part, "kind": kind, **header}, records)
     await object_store.put_object(part_key(LEASE, JOB, part), data)
 
 
@@ -627,6 +660,38 @@ async def test_ingest_runs_the_pipeline_on_the_part_once(ingest_env, monkeypatch
     assert dep == DEP and media_ids == ["m1"] and active is not None
     assert await ingest.ingest_results_part(LEASE, JOB, 1) == "skipped"
     assert len(ingest_env) == 1 and finalize.await_count == 1
+
+
+async def test_ingest_shares_a_parts_gpu_time_among_its_deployments(ingest_env, monkeypatch):
+    """#585: each deployment's run gets its photos' share of the part's GPU time, under an id
+    derived from the part, so a second try of the part records the same row."""
+    other = "d0000000-0000-4000-8000-0000000000bb"
+    runs: dict[str, tuple] = {}
+
+    async def run_pipeline(deployment_id, steps, **kw):
+        runs[deployment_id] = (kw.get("gpu_seconds"), kw.get("annotation_run_id"))
+
+    monkeypatch.setattr("app.domain.pipeline.run_pipeline", run_pipeline)
+    monkeypatch.setattr(ingest, "finalize_if_complete", AsyncMock(return_value=False))
+    records = [{"media_id": m, "deployment_id": DEP} for m in ("m1", "m2", "m3")] + [{"media_id": "m4", "deployment_id": other}]
+    await _store_part(records, gpu_seconds=8.0)
+
+    assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"
+    assert runs == {DEP: (6.0, gpu_usage.run_id(LEASE, JOB, "1", DEP)), other: (2.0, gpu_usage.run_id(LEASE, JOB, "1", other))}
+
+
+async def test_a_part_without_gpu_time_records_none(ingest_env, monkeypatch):
+    """A part from a GPU image that did not time its calls leaves the column NULL."""
+    runs: dict[str, Any] = {}
+
+    async def run_pipeline(deployment_id, steps, **kw):
+        runs[deployment_id] = kw.get("gpu_seconds")
+
+    monkeypatch.setattr("app.domain.pipeline.run_pipeline", run_pipeline)
+    monkeypatch.setattr(ingest, "finalize_if_complete", AsyncMock(return_value=False))
+    await _store_part([{"media_id": "m1", "deployment_id": DEP}])
+    await ingest.ingest_results_part(LEASE, JOB, 1)
+    assert runs == {DEP: None}
 
 
 async def test_ingest_refuses_a_part_of_another_job(ingest_env):
@@ -1404,6 +1469,35 @@ async def test_finalize_runs_an_embed_job_on_all_its_vectors(monkeypatch):
     await ingest.ingest_results_part(LEASE, JOB, 1)
     await ingest.ingest_results_part(LEASE, JOB, 2)
     assert seen == {"job": JOB, "dep": DEP, "vectors": ["m1", "m2"]}
+
+
+async def test_finalize_records_an_embed_jobs_gpu_time_per_deployment(monkeypatch):
+    """#585: an embed job's GPU time goes on one DINOv3 run per deployment, owned by the job's
+    owner, by its photos; a finalise run again adds nothing."""
+    from app.domain.batch_lease import done_key
+    from tests.fake_postgrest import FakeDB
+
+    other = "d0000000-0000-4000-8000-0000000000bb"
+    db = FakeDB({"api_jobs": [{"id": JOB, "status": "running", "job_data": {"user_id": "u1"}}], "annotation_runs": []})
+    monkeypatch.setattr(ingest, "create_service_client", db.client)
+    dispatch = {"backend": "batch", "name": "embed_deployment_job", "kind": "embed", "args": [DEP, None], "kwargs": {}}
+    monkeypatch.setattr(ingest, "_dispatch_of", AsyncMock(return_value=dispatch))
+    monkeypatch.setattr(ingest, "refresh_job", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.jobs.definitions.embed_deployment_job", AsyncMock())
+    part_one = [{"media_id": m, "deployment_id": DEP, "dinov3": [0.1]} for m in ("m1", "m2")]
+    await _store_part(part_one, part=1, kind="embed", gpu_seconds=3.0, embedding_model="dinov3-vits16")
+    await _store_part([{"media_id": "m3", "deployment_id": other, "dinov3": [0.2]}], part=2, kind="embed", gpu_seconds=1.5)
+    await object_store.put_object(done_key(LEASE, JOB), json.dumps({"parts_total": 2}).encode())
+    await ingest.ingest_results_part(LEASE, JOB, 1)
+    await ingest.ingest_results_part(LEASE, JOB, 2)
+
+    rows = {r["deployment_id"]: r for r in db.rows("annotation_runs")}
+    assert {d: r["gpu_seconds"] for d, r in rows.items()} == {DEP: 3.0, other: 1.5}
+    assert {r["model_id"] for r in rows.values()} == {gpu_usage.DINOV3_MODEL_ID}
+    assert {r["created_by"] for r in rows.values()} == {"u1"}
+    assert rows[DEP]["config"] == {"steps": ["embedding"], "embedding_model": "dinov3-vits16", "job_id": JOB}
+    await ingest._record_embed_gpu(LEASE, JOB, inference_cache.ResultsPart(header={}, records=part_one), 3.0)
+    assert len(db.rows("annotation_runs")) == 2
 
 
 async def test_wildlife_brain_embeds_only_crops_with_a_cluster_vector(monkeypatch):

@@ -9,7 +9,8 @@ cases: a filter on an embed trims that embed, and drops the parent row only when
 ``!inner``. Two timestamps with a zone compare as instants, as ``timestamptz`` does. ``update``
 is enough for the API key and job stores, and ``upsert`` takes a row or a list and matches on
 ``on_conflict`` (``id`` by default); ``insert`` and ``delete`` return the
-rows they wrote, as supabase-py asks for by default. Like PostgREST, a read returns at most
+rows they wrote, as supabase-py asks for by default, and ``insert`` of an ``id`` already there
+fails as the primary key does (``23505``). Like PostgREST, a read returns at most
 ``max_rows`` (1,000) rows, so a read that does not page stops there in a test too. A database
 function is ``rpcs[name](params)``, a stand-in the test gives, and each call is kept in ``calls``.
 
@@ -19,7 +20,8 @@ each table the API reads, from ww-backend dev's supabase/schema.sql (10 Oct 2026
 and observation provenance columns 25 Oct 2026; ``embedding_runs``, observation_events and
 annotation_runs 22 Nov 2026; deployment_moves 26 Nov 2026; media file_name, file_mediatype
 and uploaded_by 27 Nov 2026; the observation columns the pipeline steps write and media file_hash
-1 Dec 2026; projects is_archived and is_active, deployments latitude and longitude 5 Dec 2026).
+1 Dec 2026; projects is_archived and is_active, deployments latitude and longitude 5 Dec 2026;
+annotation_runs gpu_seconds 6 Dec 2026).
 ``like`` takes ``%`` and ``_``.
 """
 
@@ -112,7 +114,18 @@ COLUMNS = {
         "deleted_at",
         "created_at",
     },
-    "annotation_runs": {"id", "deployment_id", "run_type", "model_id", "config", "started_at", "completed_at", "observation_count", "created_by"},
+    "annotation_runs": {
+        "id",
+        "deployment_id",
+        "run_type",
+        "model_id",
+        "config",
+        "started_at",
+        "completed_at",
+        "observation_count",
+        "created_by",
+        "gpu_seconds",
+    },
     "media_embeddings": {
         "media_id",
         "deployment_id",
@@ -406,6 +419,10 @@ class Query:
             for row in self.payload:
                 for column in row:
                     _check_column(self.table, column)
+                if "id" in row and any(r.get("id") == row["id"] for r in self.db.rows(self.table)):
+                    from postgrest.exceptions import APIError
+
+                    raise APIError({"code": "23505", "message": f'duplicate key value violates unique constraint "{self.table}_pkey"'})
                 self.db.next_id += 1
                 stored.append({"id": f"new-{self.db.next_id}", **copy.deepcopy(row)})
             self.db.rows(self.table).extend(stored)

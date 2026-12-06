@@ -213,7 +213,7 @@ function AccountMenu({ email, isOrgManager, isAdmin, onLogout, unreadCount, rece
           </MenuLink>
           <MenuLink to="/processing" icon={History} onClose={close}>Processing history</MenuLink>
           <MenuLink to="/settings" icon={Settings} onClose={close}>Settings</MenuLink>
-          {isAdmin && <MenuLink to="/admin/usage" icon={ChartColumn} onClose={close}>User usage</MenuLink>}
+          {isAdmin && <MenuLink to="/admin/usage" icon={ChartColumn} onClose={close}>Usage</MenuLink>}
           {isAdmin && <MenuLink to="/admin/devices" icon={RadioTower} onClose={close}>Devices</MenuLink>}
           {isOrgManager && <MenuLink to="/upload-model" icon={Bot} onClose={close}>Upload model</MenuLink>}
           <MenuLink to="/guides" icon={CircleHelp} onClose={close}>Help</MenuLink>

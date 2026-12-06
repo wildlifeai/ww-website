@@ -52,6 +52,11 @@ pipeline's skip of annotated photos would read as done. So every try after the f
 part's photos with ``run_pipeline(resume=True)``: only a person's verdict keeps a photo out,
 and each step skips or replaces its own rows on a photo, so the photos the stopped try began
 are finished and no row is written twice.
+
+The cluster's GPU time for a part (its header's ``gpu_seconds``) goes on ``annotation_runs``,
+each deployment's share by its photos in the part (#585, ``domain/gpu_usage.py``): an annotate
+part's on the row ``run_pipeline`` records, under an id derived from the part, so a later try
+records it once; an embed job's on a row per deployment once the job is finalised.
 """
 
 from __future__ import annotations
@@ -64,6 +69,7 @@ from typing import Any, Optional
 
 import structlog
 
+from app.domain import gpu_usage
 from app.domain.batch_lease import (
     attempt_key,
     done_key,
@@ -253,12 +259,21 @@ async def _ingest_annotate(lease_id: str, job_id: str, part: int, attempt: int, 
     # Only an earlier try can have written some of the part's rows.
     resume = attempt > 1
     groups = results.by_deployment()
+    gpu = gpu_usage.split_by_photos(gpu_usage.gpu_seconds_of(results.header), {d: len(ids) for d, ids in groups.items()})
     with inference_cache.use(results):
         async with job_heartbeat(job_id):
             for n, (deployment_id, media_ids) in enumerate(groups.items()):
                 # As auto_annotate_deployments: the camera's own scores first, best-effort.
                 await reflect_edge_deployment(deployment_id)
-                pipeline = {"deployment_id": deployment_id, "user_id": user_id, "force": force, "media_ids": media_ids, "resume": resume}
+                pipeline = {
+                    "deployment_id": deployment_id,
+                    "user_id": user_id,
+                    "force": force,
+                    "media_ids": media_ids,
+                    "resume": resume,
+                    "gpu_seconds": gpu[deployment_id],
+                    "annotation_run_id": gpu_usage.run_id(lease_id, job_id, str(part), deployment_id),
+                }
                 await _run_or_park(lease_id, job_id, part, attempt, {**pipeline, **run.run_kwargs()})
                 await update_job(job_id, message=f"Writing results, deployment {n + 1} of {len(groups)}")
 
@@ -615,11 +630,61 @@ async def _finalize_embed(lease_id: str, job_id: str, dispatch: dict, total: int
     from app.jobs import definitions
 
     merged: Optional[inference_cache.ResultsPart] = None
+    gpu_seconds: Optional[float] = None
     for part in range(1, total + 1):
         loaded = await _load_part(lease_id, job_id, part)
         merged = loaded if merged is None else merged.merged_with(loaded)
+        measured = gpu_usage.gpu_seconds_of(loaded.header)
+        if measured is not None:
+            gpu_seconds = (gpu_seconds or 0.0) + measured
     if merged is None:
         merged = inference_cache.ResultsPart(header={"lease_id": lease_id, "job_id": job_id, "kind": "embed"}, records=[])
     func = getattr(definitions, str(dispatch.get("name")))
     with inference_cache.use(merged):
         await func(job_id, *(dispatch.get("args") or []), **(dispatch.get("kwargs") or {}))
+    if gpu_seconds is not None:
+        await _record_embed_gpu(lease_id, job_id, merged, gpu_seconds)
+
+
+async def _record_embed_gpu(lease_id: str, job_id: str, merged: inference_cache.ResultsPart, gpu_seconds: float) -> None:
+    """An embed job's GPU time on ``annotation_runs``, one row per deployment by its photos (#585).
+
+    The embed job writes no ``annotation_runs`` row of its own, so these cite DINOv3. Each row's
+    id is derived from the job and deployment, so a finalise run again records nothing more.
+    Best-effort, as ``run_pipeline``'s row: the vectors and clusters are written already.
+    """
+    groups = merged.by_deployment()
+    shares = gpu_usage.split_by_photos(gpu_seconds, {d: len(ids) for d, ids in groups.items()})
+    now = _now().isoformat()
+
+    def _write() -> int:
+        svc = create_service_client()
+        # api_jobs has no owner column: create_job stamps the owner into job_data.
+        rows = rows_of(svc.table("api_jobs").select("job_data").eq("id", job_id).execute())
+        user_id = (rows[0].get("job_data") or {}).get("user_id") if rows else None
+        written = 0
+        for deployment_id, share in shares.items():
+            row = {
+                "id": gpu_usage.run_id(lease_id, job_id, deployment_id),
+                "deployment_id": deployment_id,
+                "run_type": "ai_inference",
+                "model_id": gpu_usage.DINOV3_MODEL_ID,
+                "config": {"steps": ["embedding"], "embedding_model": merged.header.get("embedding_model"), "job_id": job_id},
+                "observation_count": 0,
+                "started_at": now,
+                "completed_at": now,
+                "created_by": user_id,
+                "gpu_seconds": share,
+            }
+            # A database without the column gets no row: it would only hold the GPU time.
+            if gpu_usage.insert_run(svc, row, without_gpu=False) == "inserted":
+                written += 1
+        return written
+
+    try:
+        written = await asyncio.to_thread(_write)
+        logger.info(
+            "batch_embed_gpu_recorded", lease_id=lease_id, job_id=job_id, deployments=len(shares), rows=written, gpu_seconds=round(gpu_seconds, 3)
+        )
+    except Exception as exc:  # noqa: BLE001 - the vectors are written; only the usage figure is lost
+        logger.warning("batch_embed_gpu_record_failed", lease_id=lease_id, job_id=job_id, error=str(exc))
