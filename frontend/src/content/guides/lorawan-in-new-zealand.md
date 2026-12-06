@@ -331,6 +331,15 @@ they are collected. With no such camera in the selected projects, the tab is gre
     Network's 10 messages to a camera a day.
   - A change lasts until the camera's next deployment, which gives it the project's setting.
   - Requests need the camera to have sent at least one message through The Things Network.
+- **History.** Picking a camera also shows its last 7 days, or 30, in rows that share one time
+  line. Hover over any mark to see its time and value.
+  - **Messages**: a line for each one that arrived. A stretch with none for longer than one and
+    a half check-in periods is shaded red, so one missed message shows (24 hours for a camera
+    deployed without its check-in period recorded), whether the camera stopped sending or no
+    gateway heard it.
+  - **RSSI** and **SNR**: the signal of each message, as on the Messages tab.
+  - **Photos a day**: how many photos the camera's AI checked each day, and in how many it found
+    something.
 - **Live** by the title means new messages appear as they arrive. **Connecting** means the
   page is reconnecting; it reads everything again once it is back, and when you return to the
   tab.
