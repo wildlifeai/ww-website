@@ -378,6 +378,37 @@ run [46501760332](https://github.com/wildlifeai/ww-website/actions/runs/46501760
 ([#468](https://github.com/wildlifeai/ww-website/issues/468)). Its settings and a deploy from a workstation:
 [2026-10_aws-reannz-migration](../development%20reports/2026-10_aws-reannz-migration/README.md#setting-up-step-1-and-step-4-by-hand).
 
+#### Changing `ww-shared`
+
+The deploy role cannot change its own stack, so a change to `infra/aws/shared.yaml` is deployed
+from a workstation, in `ww-dev` before the pull request merges and in `ww-prod` before the release,
+or that environment's next run can fail. Give the template's full path: from another folder a
+relative one fails with `Invalid template path`.
+
+```bash
+aws cloudformation deploy --template-file <checkout>/infra/aws/shared.yaml --stack-name ww-shared --capabilities CAPABILITY_NAMED_IAM --parameter-overrides Env=dev EnforceBoundary=true --profile ww-dev --region ap-southeast-6
+```
+
+For `ww-prod`, `Env=prod` and `--profile ww-prod`. On an update `deploy` keeps the previous value
+of a parameter left out, so leave out `CreateOidcProvider` (`false` deletes the GitHub OIDC provider
+where the stack made it) and always pass `EnforceBoundary`, which a stack older than it has no value
+for.
+
+Every role the deploy role creates carries the permissions boundary `ww-<env>-function-boundary`
+([#498](https://github.com/wildlifeai/ww-website/issues/498), [what it allows](cloud-infrastructure.md#aws)).
+With `EnforceBoundary=true` the deploy role creates a role, or adds a policy to one, only with that
+boundary, and cannot remove it. An account whose roles do not have it yet takes three deploys:
+
+1. This stack with `EnforceBoundary=false`. It adds the boundary and lets the deploy role set it,
+   while still creating and changing roles without it, and removing it, so a failed next run can
+   roll back.
+2. A `deploy-aws.yml` run, which sets the boundary on the stack's three roles. `list-roles` does not
+   return a role's boundary; `get-role` does, for each `ww-<env>-` role that `list-roles` names:
+   `aws iam get-role --role-name <role> --query Role.PermissionsBoundary --profile ww-dev`.
+3. This stack with `EnforceBoundary=true`.
+
+A new account needs only the command above, because its roles are created with the boundary.
+
 ---
 
 ## Monitoring
