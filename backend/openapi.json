@@ -3694,7 +3694,7 @@
     },
     "/api/deployments/{deployment_id}/location": {
       "patch": {
-        "description": "Correct a deployment's location as the signed-in user, with ``timezone`` recomputed.\n\nRuns on the caller's client, so RLS decides: the deployment's creator while they hold\nproject_member on its project, or a project_admin. A refusal is 403, a deployment the caller\ncannot see is 404. Returns the location columns as the database now holds them.",
+        "description": "Correct a deployment's location as the signed-in user, with ``timezone`` recomputed (#582).\n\nCalls ``set_deployment_location`` on the caller's client, so any member of the deployment's\nproject may correct it, and the database records who and when. Where that function does not\nexist yet it falls back to a table UPDATE, which RLS allows only to the deployment's creator\nwhile they hold project_member, or a project_admin. A refusal is 403, a deployment the caller\ncannot see is 404. Returns the location columns as the database now holds them, with\n``location_changed_by``, ``location_changed_at`` (null on the fallback) and ``applied``\n(false when a later correction, the app's, already stands: the row is that one).",
         "operationId": "update_deployment_location_api_deployments__deployment_id__location_patch",
         "parameters": [
           {

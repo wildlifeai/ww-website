@@ -10,7 +10,7 @@ from pydantic import AfterValidator, BaseModel, Field, field_validator, model_va
 
 from app.authz import assert_write, require_system_admin
 from app.dependencies import get_current_user, get_user_client, get_verified_user, require_not_demo
-from app.domain.deployment_location import MAX_TIMEZONE_FILL, apply_location_update, fill_missing_timezones, location_update
+from app.domain.deployment_location import MAX_TIMEZONE_FILL, correct_location, fill_missing_timezones, location_update
 from app.domain.exif import deployment_id_prefix_bounds
 from app.domain.soft_delete import check_deleted_at, now_iso, restore_deployments_as_user, soft_delete_deployments_as_user
 from app.schemas.common import ApiResponse
@@ -211,7 +211,9 @@ async def batch_restore_deployments(
     return {"restored": len(restored), "refused_ids": refused}
 
 
-LOCATION_FORBIDDEN = (
+LOCATION_FORBIDDEN = "Only members of the deployment's project can correct its location. Ask a project admin to add you as a member."
+# Where the database does not have set_deployment_location yet, the table UPDATE's rule applies.
+LOCATION_FORBIDDEN_CREATOR = (
     "You can change a deployment's location if you set it up and are still a member of its project, or if you are an admin of the project."
 )
 
@@ -252,11 +254,15 @@ async def update_deployment_location(
     body: DeploymentLocationRequest,
     user_client: Any = Depends(get_user_client),
 ) -> ApiResponse:
-    """Correct a deployment's location as the signed-in user, with ``timezone`` recomputed.
+    """Correct a deployment's location as the signed-in user, with ``timezone`` recomputed (#582).
 
-    Runs on the caller's client, so RLS decides: the deployment's creator while they hold
-    project_member on its project, or a project_admin. A refusal is 403, a deployment the caller
-    cannot see is 404. Returns the location columns as the database now holds them.
+    Calls ``set_deployment_location`` on the caller's client, so any member of the deployment's
+    project may correct it, and the database records who and when. Where that function does not
+    exist yet it falls back to a table UPDATE, which RLS allows only to the deployment's creator
+    while they hold project_member, or a project_admin. A refusal is 403, a deployment the caller
+    cannot see is 404. Returns the location columns as the database now holds them, with
+    ``location_changed_by``, ``location_changed_at`` (null on the fallback) and ``applied``
+    (false when a later correction, the app's, already stands: the row is that one).
     """
     try:
         dep_id = str(uuid.UUID(deployment_id))
@@ -264,21 +270,21 @@ async def update_deployment_location(
         raise HTTPException(status_code=404, detail="Deployment not found")
 
     def _apply():
-        return apply_location_update(user_client, dep_id, location_update(body.model_dump()))
+        return correct_location(user_client, dep_id, location_update(body.model_dump()))
 
     try:
-        outcome, row = await asyncio.to_thread(_apply)
+        result = await asyncio.to_thread(_apply)
     except APIError as exc:
-        if exc.code == "23514":
+        if exc.code in ("23514", "23502"):
             raise HTTPException(status_code=422, detail=f"That location is not allowed: {exc.message}")
         if exc.code == "42501":
-            raise HTTPException(status_code=403, detail=LOCATION_FORBIDDEN)
+            raise HTTPException(status_code=403, detail=LOCATION_FORBIDDEN_CREATOR)
         raise
-    if outcome == "not_found":
+    if result.outcome == "not_found":
         raise HTTPException(status_code=404, detail="Deployment not found")
-    if outcome == "forbidden":
-        raise HTTPException(status_code=403, detail=LOCATION_FORBIDDEN)
-    return ApiResponse(data=row)
+    if result.outcome == "forbidden":
+        raise HTTPException(status_code=403, detail=LOCATION_FORBIDDEN if result.members else LOCATION_FORBIDDEN_CREATOR)
+    return ApiResponse(data=result.row)
 
 
 class FillTimezonesRequest(BaseModel):

@@ -8,7 +8,9 @@
  * key, so production asks the failing way once, not on every read.
  *
  * Keys in use: `lorawan_signal` (`lorawan_messages.rssi`, `snr`, `gateway_count`, and the same in
- * `deployment_latest_lorawan` with `signal_received_at`, ww-backend#414, ww-website#578).
+ * `deployment_latest_lorawan` with `signal_received_at`, ww-backend#414, ww-website#578);
+ * `location_change` (`deployments.location_changed_by`, `location_changed_at`, ww-backend#416,
+ * ww-website#582).
  */
 
 /** A supabase-js answer: what every read here returns. */

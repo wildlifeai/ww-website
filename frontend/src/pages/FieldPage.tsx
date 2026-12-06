@@ -33,6 +33,7 @@ import { DataTable, type Column } from '../components/ui/DataTable'
 import { DeploymentMap } from '../components/data/DeploymentMap'
 import { LorawanMessages } from '../components/data/LorawanMessages'
 import { CheckInPanel } from '../components/data/CheckInPanel'
+import { EditLocationButton } from '../components/data/EditLocationDialog'
 import { NoProjectSelected } from '../components/common/NoProjectSelected'
 
 // ── Types ─────────────────────────────────────────────────────────────
@@ -91,7 +92,7 @@ const SITE: React.CSSProperties = { ...MUTED, fontWeight: 400, fontSize: '0.78re
 // ── Component ──────────────────────────────────────────────────────────
 
 export function FieldPage() {
-  const { user } = useAuth()
+  const { user, isDemo } = useAuth()
   const { queryProjectIds, noProjectSelected } = useProjectSelection()
   const roles = useProjectRoles()
   const [tab, setTab] = useState<Tab>('cameras')
@@ -306,6 +307,9 @@ export function FieldPage() {
             </p>
           )}
 
+          {pickedCamera && !isDemo && !roles.loading && roles.canWrite(pickedCamera.project_id) && (
+            <EditLocationButton key={pickedCamera.id} deploymentId={pickedCamera.id} name={cameraName(pickedCamera)} onEdited={() => depQuery.refetch()} />
+          )}
           {settable && (
             <CheckInPanel
               key={settable.id}
