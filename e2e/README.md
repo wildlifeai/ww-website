@@ -44,13 +44,13 @@ changes `e2e/` or the workflow, and by hand with a base URL and a suite. Checked
   with the same commit's specs and report on that commit. It skips `main` (production),
   `dependabot/*` branches (see the seed password below) and a build its branch has moved past,
   and it only fires from its copy on `main`.
-- **Pull requests.** Cloudflare builds `dev` and `main` and no other branch, so no pull request
-  has a preview: the a11y and Lighthouse jobs never see a pull request's frontend, and the smoke
-  sees it only in E2E Full Stack, below, which builds it on the runner. A pull request that
-  changes `e2e/` or the workflow runs all three jobs against the dev preview, since the specs
-  are what changed. Turning on previews for other branches is a setting of the Pages project
-  ([deployment guide](../documentation/resources/deployment-guide.md#preview-deployments)); once
-  it is on, `e2e-preview.yml` starts a run for each push to a pull request's branch.
+- **Pull requests.** Since 6 Dec 2026 Cloudflare builds every branch of this repo but
+  `dependabot/*` ([deployment guide](../documentation/resources/deployment-guide.md#preview-deployments)),
+  so each push to a pull request's branch gets a preview, and `e2e-preview.yml` runs the three
+  jobs against it, reporting on that commit. A Dependabot pull request has no preview: its
+  frontend is tested only by E2E Full Stack, below, which builds it on the runner. A pull request
+  that changes `e2e/` or the workflow also runs all three jobs against the dev preview, since the
+  specs are what changed.
 
 The jobs:
 
