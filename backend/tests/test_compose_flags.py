@@ -79,9 +79,11 @@ def test_source_reads_only_the_variable_itself():
 
 def test_the_api_reaches_the_bucket_with_the_host_sign_in_and_no_key():
     """The api archives to S3 as a venv backend does: the bucket from .env, the profile from the
-    shell or .env, the host's ~/.aws read-only, and no AWS key in the compose files."""
+    shell or .env, the host's ~/.aws read-only, and no AWS key in the compose files. Renditions
+    follow RENDITIONS_BASE_URL from .env, which fetch-env reads from the ww-dev stack (#688)."""
     env = _merged_environment()
     assert _source(env["S3_BUCKET"]) == "S3_BUCKET" and _source(env["S3_REGION"]) == "S3_REGION"
+    assert _source(env["RENDITIONS_BASE_URL"]) == "RENDITIONS_BASE_URL"
     # Bare: unset stays unset, as boto3 cannot find an empty profile.
     assert env["AWS_PROFILE"] == "${AWS_PROFILE}"
     assert not [name for name in env if name in {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}]

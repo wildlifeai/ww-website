@@ -103,7 +103,11 @@ How the accounts are laid out and how a person signs in:
   from there through `scripts/ssm_env.py`, and `scripts/parity_audit.py` compares `/ww/dev/` with
   `/ww/prod/`. Both name a variable after the parameter's last path segment, as
   `app/aws_params.py` does. Neither prints a value, and `fetch-env --names-only` reads none. A
-  local-only setting goes in a developer's own `.env`, never in `/ww/dev/`. The `.env` ends with
+  local-only setting goes in a developer's own `.env`, never in `/ww/dev/`. After the parameters
+  come the script's `STACK_OUTPUTS`, read from the `ww-dev` stack's outputs with
+  `cloudformation describe-stacks` (`RENDITIONS_BASE_URL`, its `RenditionsUrl`, so local renditions
+  go to S3 as on cloud dev, #688); one it cannot read is left out with a warning, and the backend
+  then writes renditions to Supabase Storage. The `.env` ends with
   the script's `LOCAL_OVERRIDES` (local buffer, in-process jobs, the dev bucket as the archive,
   every flag that starts a model run `false`; a new such flag goes in `LOCAL_AI_OFF`, and a new
   pipeline step's flag fails a test until it does. A flag there is the local switch, so it stays
@@ -111,7 +115,7 @@ How the accounts are laid out and how a person signs in:
   backend's uploads need
   `AWS_PROFILE` set in the shell that starts it. For a venv backend `.env` cannot set it, as
   pydantic-settings does not export to `os.environ`, where boto3 looks. The compose stack passes
-  `S3_BUCKET`, `S3_REGION` and `AWS_PROFILE` (from the shell or `.env`) and mounts `~/.aws`
+  `S3_BUCKET`, `S3_REGION`, `RENDITIONS_BASE_URL` and `AWS_PROFILE` (from the shell or `.env`) and mounts `~/.aws`
   read-only at `/root/.aws`, so the container signs in with the host's cached `aws sso login`
   token and stores uploads like a venv backend; it cannot write a refreshed token, so an expired
   sign-in is renewed on the host. Either way it writes to cloud dev's database and bucket.

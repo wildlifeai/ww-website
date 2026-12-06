@@ -354,8 +354,9 @@ class Settings(BaseSettings):
         "",
         description=(
             "Where renditions are served from: set (the AWS template sets it to the environment's CloudFront "
-            "distribution), they are written to renditions/ in S3_BUCKET and served from this URL; empty (local "
-            "stacks, CI), they go to SUPABASE_MEDIA_BUCKET, until that bucket is removed (ww-backend#428)"
+            "distribution, and scripts/fetch-env writes dev's into a local .env), they are written to renditions/ "
+            "in S3_BUCKET and served from this URL; empty (CI, a local Supabase stack), they go to "
+            "SUPABASE_MEDIA_BUCKET, until that bucket is removed (ww-backend#428)"
         ),
     )
     SUPABASE_MEDIA_BUCKET: str = Field(

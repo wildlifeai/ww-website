@@ -58,18 +58,28 @@ PROD = {
     "/ww/prod/ALLOWED_ORIGINS": "https://wildlifewatcher.ai",
 }
 SECRETS = ["dev-project", "service-secret", "anon-secret", "pa$s", "MIIE", "prod-project"]
+CDN = "https://d111example.cloudfront.net"
+DEV_STACK = {"ww-dev": [{"OutputKey": "BucketName", "OutputValue": "wildlifewatcher-dev-media"}, {"OutputKey": "RenditionsUrl", "OutputValue": CDN}]}
 
 
 class FakeAws:
-    """``ssm_env.aws_json`` as the CLI answers it, from one parameter store per profile."""
+    """``ssm_env.aws_json`` as the CLI answers it, from one parameter store and one set of stack
+    outputs per profile. A stack the profile cannot see fails as the CLI does."""
 
-    def __init__(self, stores: dict[str, dict[str, str]]):
+    def __init__(self, stores: dict[str, dict[str, str]], stacks: dict[str, dict[str, list]] | None = None):
         self.stores = stores
+        self.stacks = stacks or {}
         self.calls: list[tuple[list[str], str]] = []
 
-    def __call__(self, args: list[str], profile: str, region: str):
+    def __call__(self, args: list[str], profile: str, region: str, required: bool = True):
         assert region == "ap-southeast-6"
         self.calls.append((args, profile))
+        if args[:2] == ["cloudformation", "describe-stacks"]:
+            assert not required and args[args.index("--query") + 1] == "Stacks[0].Outputs"
+            stack = args[args.index("--stack-name") + 1]
+            if stack not in self.stacks.get(profile, {}):
+                raise ssm_env.AwsCallFailed(f"An error occurred (ValidationError): Stack with id {stack} does not exist")
+            return self.stacks[profile][stack]
         store = self.stores.get(profile, {})
         if args[:2] == ["ssm", "get-parameters-by-path"]:
             path = args[args.index("--path") + 1]
@@ -91,7 +101,7 @@ class FakeAws:
 
 @pytest.fixture
 def aws(monkeypatch):
-    fake = FakeAws({"ww-dev": DEV, "ww-prod": PROD})
+    fake = FakeAws({"ww-dev": DEV, "ww-prod": PROD}, {"ww-dev": DEV_STACK})
     monkeypatch.setattr(ssm_env, "aws_json", fake)
     return fake
 
@@ -164,7 +174,10 @@ def test_fetch_writes_dev_settings_only_and_prints_no_value(aws, tmp_path, capsy
     dest = tmp_path / ".env"
     assert ssm_env.fetch_env(dest, "ww-dev", "ap-southeast-6") == 0
     out, err = capsys.readouterr()
-    assert f"{dest} written: 7 variables from /ww/dev/ (profile ww-dev) and {len(ssm_env.LOCAL_OVERRIDES)} local overrides" in out
+    assert (
+        f"{dest} written: 7 variables from /ww/dev/ (profile ww-dev), 1 from the ww-dev stack's outputs "
+        f"and {len(ssm_env.LOCAL_OVERRIDES)} local overrides"
+    ) in out
     assert "  FF_BIOCLIP_ENABLED: /ww/dev/'s value replaced by the local override FF_BIOCLIP_ENABLED=false\n" in out
     _no_secret_in(out + err)
     assert "warning" not in err
@@ -174,7 +187,11 @@ def test_fetch_writes_dev_settings_only_and_prints_no_value(aws, tmp_path, capsy
     assert parsed["SUPABASE_SERVICE_ROLE_KEY"] == "eyJdev.service-secret.sig"
     assert "ALLOWED_ORIGINS" not in parsed  # production's only
     assert (parsed["FF_BIOCLIP_ENABLED"], parsed["FF_PUBLIC_API_ENABLED"]) == ("false", "true")  # only the AI is turned off
-    assert [profile for _, profile in aws.calls] == ["ww-dev"]
+    assert parsed["RENDITIONS_BASE_URL"] == CDN
+    assert [(a[:2], profile) for a, profile in aws.calls] == [
+        (["ssm", "get-parameters-by-path"], "ww-dev"),
+        (["cloudformation", "describe-stacks"], "ww-dev"),
+    ]
     if os.name == "posix":
         assert dest.stat().st_mode & 0o777 == 0o600
 
@@ -242,7 +259,7 @@ def test_a_backend_reading_the_written_env_can_store_an_upload(aws, tmp_path, mo
     and archive to the dev bucket: the upload route stores photos instead of server_disabled."""
     from app.config import Settings
 
-    for name in ssm_env.LOCAL_OVERRIDES:
+    for name in [*ssm_env.LOCAL_OVERRIDES, *ssm_env.STACK_OUTPUTS]:
         monkeypatch.delenv(name, raising=False)
     dest = tmp_path / ".env"
     ssm_env.fetch_env(dest, "ww-dev", "ap-southeast-6")
@@ -250,7 +267,48 @@ def test_a_backend_reading_the_written_env_can_store_an_upload(aws, tmp_path, mo
     assert local.object_store_configured and local.archive_enabled and not local.gpu_offload_configured
     assert (local.OBJECT_STORE_BACKEND, local.WORKER_BACKEND) == ("local", "local")
     assert (local.S3_BUCKET, local.S3_REGION) == ("wildlifewatcher-dev-media", "ap-southeast-6")
+    # Renditions go to renditions/ in that bucket, served by dev's distribution, not Supabase Storage (#688).
+    assert local.RENDITIONS_BASE_URL == CDN
     assert not any(getattr(local, flag) for flag in ssm_env.LOCAL_AI_OFF)
+
+
+def test_stack_outputs_follow_the_fetched_settings_and_precede_the_local_overrides():
+    fetched = {"SUPABASE_URL": "https://dev", "RENDITIONS_BASE_URL": "https://old"}
+    text = ssm_env.dotenv_text(fetched, "/ww/dev/", "ww-dev", {"RENDITIONS_BASE_URL": CDN})
+    assert text.count("RENDITIONS_BASE_URL=") == 1
+    assert text.index("SUPABASE_URL=") < text.index(f"RENDITIONS_BASE_URL={CDN}") < text.index("# Local overrides")
+    assert "# From the ww-dev stack's outputs, not SSM" in text
+    assert "From the ww-dev stack" not in ssm_env.dotenv_text({"SUPABASE_URL": "https://dev"}, "/ww/dev/", "ww-dev")
+
+
+def test_the_stack_output_replaces_a_fetched_value_of_the_same_name(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(ssm_env, "aws_json", FakeAws({"ww-dev": {**DEV, "/ww/dev/RENDITIONS_BASE_URL": "https://old"}}, {"ww-dev": DEV_STACK}))
+    ssm_env.fetch_env(tmp_path / ".env", "ww-dev", "ap-southeast-6")
+    out = capsys.readouterr().out
+    assert "  RENDITIONS_BASE_URL: /ww/dev/'s value replaced by the ww-dev stack's RenditionsUrl\n" in out
+    assert "written: 7 variables from /ww/dev/ (profile ww-dev), 1 from the ww-dev stack's outputs" in out
+    assert dotenv_values(tmp_path / ".env")["RENDITIONS_BASE_URL"] == CDN
+
+
+@pytest.mark.parametrize(
+    "stacks, why",
+    [
+        ({}, "cloudformation describe-stacks ww-dev failed: An error occurred (ValidationError)"),
+        ({"ww-dev": {"ww-dev": DEV_STACK["ww-dev"][:1]}}, "stack ww-dev has no RenditionsUrl output"),
+    ],
+    ids=["stack unreadable", "no distribution yet"],
+)
+def test_without_the_stack_output_the_env_is_written_and_the_gap_named(monkeypatch, tmp_path, capsys, stacks, why):
+    """A profile that cannot read the stack, or a stack before #688, still gets its .env: the
+    backend then writes renditions to Supabase Storage, and the script says so."""
+    monkeypatch.setattr(ssm_env, "aws_json", FakeAws({"ww-dev": DEV}, stacks))
+    assert ssm_env.fetch_env(tmp_path / ".env", "ww-dev", "ap-southeast-6") == 0
+    out, err = capsys.readouterr()
+    assert "0 from the ww-dev stack's outputs" in out
+    assert f"warning: RENDITIONS_BASE_URL left out ({why}" in err
+    assert "Supabase Storage's media-renditions bucket" in err
+    parsed = dotenv_values(tmp_path / ".env")
+    assert "RENDITIONS_BASE_URL" not in parsed and parsed["S3_BUCKET"] == "wildlifewatcher-dev-media"
 
 
 def test_fetch_warns_when_dev_lacks_a_supabase_setting(monkeypatch, tmp_path, capsys):

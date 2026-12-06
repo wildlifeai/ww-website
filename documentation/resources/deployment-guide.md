@@ -342,7 +342,7 @@ The backend expects these Supabase resources:
 |--------|---------|--------|
 | `firmware` | Config firmware, manifest results | Yes (mobile app downloads) |
 | `ai-models` | Compiled models — `{fw_id}V{ver}.TFL` + `.TXT` stored as **independent blobs, no ZIP** ([ai-model-pipeline](./ai-model-pipeline.md#storage-architecture)) | No (signed URLs) |
-| `media-renditions` | Thumbnails, previews and animal crops (`SUPABASE_MEDIA_BUCKET`) where `RENDITIONS_BASE_URL` is empty (local stacks, CI), and those written on AWS before [#688](https://github.com/wildlifeai/ww-website/issues/688), until the rendition move rewrites their URLs; the Annotations grid reads these instead of the originals. Removed by [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428) once the rewrite is checked | **Yes** |
+| `media-renditions` | Thumbnails, previews and animal crops (`SUPABASE_MEDIA_BUCKET`) where `RENDITIONS_BASE_URL` is empty (CI, a local Supabase stack, a fetched `.env` whose script could not read the `ww-dev` stack), and those written on AWS before [#688](https://github.com/wildlifeai/ww-website/issues/688), until the rendition move rewrites their URLs; the Annotations grid reads these instead of the originals. Removed by [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428) once the rewrite is checked | **Yes** |
 
 Create them in Supabase Dashboard → Storage → New Bucket.
 
