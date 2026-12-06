@@ -637,8 +637,8 @@ def build_consensus_observation(
     (2026-09-29): ``source_type`` in (ai, human, imported, consensus);
     ``ai_origin`` NULL allowed (``IS NULL OR IN (edge, cloud)``), and NULL is
     what a consensus row gets, so the key is left out; ``review_status``
-    ``ai_reviewed`` (never ``consensus_approved``, which the active-learning
-    QA treats as human truth); ``classification_method`` in (human, machine);
+    ``ai_reviewed`` (never ``consensus_approved``, which ``HUMAN_VERDICT_STATES``
+    reads as a person's verdict); ``classification_method`` in (human, machine);
     ``observation_type`` in (animal, human, vehicle, blank, unknown);
     ``confidence`` on [0, 1]; ``observation_level`` in (media, event). No bbox,
     taxon, classifier_category or count: presence only in v1, the rest stays
@@ -1060,7 +1060,7 @@ def cloud_annotated_media_ids(ai_rows: list[dict]) -> set[str]:
 
 
 # Review states that mean a person has ruled on the photo (the frontend's
-# HUMAN_REVIEWED_STATES; active_learning reads consensus_approved as human truth too).
+# HUMAN_REVIEWED_STATES).
 HUMAN_VERDICT_STATES = ("human_reviewed", "expert_reviewed", "consensus_approved")
 
 

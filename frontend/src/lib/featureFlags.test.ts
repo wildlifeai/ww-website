@@ -30,8 +30,6 @@ describe('probeFeature', () => {
 
 describe('FEATURE_PROBES', () => {
   it('asks a cheap route of the right kind for each feature', () => {
-    expect(FEATURE_PROBES.intelligence('p1')).toBe('/api/intelligence/alerts/p1')
-    expect(FEATURE_PROBES.activeLearning('d1')).toBe('/api/brain/review-queue/d1?limit=1')
     expect(FEATURE_PROBES.gbfReport('p1')).toBe('/api/reports/gbf?project_ids=p1&from=2000-01-01&to=2000-01-01')
     expect(FEATURE_PROBES.labelChecks('p1')).toBe('/api/label-checks/p1')
   })

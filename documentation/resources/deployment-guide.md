@@ -152,7 +152,7 @@ no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that f
 
 | Var | Enables |
 |-----|---------|
-| `FF_INAT_ENABLED` + `INAT_TOKEN_KEY` (the optional OAuth app adds `INAT_CLIENT_ID`, `INAT_CLIENT_SECRET`, `INAT_REDIRECT_URI`) | iNaturalist publish and sync. Steps: [iNaturalist](#inaturalist). |
+| `FF_INAT_ENABLED` + `INAT_TOKEN_KEY` | iNaturalist publish and sync. Steps: [iNaturalist](#inaturalist). |
 | `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` / `SENDGRID_API_KEY` | Notification email. |
 | `SENTRY_DSN`, `LOG_LEVEL` | Error tracking / log verbosity. |
 
@@ -221,9 +221,10 @@ only; switch it on in dev first for a new environment. What publish and sync do:
 
 A person connects by pasting their personal API token from
 <https://www.inaturalist.org/users/api_token> into Toolkit, *Connect* (`POST /api/inat/token`). That
-is the normal way and needs no iNaturalist app. The token lasts about 24 hours; then the account
-shows as not connected and the person pastes a new one. Signing in through an iNaturalist OAuth app
-is an optional second path ([below](#optional-an-oauth-app)).
+is the only way, and needs no iNaturalist app. The token lasts about 24 hours; then the account
+shows as not connected and the person pastes a new one. The OAuth sign-in went in
+[#562](https://github.com/wildlifeai/ww-website/issues/562): its state lived in one process's
+memory, which Lambda does not keep, so it never worked on AWS.
 
 **1. Set the parameters in `/ww/<env>/`.** Publish runs in API requests, in rounds that each end
 inside the request time limit, and the sync, `sync_inat_job`, runs on the `cpu` function; both
@@ -263,44 +264,6 @@ wrong (`services/inat_oauth.py`). The frontend needs nothing: it asks `/api/inat
 Before production, check the three tables exist there (read-only):
 `select to_regclass('public.inat_observations'), to_regclass('public.inat_observation_media'), to_regclass('public.inat_tokens');`
 They exist on dev (checked 25 Oct 2026).
-
-#### Optional: an OAuth app
-
-`GET /api/inat/auth` and its callback sign a person in through an iNaturalist OAuth app instead.
-The website has no button for it: Settings, Integrations links to the Toolkit paste box (26 Nov
-2026). Without `INAT_CLIENT_ID` the route answers `500 INAT_CLIENT_ID not configured`; the startup
-log does not report a missing app, only a redirect URI that is wrong for one.
-
-**Register one app per environment** at <https://www.inaturalist.org/oauth/applications/new>, signed
-in as the iNaturalist account that will own it, confidential if the form asks. Its redirect URI is
-the API's `/api/inat/callback`, not the site, and `INAT_REDIRECT_URI` must be the same string:
-
-| Environment | Redirect URI and `INAT_REDIRECT_URI` |
-|---|---|
-| production (`ww-prod`, wildlifewatcher.ai) | none: OAuth is not set up in production and cannot work on Lambda ([#562](https://github.com/wildlifeai/ww-website/issues/562)). iNaturalist is on there (2026-12-04) with the pasted token (#123) |
-| local | `http://localhost:8000/api/inat/callback` |
-
-**Dev has no OAuth app.** `/ww/dev/` holds `FF_INAT_ENABLED` and `INAT_TOKEN_KEY` (2026-11-26), which
-the pasted token needs, but no `INAT_CLIENT_ID`. An app for dev would take the AWS dev API's
-`/api/inat/callback` as its redirect URI, but the sign-in cannot work on Lambda (the limit below).
-
-The code default, `https://wildlifewatcher.ai/inat/callback`, is the site, where no page handles the
-callback, so set the variable everywhere. After the callback the API sends the browser to the first
-`ALLOWED_ORIGINS` entry plus `/toolkit?inat=connected`, so on dev that entry must be the dev site.
-
-**Add its three settings**, in `.env` for a local backend, or in `/ww/<env>/` as in step 1:
-`INAT_CLIENT_ID` (the app's ID), `INAT_CLIENT_SECRET` (the app's secret; with `INAT_TOKEN_KEY` set it
-keys no stored token) and `INAT_REDIRECT_URI` (from the table above).
-
-**Test**: signed in, call `GET /api/inat/auth` and open its `authorization_url`: iNaturalist asks
-to authorise, then Toolkit shows *Connected as* your login.
-
-> **Known limit:** the OAuth state lives in the memory of the API replica that started the sign-in
-> (`routers/inaturalist.py::_pending_oauth`). A callback that reaches another replica, or one that
-> restarted, answers `400 Invalid or expired OAuth state`. On AWS, where dev and production run,
-> each Lambda instance has its own memory, so the sign-in fails there
-> ([#562](https://github.com/wildlifeai/ww-website/issues/562)). Connecting with a pasted token
-> does not use it.
 
 ---
 

@@ -18,9 +18,8 @@ services:
       # BMP ingest (raw device frames → JPEG in-pipeline); on for the quality trial
       - FF_BMP_INGEST_ENABLED=${FF_BMP_INGEST_ENABLED:-true}
       - BMP_JPEG_QUALITY=${BMP_JPEG_QUALITY:-90}
-      # iNaturalist: the stored-token key, then the optional OAuth app
+      # iNaturalist: the stored-token key, then its old name, the key while INAT_TOKEN_KEY is unset
       - INAT_TOKEN_KEY=${INAT_TOKEN_KEY:-}
-      - INAT_CLIENT_ID=${INAT_CLIENT_ID:-}
       - INAT_CLIENT_SECRET=${INAT_CLIENT_SECRET:-}
       # AWS + REANNZ batch (2026-10_aws-reannz-migration). The object store is a directory in
       # the container (local). Originals are archived to S3 whenever S3_BUCKET is set, and S3_*
@@ -31,16 +30,13 @@ services:
       - LOCAL_OBJECT_STORE_DIR=${LOCAL_OBJECT_STORE_DIR:-}
       - WORKER_BACKEND=${WORKER_BACKEND:-local}
       - WORKER_TOKEN_SHA256=${WORKER_TOKEN_SHA256:-}
-      - INAT_REDIRECT_URI=${INAT_REDIRECT_URI:-http://localhost:8000/api/inat/callback}
       # Feature flags. The api gets only what this list names, so every FF_ setting in
       # backend/app/config.py is here, as FF_X=${FF_X:-default}, or .env cannot change it
       # (backend/tests/test_compose_flags.py).
       - FF_INAT_ENABLED=${FF_INAT_ENABLED:-false}
       - FF_PUBLIC_API_ENABLED=${FF_PUBLIC_API_ENABLED:-false}
       - PUBLIC_API_RATE_LIMIT_PER_MINUTE=${PUBLIC_API_RATE_LIMIT_PER_MINUTE:-60}
-      - FF_ACTIVE_LEARNING_ENABLED=${FF_ACTIVE_LEARNING_ENABLED:-false}
       - FF_GBF_REPORT_ENABLED=${FF_GBF_REPORT_ENABLED:-false}
-      - FF_INTELLIGENCE_ENABLED=${FF_INTELLIGENCE_ENABLED:-false}
       # Label checks (#448): the routes, and the recompute after a Brain run and nightly.
       - FF_LABEL_CHECKS_ENABLED=${FF_LABEL_CHECKS_ENABLED:-false}
       # General

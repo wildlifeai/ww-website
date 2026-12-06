@@ -1,12 +1,11 @@
 # Copyright (c) 2024
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""iNaturalist integration router — OAuth flow + observation management.
+"""iNaturalist integration router: connection by pasted token + observation management.
 
 Gated behind FF_INAT_ENABLED: off, every route answers FEATURE_DISABLED.
 
-OAuth Flow:
-  GET  /api/inat/auth        → redirect URL for iNat login
-  GET  /api/inat/callback     → handle redirect from iNat
+Connection:
+  POST /api/inat/token        → connect with a pasted personal API token
   GET  /api/inat/status       → check connection status
   POST /api/inat/disconnect   → revoke stored token
 
@@ -16,13 +15,11 @@ Observations:
 """
 
 import asyncio
-import secrets
 import time
 
 import httpx
 import structlog
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse
 
 from app.authz import WRITE_REFUSED, writable_media_ids
 from app.config import settings
@@ -37,9 +34,6 @@ from app.schemas.job import JobCreateResponse
 from app.services.inat_oauth import (
     INAT_API_BASE,
     INatOAuthError,
-    build_authorization_url,
-    exchange_code_for_token,
-    generate_pkce_pair,
     get_user_token,
     revoke_user_token,
     store_user_token,
@@ -63,85 +57,7 @@ def _check_tokens():
         raise HTTPException(503, detail=problem)
 
 
-def _check_enabled():
-    """Guard for the OAuth (Pathway-1) endpoints: a sound key and a registered app."""
-    _check_tokens()
-    if not settings.INAT_CLIENT_ID:
-        raise HTTPException(500, detail="INAT_CLIENT_ID not configured")
-
-
-# ── In-memory PKCE state (per-session, short-lived) ─────────────────
-# One process's memory: the callback must reach the instance that started the sign-in, so the
-# OAuth sign-in cannot work on Lambda (deployment-guide.md, iNaturalist).
-_pending_oauth: dict = {}  # state -> {code_verifier, user_id}
-
-
-# ── OAuth Flow ───────────────────────────────────────────────────────
-
-
-@router.get("/auth", dependencies=[Depends(require_not_demo)])
-async def inat_auth(
-    request: Request,
-    user=Depends(get_current_user),
-):
-    """Start the iNat OAuth flow. Returns a URL to redirect the user to."""
-    if not settings.FF_INAT_ENABLED:
-        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
-    _check_enabled()
-
-    state = secrets.token_urlsafe(32)
-    code_verifier, code_challenge = generate_pkce_pair()
-
-    # Store PKCE state for the callback
-    _pending_oauth[state] = {
-        "code_verifier": code_verifier,
-        "user_id": user.id,
-    }
-
-    auth_url = build_authorization_url(state, code_challenge)
-
-    return ApiResponse(
-        data={"authorization_url": auth_url, "state": state},
-        meta=ApiMeta(request_id=getattr(request.state, "request_id", None)),
-    )
-
-
-@router.get("/callback")
-async def inat_callback(
-    request: Request,
-    code: str = Query(...),
-    state: str = Query(...),
-):
-    """Handle the OAuth redirect from iNaturalist.
-
-    Exchanges the authorization code for tokens, stores them encrypted,
-    and redirects the user back to the web app.
-    """
-    if not settings.FF_INAT_ENABLED:
-        return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)
-    _check_enabled()
-
-    pending = _pending_oauth.pop(state, None)
-    if not pending:
-        raise HTTPException(400, detail="Invalid or expired OAuth state")
-
-    code_verifier = pending["code_verifier"]
-    user_id = pending["user_id"]
-
-    try:
-        token_data = await exchange_code_for_token(code, code_verifier)
-    except INatOAuthError as e:
-        raise HTTPException(400, detail=str(e))
-
-    # Store encrypted token in Supabase
-    await store_user_token(user_id, token_data)
-
-    # Redirect back to frontend
-    frontend_url = settings.cors_origins[0] if settings.cors_origins else "http://localhost:5173"
-    return RedirectResponse(
-        url=f"{frontend_url}/toolkit?inat=connected",
-        status_code=302,
-    )
+# ── Connection ───────────────────────────────────────────────────────
 
 
 @router.post("/token", dependencies=[Depends(require_not_demo)])
@@ -150,7 +66,7 @@ async def inat_set_token(
     api_token: str = Body(..., embed=True, description="Personal iNaturalist API JWT from /users/api_token"),
     user=Depends(get_current_user),
 ):
-    """Connect via a manually-pasted personal API token (Pathway 2 — no OAuth app).
+    """Connect with a personal API token the person pastes.
 
     The user copies their JWT from https://www.inaturalist.org/users/api_token and
     pastes it here. We validate it against iNat, then store it like any other token

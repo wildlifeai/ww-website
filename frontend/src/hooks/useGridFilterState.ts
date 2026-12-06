@@ -3,7 +3,7 @@
 //
 // useGridFilterState: the review grid's query choices. The picked deployments, the filters (all
 // run in the media query, lib/gridFilters), the Advanced filters draft (applied in one query on
-// Apply), whether the option lists are wanted yet, and the order.
+// Apply) and whether the option lists are wanted yet.
 import { useEffect, useState } from 'react'
 import { NO_FILTERS, type GridFilters } from '../lib/gridFilters'
 import { parsePersonCell } from '../lib/personAgreement'
@@ -17,7 +17,6 @@ export function useGridFilterState(
   }))
   const [draft, setDraft] = useState<GridFilters | null>(null)
   const [wantSpeciesOptions, setWantSpeciesOptions] = useState(false)
-  const [orderBy, setOrderBy] = useState<'' | 'review'>('')
 
   // Honour ?deployment=<id>[,<id>...] from the upload redirect and the dock link. One id focuses
   // that deployment; several (an upload that spanned deployments) select them all, and the
@@ -31,6 +30,6 @@ export function useGridFilterState(
 
   return {
     deployments, setDeployments, filters, setFilters, draft, setDraft,
-    wantSpeciesOptions, setWantSpeciesOptions, orderBy, setOrderBy,
+    wantSpeciesOptions, setWantSpeciesOptions,
   }
 }

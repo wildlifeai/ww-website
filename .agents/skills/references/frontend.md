@@ -54,7 +54,7 @@ Rules:
   uses `insights_observation_counts` and `deployment_daily_counts` (`lib/insightsReads.ts`, #334).
 * A route whose feature flag is off answers HTTP 200 with `FEATURE_DISABLED`, which `apiClient`
   throws; read it with `isFeatureDisabled` (`lib/featureFlags.ts`), never a 404 or a message
-  (#559). Show a link to a flagged page (Dataset Health) only when
+  (#559). Show a link to a flagged feature (the GBF report card) only when
   `useFeatureEnabled(feature, id)` is true: one cached probe per feature, not one per row
   (`lib/featureFlags.ts`, UI audit decision 6). The probe can take seconds on Lambda. The
   Wildlife Brain has no flag, so its pages (Cluster Review, UMAP) need no probe (#563).

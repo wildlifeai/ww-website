@@ -20,7 +20,6 @@ const PARENT_TAB: [prefix: string, tab: NavTabId][] = [
   ['/insights', 'insights'],
   ['/reporting', 'insights'],
   ['/analysis', 'insights'],
-  ['/intelligence', 'insights'],
 ]
 
 export function activeNavTab(pathname: string): NavTabId | null {

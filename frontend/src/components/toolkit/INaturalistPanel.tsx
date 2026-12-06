@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../../lib/apiClient'
 import { isFeatureDisabled } from '../../lib/featureFlags'
@@ -42,21 +42,12 @@ export function INaturalistPanel() {
   // Errors from the connect and disconnect actions; a failed status check is read from the query.
   const [actionError, setActionError] = useState<string | null>(null)
   const error = actionError ?? (statusQuery.isError ? statusError(statusQuery.error) : null)
-  // Pathway 2 (pasted personal token) state
+  // The pasted personal token
   const [showPaste, setShowPaste] = useState(false)
   const [tokenInput, setTokenInput] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  // Back from the OAuth redirect: clean the URL. The status read on mount sees the new link.
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search)
-    if (params.get('inat') === 'connected') {
-      window.history.replaceState({}, '', window.location.pathname)
-    }
-  }, [])
-
-  // Pathway 2: submit the personal API token the user pasted. No OAuth app /
-  // callback URL needed: the token is validated server-side, then stored.
+  // Submit the personal API token the user pasted: it is validated server-side, then stored.
   const handleSubmitToken = async () => {
     const token = tokenInput.trim()
     if (!token) { setActionError('Paste your iNaturalist API token first'); return }
@@ -192,7 +183,7 @@ export function INaturalistPanel() {
         </div>
       </div>
 
-      {/* Pathway 2: paste a personal API token (no OAuth app required). */}
+      {/* Paste a personal API token. */}
       {!status?.connected && showPaste && (
         <div style={{ marginTop: '0.85rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>

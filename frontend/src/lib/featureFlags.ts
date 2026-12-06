@@ -6,17 +6,13 @@
 // apiClient throws as an ApiError. There is no endpoint that lists the flags, so the hook asks
 // one cheap route per feature and reads the answer.
 
-export type Feature = 'intelligence' | 'activeLearning' | 'gbfReport' | 'labelChecks'
+export type Feature = 'gbfReport' | 'labelChecks'
 
 /**
  * The route each feature is probed with. The flags are global to the backend; the id only has
- * to be one the user can read, of the kind each route takes.
+ * to be one the user can read: a project id for both.
  */
 export const FEATURE_PROBES: Record<Feature, (scopeId: string) => string> = {
-  /** FF_INTELLIGENCE_ENABLED: Dataset Health. Takes a project id. */
-  intelligence: id => `/api/intelligence/alerts/${id}`,
-  /** FF_ACTIVE_LEARNING_ENABLED: the active-learning score and the QA agreement. Takes a deployment id. */
-  activeLearning: id => `/api/brain/review-queue/${id}?limit=1`,
   /** FF_GBF_REPORT_ENABLED: the GBF report card. Takes a project id; one day in 2000 reads next to nothing. */
   gbfReport: id => `/api/reports/gbf?project_ids=${id}&from=2000-01-01&to=2000-01-01`,
   /** FF_LABEL_CHECKS_ENABLED: Needs a second look on the grid. Takes a project id. */

@@ -1,14 +1,9 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Pydantic schemas for the AI pipeline and ecological event system.
-
-Request/response models for pipeline runs, event clustering,
-and deployment effort statistics.
-"""
+"""Pydantic schemas for the AI pipeline: request/response models for pipeline runs."""
 
 from __future__ import annotations
 
-from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
@@ -93,65 +88,3 @@ class PipelineRunResult(BaseModel):
     total_media: int = 0
     total_observations: int = 0
     duration_seconds: float = 0.0
-
-
-# ── Event Clustering Schemas ─────────────────────────────────────────
-
-
-class ClusterEventsRequest(BaseModel):
-    """Request to cluster observations into ecological events."""
-
-    deployment_id: str = Field(..., description="UUID of the deployment to cluster")
-    gap_minutes: int = Field(
-        default=30,
-        ge=1,
-        le=1440,
-        description="Temporal gap (minutes) to split independent events",
-    )
-    min_images: int = Field(
-        default=1,
-        ge=1,
-        description="Minimum media count for a valid event",
-    )
-
-
-class ObservationEventSummary(BaseModel):
-    """Summary of a single observation event for API responses."""
-
-    id: str
-    deployment_id: str
-    taxon_id: Optional[str] = None
-    scientific_name: Optional[str] = None
-    common_name: Optional[str] = None
-    start_time: datetime
-    end_time: datetime
-    event_duration_seconds: int
-    media_count: int
-    review_status: str = "unreviewed"
-    confidence: Optional[float] = None
-    trigger_type: Optional[str] = None
-
-
-class ClusterEventsResult(BaseModel):
-    """Result of temporal event clustering."""
-
-    deployment_id: str
-    events_created: int = 0
-    events_updated: int = 0
-    observations_linked: int = 0
-    events: list[ObservationEventSummary] = Field(default_factory=list)
-
-
-# ── Effort Schemas ───────────────────────────────────────────────────
-
-
-class DeploymentEffortSummary(BaseModel):
-    """Computed effort statistics for a deployment."""
-
-    deployment_id: str
-    trap_nights: float = 0.0
-    camera_uptime_hours: float = 0.0
-    total_events: int = 0
-    total_media: int = 0
-    false_trigger_rate: float = 0.0
-    computed_at: Optional[datetime] = None

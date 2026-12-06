@@ -36,7 +36,7 @@ src/
 │   ├── toolkit/            # GenerateManifest, UploadModel, PipelineStatusBox
 │   └── common/             # nav/shared bits
 ├── contexts/UploadContext.tsx  # global upload store (survives navigation)
-├── hooks/                  # useAuth, useJob, useBrain, useIntelligence, useGridBulkActions, …
+├── hooks/                  # useAuth, useJob, useBrain, useGridBulkActions, …
 ├── lib/                    # apiClient (fetch + Supabase JWT), observations (provenance helpers),
 │                           #   projectMembers (membership + invitation RPCs)
 ├── config/supabase.ts      # Supabase client init
@@ -94,7 +94,6 @@ password) or uses Forgot password.
 | `/clusters/:id` | `ClusterReviewPage` | Bulk-confirm HDBSCAN clusters, unconfirmed and biggest first, ten per page; a confirm offers Undo; a cluster that mixes species is marked and its confirm warns first (#450); with no groups yet, says why (#652) |
 | `/review/:id` | `ReviewQueuePage` | Retired Review Queue: redirects to `/annotations?deployment=:id` |
 | `/umap/:id` | `UmapExplorerPage` | Embedding-space map of a deployment; a click opens that photo in the grid |
-| `/intelligence/:id` | `DatasetHealthPage` | Dataset health + QA agreement (per project), behind `FF_INTELLIGENCE_ENABLED`. Links to a flagged page show only when `useFeatureEnabled` says the feature answers |
 | `/processing` | `ProcessingHistoryPage` | Upload & pipeline job history, filtered by status in the read, 50 at a time ("Load more"), without the sign-in iNaturalist sync; `?job=<id>` opens that job's row |
 | `/notifications` | `NotificationsPage` | Notification inbox, read **direct from Supabase** via `useNotifications` (there is no `/api/notifications` router), filtered in the query and paged with "Load more"; the unread count (a server-side count) drives the nav badge. Delivery/email config (`EMAIL_PROVIDER`, `RESEND_API_KEY`, …): [deployment-guide](../resources/deployment-guide.md#full-pipeline-config-checklist-per-subsystem) |
 | `/settings` | `SettingsPage` | Projects (a row opens its settings in a slide-over, with a Usage tab for project admins, #585; ticked rows archive or unarchive, #657), the account (change password) and integrations (iNaturalist, organisation API keys) |
@@ -142,16 +141,14 @@ route whose flag is off answers `FEATURE_DISABLED`, #559): `auth` (demo session)
 `reports` (the GBF report, `FF_GBF_REPORT_ENABLED`), `models`, `media`, `public_api`,
 `inaturalist` (`FF_INAT_ENABLED`), `uploads` (presigned S3 uploads), `label_checks` (a project's
 label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp` (the import),
-`pipeline` (AI runs, events, effort), `brain`
-(embeddings/clusters/UMAP/similarity), `qa` (AI-vs-human agreement,
-`FF_ACTIVE_LEARNING_ENABLED`), `intelligence` (dataset health/alerts, `FF_INTELLIGENCE_ENABLED`),
+`pipeline` (AI runs), `brain` (embeddings/clusters/UMAP/similarity),
 `worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), and
 `lambda_events` (`/events`, mounted only under `WW_LAMBDA_ROLE`).
 
-**Key domain modules**: `exif`, `photo_preprocessing`, `pipeline` (SpeciesNet steps), `events`,
-`wildlife_brain` + `embedding_lifecycle` + `active_learning` (the DINOv3 "Brain"),
+**Key domain modules**: `exif`, `photo_preprocessing`, `pipeline` (SpeciesNet steps),
+`wildlife_brain` + `embedding_lifecycle` (the DINOv3 "Brain"),
 `human_verdicts` (cluster confirm and undo, batch review: one human row per photo),
-`intelligence`, `media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
+`media_registry` / `media_resolver`, `model`, `manifest`, `camtrapdp`, `camtrapdp_export`, `inaturalist`,
 `public_api`, `gbf_report` + `gbif_dataset` (the GBF report and a project's GBIF dataset),
 `batch_lease` (the REANNZ batch's leases), `gpu_usage` (a part's GPU seconds on `annotation_runs`, #585), `zip_limits` (ZIP input limits), `rendition_move` (the move of the
 renditions from Supabase Storage to S3).

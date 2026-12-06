@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   Bot, Brain, Check, ChevronDown, ChevronRight, Circle, Clock, Cpu, Dna, Image, LoaderCircle,
-  Package, RefreshCw, Target, TriangleAlert, Upload, Wrench, X, type LucideIcon,
+  Package, RefreshCw, TriangleAlert, Upload, Wrench, X, type LucideIcon,
 } from 'lucide-react'
 import { useJobHistory } from '../hooks/useJobs'
 import { useJob } from '../hooks/useJob'
@@ -29,7 +29,7 @@ const STATUS_META: Record<JobStatusValue, { icon: LucideIcon; label: string; col
 
 const KIND_ICON: Record<string, LucideIcon> = {
   upload: Upload, ai_pipeline: Bot, ai_run: Bot, ai_embed: Brain, ai_reprocess: RefreshCw,
-  active_learning: Target, export: Package, maintenance: Wrench, model_train: Dna, model_upload: Cpu,
+  export: Package, maintenance: Wrench, model_train: Dna, model_upload: Cpu,
   media_prep: Image, camtrapdp_import: Package,
 }
 

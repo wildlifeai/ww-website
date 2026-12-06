@@ -1,15 +1,15 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Embedding lifecycle — versioning, reprocessing, and run comparison.
+"""Embedding lifecycle: versioning and reprocessing.
 
 Lets embedding models evolve safely after deployment: every re-embed creates a
 new ``embedding_runs`` row, marks the prior run ``superseded`` (its
 ``cluster_assignments`` are retained for history), and overwrites the current
-``media_embeddings``. Provides dry-run cost estimates and run comparison. Vector
+``media_embeddings``. Provides dry-run cost estimates. Vector
 DR needs nothing here — vectors live in Postgres (pgvector) under Supabase PITR.
 
-Layering: orchestration here; DINOv3/Supabase in services (lazy). The cost and
-comparison helpers are pure and unit-tested.
+Layering: orchestration here; DINOv3/Supabase in services (lazy). The cost helper is
+pure and unit-tested.
 """
 
 from __future__ import annotations
@@ -45,33 +45,6 @@ def estimate_embedding_cost(
         "ms_per_image": ms_per_image,
         "gpu_hours": round(gpu_hours, 2),
         "est_usd": round(gpu_hours * gpu_usd_per_hour, 2),
-    }
-
-
-def summarize_run_comparison(rows_a: list[dict], rows_b: list[dict]) -> dict:
-    """Compare two embedding runs' ``cluster_assignments`` (pure).
-
-    Per-media label-change rate needs per-(media, run) history (media_embeddings is
-    1:1/current-only); this compares at the cluster + confirmed-taxon level, which
-    is what's retained across runs.
-    """
-
-    def confirmed_taxa(rows):
-        return {r["taxon_id"] for r in rows if r.get("taxon_id")}
-
-    def n_clusters(rows):
-        return len([r for r in rows if not r.get("is_outlier_cluster")])
-
-    def total_images(rows):
-        return sum(int(r.get("image_count") or 0) for r in rows)
-
-    ta, tb = confirmed_taxa(rows_a), confirmed_taxa(rows_b)
-    return {
-        "run_a": {"clusters": n_clusters(rows_a), "confirmed_taxa": len(ta), "images": total_images(rows_a)},
-        "run_b": {"clusters": n_clusters(rows_b), "confirmed_taxa": len(tb), "images": total_images(rows_b)},
-        "cluster_delta": n_clusters(rows_b) - n_clusters(rows_a),
-        "taxa_added": sorted(tb - ta),
-        "taxa_removed": sorted(ta - tb),
     }
 
 
@@ -229,26 +202,3 @@ def ungrouped_deployments(svc, max_crops: int) -> list[tuple[str, int]]:
         chosen.append((dep, crops))
         total += crops
     return chosen
-
-
-# ── Comparison ───────────────────────────────────────────────────────
-
-
-async def compare_runs(run_a: str, run_b: str) -> dict:
-    from app.services.supabase_client import create_service_client
-
-    svc = create_service_client()
-
-    def _fetch(run_id):
-        return read_all(
-            lambda: (
-                svc.table("cluster_assignments")
-                .select("cluster_id, taxon_id, image_count, is_outlier_cluster")
-                .eq("embedding_run_id", run_id)
-                .order("id")
-            )
-        )
-
-    rows_a = await asyncio.to_thread(_fetch, run_a)
-    rows_b = await asyncio.to_thread(_fetch, run_b)
-    return {"run_a_id": run_a, "run_b_id": run_b, **summarize_run_comparison(rows_a, rows_b)}

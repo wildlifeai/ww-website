@@ -190,20 +190,11 @@ export function applyFilterOps<Q extends FilterableQuery<Q>>(query: Q, ops: read
   return q
 }
 
-/** Newest first, or "Needs review first": the active-learning score, highest first. */
-export type GridSort = 'newest' | 'review'
-
 /** One `.order()` call on the media query. */
 export interface OrderSpec {
   column: string
   ascending: boolean
   nullsFirst?: boolean
-}
-
-export interface SortPlan {
-  /** Extra select entries the order reads. */
-  embeds: string[]
-  orders: OrderSpec[]
 }
 
 const NEWEST: OrderSpec = { column: 'timestamp', ascending: false, nullsFirst: false }
@@ -223,20 +214,8 @@ export function compareNewest(a: string | null, b: string | null): number {
 /** Last, so photos that tie keep one order and no page repeats or skips one. */
 const BY_ID: OrderSpec = { column: 'id', ascending: true }
 
-/**
- * The media query's order. The score sits on the photo's `media_embeddings` row, one-to-one
- * since ww-backend #337, so PostgREST orders photos by it; a photo with no row (not embedded
- * yet) has no score and comes after every scored one, newest first.
- */
-export function gridSortPlan(sort: GridSort): SortPlan {
-  if (sort === 'review') {
-    return {
-      embeds: ['media_embeddings(active_learning_score)'],
-      orders: [{ column: 'media_embeddings(active_learning_score)', ascending: false, nullsFirst: false }, NEWEST, BY_ID],
-    }
-  }
-  return { embeds: [], orders: [NEWEST, BY_ID] }
-}
+/** The media query's order: newest first, then by id. */
+export const GRID_ORDER: readonly OrderSpec[] = [NEWEST, BY_ID]
 
 export function applyOrder<Q extends { order(column: string, options: Omit<OrderSpec, 'column'>): Q }>(
   query: Q, orders: readonly OrderSpec[],
