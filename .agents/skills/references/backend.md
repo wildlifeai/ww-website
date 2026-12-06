@@ -137,13 +137,15 @@ Rules:
   set by `lambda_events` from the adapter's `x-amzn-lambda-context` header; None elsewhere).
   Work that can end early reads it and stops short of it, as the Gemini presence step does
   (`GEMINI_PRESENCE_RESERVE_SECONDS`, #531), rather than be cut off at the Timeout with its
-  later steps unrun. A retry of a stopped `cpu` job is sent on a signal that its try is over
-  (`jobs/ingest.py`, `_try_of`), never after a guessed wait: an event can wait hours for a
-  free instance, and a second one only joins the same queue. An ingest does not wait for its
-  deployment's lock inside the invocation either, where the wait counts against the Timeout: it
-  parks the part, and the ingest that lets go sends it (`_run_or_park`). Nor for the job's
-  finalise lock, whose 900 s lease is as long as the Timeout: it records `_finalize_wanted` and
-  the holder checks again (`finalize_if_complete`, #684). Any new lock taken in a `cpu` job
+  later steps unrun; what it left is asked afterwards (`jobs/gemini_followup.py`, #721). A
+  retry of a stopped `cpu` job is sent on a signal that its try is over (`jobs/ingest.py`,
+  `_try_of`), never after a guessed wait: an event can wait hours for a free instance, and a
+  second one only joins the same queue. An ingest does not wait for its deployment's lock
+  inside the invocation either, where the wait counts against the Timeout: it parks the part,
+  and the ingest that lets go sends it (`_run_or_park`). A Gemini follow-up call parks the same
+  way, and any run that lets the deployment go sends it (`domain/gemini_followup.py`). Nor for
+  the job's finalise lock, whose 900 s lease is as long as the Timeout: it records
+  `_finalize_wanted` and the holder checks again (`finalize_if_complete`, #684). Any new lock taken in a `cpu` job
   follows the same rule: `wait=False`, and a message to whoever holds it.
 * On Lambda a task left running in the process (`enqueue_local_job`, `asyncio.create_task`)
   stops when the invocation returns, so the job never finishes and the reaper fails it an hour

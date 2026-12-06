@@ -1521,6 +1521,69 @@ async def test_near_the_invocations_deadline_gemini_stops_and_the_part_is_still_
     assert stop["photos_unasked"] == 1 and stop["reserve_seconds"] == 120
 
 
+async def test_photos_the_deadline_left_unasked_are_asked_by_a_follow_up_after_the_finalise(real_ingest, monkeypatch):
+    """#721: the part records its photos of a deployment whose Gemini step stopped for the deadline,
+    the job's finalise queues one follow-up a deployment, and the follow-up asks the photo left out."""
+    from types import SimpleNamespace
+
+    from app.domain.batch_lease import results_prefix
+    from app.domain.gemini_followup import read_plan
+    from app.jobs import gemini_followup
+    from app.schemas.job import JobStatus
+    from app.services import deadline
+    from app.services import gemini_presence as gp
+
+    state = await real_ingest()
+    photos, gemini = state.photos, settings.GEMINI_PRESENCE_MODEL
+    clock = {"now": 1000.0}
+    answer = gp.presence
+
+    def slow(images, variant, model, **kw):
+        clock["now"] += 100
+        return answer(images, variant, model, **kw)
+
+    monkeypatch.setattr(gp, "presence", slow)
+    monkeypatch.setattr(deadline, "now", lambda: clock["now"])
+    monkeypatch.setattr(settings, "GEMINI_PRESENCE_RESERVE_SECONDS", 120)
+    with deadline.use(1000.0 + 150 + 120):  # two of the three photos are asked
+        assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"
+    found = await object_store.get_object(ingest.unasked_key(LEASE, JOB, 1))
+    assert found and json.loads(found[0]) == {"deployments": {DEP: photos}}
+
+    created = AsyncMock(return_value="f0000000-0000-4000-8000-000000000000")
+    enqueue = AsyncMock()
+    monkeypatch.setattr(ingest, "create_job", created)
+    monkeypatch.setattr("app.jobs.dispatch.enqueue_job", enqueue)
+    dispatch = {"kind": "annotate", "args": [[DEP], "u1"], "kwargs": {}}
+    words = await ingest._queue_gemini_followups(LEASE, JOB, dispatch, "u1")
+    assert "1 deployment(s)" in words and created.await_args.kwargs["kind"] == "gemini_followup"  # pyright: ignore[reportOptionalMemberAccess]
+    follow_id = created.return_value
+    enqueue.assert_awaited_once_with("gemini_followup_job", follow_id)  # the call reads its plan
+    assert await read_plan(follow_id) == {"deployment_id": DEP, "parts": [photos], "pipeline": None}
+
+    # The follow-up runs on the cpu function, with no deadline near: one call asks the last photo.
+    monkeypatch.setattr(gp, "presence", answer)
+    monkeypatch.setattr("app.domain.gemini_followup.create_service_client", lambda: state.db)
+    monkeypatch.setattr(gemini_followup, "get_job", AsyncMock(return_value=SimpleNamespace(status=JobStatus.PROCESSING)))
+    updates = AsyncMock()
+    monkeypatch.setattr(gemini_followup, "update_job", updates)
+    state.asked.clear()
+    await gemini_followup.gemini_followup_job(follow_id)
+
+    assert state.asked == photos[2:]  # only the photo left unasked
+    rows = _observations(state.db)
+    assert {r["media_id"] for r in rows if r["source_model_version"] == gemini} == set(photos)
+    final = updates.await_args_list[-1]
+    assert final.kwargs["status"] == JobStatus.COMPLETED and final.kwargs["result"] == {"answered": 1, "missing": []}
+    assert final.kwargs["message"] == "Gemini answered 1 photo(s), and every photo has its verdict"
+    assert enqueue.await_count == 1  # no second call was needed
+
+    # A later try of the same part that asks every photo leaves no marker behind.
+    await ingest._write_part(LEASE, JOB, 1, attempt=2)
+    assert not await object_store.object_exists(ingest.unasked_key(LEASE, JOB, 1))
+    assert all(not k.endswith(".unasked") for k in await object_store.list_keys(results_prefix(LEASE, JOB)))
+
+
 def test_a_resumed_run_keeps_out_only_the_photos_a_person_ruled_on():
     from app.domain.pipeline import fetch_pipeline_media
     from app.schemas.pipeline import PipelineStepType

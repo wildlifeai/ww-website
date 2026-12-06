@@ -385,8 +385,11 @@ class GeminiPresenceStep(PipelineStep):
     Under a deadline (``services/deadline.py``: a Lambda invocation's) the ``single`` and
     ``contact_sheet`` calls stop ``GEMINI_PRESENCE_RESERVE_SECONDS`` before it: no call or
     retry starts after that, a call in flight ends by it, and the photos left unasked are
-    logged (``gemini_presence_stopped_for_deadline``), so the steps after this one finish and
-    a results part's ingest completes instead of being cut off (#531).
+    logged (``gemini_presence_stopped_for_deadline``) and counted (``counts["photos_unasked"]``),
+    so the steps after this one finish and a results part's ingest completes instead of being cut
+    off (#531). The ingest records them, and the job's finalise has them asked again
+    (``jobs/gemini_followup.py``, #721). ``batch`` waits for its Batch API job whatever the
+    invocation has left, so under a deadline the step asks ``single`` instead.
 
     Config overrides: ``gemini_model``, ``gemini_variant`` (single |
     contact_sheet | batch), ``gemini_prompt_version`` (default
@@ -419,6 +422,11 @@ class GeminiPresenceStep(PipelineStep):
             return PipelineStepResult(step=self.step_type, media_processed=0, model_version=model)
         if variant not in gp.VARIANTS:
             raise ValueError(f"GEMINI_PRESENCE_VARIANT must be one of {gp.VARIANTS}, got {variant!r}")
+        if variant == "batch" and deadline.at() is not None:
+            # A Batch API job waits up to gemini_batch_max_wait_seconds whatever the invocation has
+            # left, so under a deadline the photos are asked one call each, which stop in time (#721).
+            logger.warning("gemini_presence_batch_refused_under_deadline", deployment_id=deployment_id, variant="single")
+            variant = "single"
         prompt_version = config.get("gemini_prompt_version") or gp.PROMPT_VERSION
         if prompt_version not in gp.PROMPT_VERSIONS:
             raise ValueError(f"gemini_prompt_version must be one of {gp.PROMPT_VERSIONS}, got {prompt_version!r}")
@@ -627,7 +635,7 @@ class GeminiPresenceStep(PipelineStep):
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cost_usd=round(total_cost, 6),
-            counts={"evidence_rows": evidence_written},
+            counts={"evidence_rows": evidence_written, "photos_unasked": unasked},
         )
 
 
@@ -1897,6 +1905,25 @@ def fetch_pipeline_media(
     return [m for m in rows if m["id"] not in skip]
 
 
+def run_config(config: dict[str, Any] | None, confidence_threshold: float, force: bool) -> dict[str, Any]:
+    """The config every step of a run reads: ``config``, with the run's settings set on it.
+
+    Shared by :func:`run_pipeline` and the Gemini follow-up (``domain/gemini_followup.py``), so a
+    step run on its own reads what it would read in a run.
+    """
+    config = config if config is not None else {}
+    config["confidence_threshold"] = confidence_threshold
+    # The effective SpeciesNet box cutoffs (#285): every step reads the same values,
+    # and the annotation_runs row records them.
+    config.update(DetectionCutoffs.from_config(config).as_config())
+    # BioCLIP's own floor (#433), recorded the same way.
+    config["bioclip_min_score"] = bioclip_min_score(config)
+    # Set here, never taken from the caller's config: it decides whether a step may
+    # write beside a human verdict (without_human_verdicts).
+    config["force"] = force
+    return config
+
+
 async def run_pipeline(
     deployment_id: str,
     steps: list[PipelineStepType],
@@ -1941,7 +1968,8 @@ async def run_pipeline(
             row; a new one when None.
 
     The lock (``services.locks.exclusive``) spans every process that shares the database; its
-    docstring has the exact guarantee.
+    docstring has the exact guarantee. Once the run lets it go, it sends the Gemini follow-up
+    parked on the deployment, if any (``domain/gemini_followup.py``, #721).
 
     Returns:
         PipelineRunResult with per-step and aggregate metrics.
@@ -1958,8 +1986,10 @@ async def run_pipeline(
 
     from app.services.locks import LockBusy, exclusive
 
+    held = False
     try:
         async with exclusive(deployment_lock_name(deployment_id), wait=wait):
+            held = True
             if on_start is not None:
                 await on_start()
             return await _run_pipeline_held(
@@ -1979,6 +2009,12 @@ async def run_pipeline(
             )
     except LockBusy as exc:
         raise PipelineBusyError(deployment_id) from exc
+    finally:
+        if held:
+            # Once it lets the deployment go, the run sends the Gemini follow-up parked on it (#721).
+            from app.domain.gemini_followup import send_parked
+
+            await send_parked(deployment_id)
 
 
 async def _run_pipeline_held(
@@ -2003,16 +2039,7 @@ async def _run_pipeline_held(
     # after the Python-computed completed_at below — violating the table's
     # CHECK (completed_at >= started_at) constraint.
     run_started_at = datetime.now(timezone.utc)
-    config = config or {}
-    config["confidence_threshold"] = confidence_threshold
-    # The effective SpeciesNet box cutoffs (#285): every step reads the same values,
-    # and the annotation_runs row below records them.
-    config.update(DetectionCutoffs.from_config(config).as_config())
-    # BioCLIP's own floor (#433), recorded the same way.
-    config["bioclip_min_score"] = bioclip_min_score(config)
-    # Set here, never taken from the caller's config: it decides whether a step may
-    # write beside a human verdict (without_human_verdicts).
-    config["force"] = force
+    config = run_config(config, confidence_threshold, force)
     svc = create_service_client()
 
     # 1. Fetch media for the deployment, applying the guards (fetch_pipeline_media says which).

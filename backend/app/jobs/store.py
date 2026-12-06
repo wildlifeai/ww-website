@@ -274,6 +274,16 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
     async def _decide(row: dict, jd: dict, last: str) -> tuple[Optional[str], str, str]:
         """``(action, reason, message)``; a job waiting for, or leased to, the REANNZ batch has its own clock."""
         action, reason = await asyncio.to_thread(batch_reap_decision, row.get("status") or jd.get("status") or "", jd)
+        if action is None and jd.get("kind") == "gemini_followup":
+            # A call parked on its deployment is kept, and sent once no run holds it; a queued one is
+            # kept while its event may still wait for an instance (#721).
+            from app.jobs.gemini_followup import reap_decision  # noqa: PLC0415 - the job imports this module
+
+            try:
+                return await reap_decision(row["id"], jd, last), "", stalled_message
+            except Exception as exc:  # noqa: BLE001 - the 60-minute rule applies
+                logger.warning("gemini_followup_check_failed", job_id=row["id"], error=str(exc))
+                return None, "", stalled_message
         if action != "ingest":
             return action, reason, stalled_message
         from app.jobs.ingest import INGEST_FAILED_MESSAGE, released_lease_decision  # noqa: PLC0415 - ingest imports this module
