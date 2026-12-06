@@ -137,14 +137,15 @@ export function ResourcesPage() {
 
           <Section id="whats-in-box" title="What's in the Box" icon={Package}>
             <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-              Your Wildlife Watcher package includes everything needed to get started monitoring wildlife straight away.
+              The box holds the camera. You bring the batteries, the microSD card and what you mount it with.
             </p>
             <H3>Included in the box</H3>
-            <Ul items={['Wildlife Watcher Smart AI camera unit', 'Stand and mounting bracket']} />
+            <Ul items={['Wildlife Watcher Smart AI camera unit']} />
             <H3>What you will need</H3>
             <Ul items={[
               '4x high-quality AA batteries (non-rechargeable premium alkaline or lithium are recommended).',
-              'A FAT32-formatted microSD card, 32–64 GB (Class 10 or higher).'
+              'A FAT32-formatted microSD card, 32–64 GB (Class 10 or higher).',
+              'Something to mount it with: straps or screws for a tree or post, or a stand or bracket to hold it facing the ground (see Mounting the camera).',
             ]} />
           </Section>
 
@@ -164,8 +165,8 @@ export function ResourcesPage() {
             <p style={{ lineHeight: 1.7, marginBottom: '0.75rem' }}>Choose your mounting strategy based on the target species and terrain:</p>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
               {[
-                { title: 'Ground-facing (downward view)', steps: ['Use the integrated adjustable stand to place the device securely facing the ground', 'Adjust the angle to cover the desired field of view', 'Fix the wildlife platform in the camera view', 'Set up any bait or attractants'] },
-                { title: 'Tree / post mount', steps: ['Use straps and mounting clasps to attach to a tree trunk or post', 'Adjust the angle to capture the target zone', 'Ensure the camera is level and stable', 'Use the dedicated holes to screw the device securely in place'] },
+                { title: 'Ground-facing (downward view)', steps: ['Hold the camera facing the ground with a stand or bracket of your own', 'Adjust the angle to cover the desired field of view', 'If you use a platform for animals to visit (not supplied), place it in the camera view; at 30 to 50 cm, refocus the lens (Focusing the camera, below)', 'Set up any bait or attractants'] },
+                { title: 'Tree / post mount', steps: ['Attach the camera to a tree trunk or post with straps of your own', 'Or screw it in place through its mounting holes (screws not supplied)', 'Adjust the angle to capture the target zone', 'Ensure the camera is level and stable'] },
               ].map(m => (
                 <div key={m.title} style={{ padding: '1rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
                   <strong style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>{m.title}</strong>
@@ -290,7 +291,7 @@ export function ResourcesPage() {
               'Clean the lens and sensor area regularly with a soft, dry cloth.',
               'Once your photos are on the website, format the SD card before the next session.',
               'Firmware updates should be performed before you head into the field.',
-              'Inspect mounting straps and clasps for wear after extended outdoor use.',
+              'Inspect your straps or mounts for wear after extended outdoor use.',
             ]} />
 
             <H3>Troubleshooting common issues</H3>
