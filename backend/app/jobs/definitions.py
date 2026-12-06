@@ -1208,7 +1208,3 @@ JOBS = [
     grouping_fill_in_job,
     move_renditions_job,
 ]
-
-# The upload job's old name: an invoke sent by an api function still on the previous release, or
-# queued before the deploy, still finds it (lambda_events.run_job_event). Remove in #564's Docs step.
-upload_drive_images_job = upload_images_job
