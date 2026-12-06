@@ -72,10 +72,9 @@ photo, its `observation_type` (animal, human or blank) and, for an animal, its
 `scientific_name` and `vernacular_name`, read from the photo by eye at the rank it supports
 (`Aves` where a bird is too small to name).
 [`scripts/seed_demo_media.py`](../../scripts/seed_demo_media.py) puts each photo where the
-renditions are: on AWS, `renditions/demo/<deployment>/` in the environment's media bucket,
-public through the renditions CloudFront distribution
-([#688](https://github.com/wildlifeai/ww-website/issues/688)); on a local stack, Supabase
-Storage's public `media-renditions` bucket. It attaches each as a `media` row on a deployment
+renditions are, `renditions/demo/<deployment>/` in the environment's media bucket, public
+through the renditions CloudFront distribution
+([#688](https://github.com/wildlifeai/ww-website/issues/688)). It attaches each as a `media` row on a deployment
 in the demo project, its `file_path` the photo's public URL, dated from its EXIF
 `DateTimeOriginal` as an upload dates it, and writes its label as an `observations`
 row with `source_type` 'imported', `review_status` 'unreviewed' (the labels were set by eye, so

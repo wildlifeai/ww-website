@@ -1163,8 +1163,7 @@ def delete_superseded_ai_observations(svc, media_ids, model_version: str) -> Non
 
     Each removed observation's per-observation crop
     (``crops/{deployment}/{media}/{observation}.jpg``) is deleted from storage
-    first so reprocessing doesn't leak orphaned crops: from S3 and from the
-    Supabase bucket, which still holds the crops written before #688
+    from S3 first so reprocessing doesn't leak orphaned crops
     (``services/storage.remove_renditions``). Storage cleanup is best-effort,
     a failure there never blocks the row deletion.
     """
@@ -1183,7 +1182,7 @@ def delete_superseded_ai_observations(svc, media_ids, model_version: str) -> Non
             .execute()
         ).data or []
         crop_paths = [f"crops/{r['deployment_id']}/{r['media_id']}/{r['id']}.jpg" for r in doomed if r.get("media_id") and r.get("deployment_id")]
-        remove_renditions(svc, crop_paths)  # best-effort; never blocks the row deletion
+        remove_renditions(crop_paths)  # best-effort; never blocks the row deletion
         (
             svc.table("observations")
             .delete()

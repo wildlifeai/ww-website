@@ -7,7 +7,7 @@ appropriate storage provider based on the path prefix.
 
 Supported providers (extensible via ``RESOLVERS`` dict):
 
-- ``https://`` / ``http://``: a public URL, or an object in our own Supabase Storage, fetched directly
+- ``https://`` / ``http://``: a public URL, fetched directly
 - ``supabase://`` — Supabase Storage bucket/path (placeholder)
 - ``s3://``: AWS S3 bucket/key, read through ``services.object_store``, only from the
   ``originals/<project>/<deployment>/`` folder in ``S3_BUCKET`` of the media row it belongs to
@@ -27,7 +27,7 @@ import socket
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Collection, Coroutine, Iterable, Literal, Mapping, Optional, Tuple
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 import httpx
 import structlog
@@ -57,46 +57,6 @@ def _origin(url: str) -> Optional[Tuple[str, str, int]]:
     return parsed.scheme, parsed.hostname, port or (443 if parsed.scheme == "https" else 80)
 
 
-# Where Supabase Storage serves objects: public, signed and authenticated reads.
-STORAGE_OBJECT_PATH = "/storage/v1/object/"
-
-
-def _is_own_storage_url(url: str) -> bool:
-    """True when ``url`` is an object in our own Supabase Storage.
-
-    That is the scheme, host and port of ``SUPABASE_URL`` and a path under
-    :data:`STORAGE_OBJECT_PATH`, where the pipeline writes its crops and renditions
-    (``services/storage.upload_rendition``). On hosted Supabase those URLs are public and pass
-    :func:`_is_safe_public_url` anyway. On a local stack Storage sits on a private or loopback
-    address, so without this the guard refused the crops BioCLIP classifies (issue 434). The API
-    already talks to that host with the service-role key, so this trusts nothing new, and the
-    request sends no key, so it reads only what Storage serves to anyone.
-
-    Nothing else on that host passes: no user name or password, no backslash, and no ``.`` or
-    ``..`` segment in the path, percent-encoded or not, since httpx and the server would resolve
-    it out of the Storage path (``/storage/v1/object/../../rest/v1/`` is ``/rest/v1/``).
-    """
-    from app.config import settings
-
-    own = _origin(settings.SUPABASE_URL)
-    if own is None or _origin(url) != own:
-        return False
-    parts = urlsplit(url)
-    if "@" in parts.netloc or "\\" in url or not parts.path.startswith(STORAGE_OBJECT_PATH):
-        return False
-    path = parts.path
-    for _ in range(5):  # undo double encoding too (%252e is %2e is .)
-        decoded = unquote(path)
-        if decoded == path:
-            break
-        path = decoded
-    else:
-        return False
-    if "\\" in path:
-        return False
-    return all(segment.split(";", 1)[0] not in (".", "..") for segment in path.split("/"))
-
-
 async def _is_safe_public_url(url: str) -> bool:
     """SSRF guard: allow only http(s) URLs whose host resolves to public IPs.
 
@@ -106,7 +66,6 @@ async def _is_safe_public_url(url: str) -> bool:
     targets up front, and the caller disables redirects so a public host can't
     bounce to an internal one. (Residual: DNS rebinding between this check and the
     request, acceptable here; pin the IP if this ever serves higher-risk paths.)
-    The one exception, our own Storage, is :func:`_is_own_storage_url`.
     """
     origin = _origin(url)
     if origin is None:
@@ -140,8 +99,8 @@ Resolver = Callable[[str, ImageSize], Coroutine[None, None, Optional[Tuple[bytes
 
 
 async def _resolve_public_url(url: str, size: ImageSize) -> Optional[Tuple[bytes, str]]:
-    """Fetch an image from a public HTTP(S) URL, or our own Storage (SSRF-guarded, no redirects)."""
-    if not (_is_own_storage_url(url) or await _is_safe_public_url(url)):
+    """Fetch an image from a public HTTP(S) URL (SSRF-guarded, no redirects)."""
+    if not await _is_safe_public_url(url):
         logger.warning("media_resolve_url_blocked", url=url)
         return None
     try:

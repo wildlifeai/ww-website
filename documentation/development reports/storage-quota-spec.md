@@ -143,7 +143,7 @@ ON CONFLICT (organisation_id) DO UPDATE
 - **Why a column + trigger, not app-only counting:** the trigger is atomic and self-heals on
   soft-delete; app-only counting drifts and needs the reconcile job to be the source of truth. With the
   column, the reconcile job is a cheap `SUM` and the trigger keeps the hot path correct.
-- **Renditions** (`media-renditions` bucket) and **Drive originals** are both derived from the same
+- **Renditions** (`renditions/` in S3) and **Drive originals** are both derived from the same
   media rows, so counting `media.file_bytes` (the stored original size) is the right single number;
   renditions are a bounded multiple and can be folded into the quota factor if needed.
 - **Reclaiming space:** purging soft-deleted media from Drive should clear or hard-delete the row; the

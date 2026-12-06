@@ -58,10 +58,8 @@ of the same name (the script names each one it replaced):
 - Thumbnails, previews and crops go to `renditions/` in that bucket, served by dev's CloudFront
   distribution (`RENDITIONS_BASE_URL`), as on cloud dev
   ([#688](https://github.com/wildlifeai/ww-website/issues/688)). If the script could not read the
-  stack (it prints a warning), the `.env` has no `RENDITIONS_BASE_URL` and they go to Supabase
-  Storage's `media-renditions` bucket instead, which
-  [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428) removes: rerun it with
-  `--force` once your profile can read the stack.
+  stack (it prints a warning), the `.env` has no `RENDITIONS_BASE_URL` and no rendition is
+  written: rerun it with `--force` once your profile can read the stack.
 - The AI is off: every flag that starts a model run is `false` (the pipeline steps, model
   training). To test one, set it to `true` by hand; a `--force` rerun turns it off again. The
   Wildlife Brain has no flag: its embed skips a process without the ML stack or `HF_TOKEN`.

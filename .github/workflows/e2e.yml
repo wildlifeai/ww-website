@@ -153,8 +153,8 @@ jobs:
             npx playwright test specs/01-smoke.spec.ts specs/02-demo.spec.ts
           fi
 
-      # Pass or fail, delete what the full run wrote to the dev database and
-      # storage. cleanup.mjs refuses any project but dev.
+      # Pass or fail, delete what the full run wrote to the dev database.
+      # cleanup.mjs refuses any project but dev.
       - name: Clean up the run's rows
         if: always() && env.E2E_FULL == 'true' && env.E2E_RUN_STARTED_AT != ''
         working-directory: e2e

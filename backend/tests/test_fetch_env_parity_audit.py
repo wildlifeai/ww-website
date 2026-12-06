@@ -300,13 +300,13 @@ def test_the_stack_output_replaces_a_fetched_value_of_the_same_name(monkeypatch,
 )
 def test_without_the_stack_output_the_env_is_written_and_the_gap_named(monkeypatch, tmp_path, capsys, stacks, why):
     """A profile that cannot read the stack, or a stack before #688, still gets its .env: the
-    backend then writes renditions to Supabase Storage, and the script says so."""
+    backend then writes no renditions, and the script says so."""
     monkeypatch.setattr(ssm_env, "aws_json", FakeAws({"ww-dev": DEV}, stacks))
     assert ssm_env.fetch_env(tmp_path / ".env", "ww-dev", "ap-southeast-6") == 0
     out, err = capsys.readouterr()
     assert "0 from the ww-dev stack's outputs" in out
     assert f"warning: RENDITIONS_BASE_URL left out ({why}" in err
-    assert "Supabase Storage's media-renditions bucket" in err
+    assert "writes no thumbnails, previews or crops" in err
     parsed = dotenv_values(tmp_path / ".env")
     assert "RENDITIONS_BASE_URL" not in parsed and parsed["S3_BUCKET"] == "wildlifewatcher-dev-media"
 
@@ -352,7 +352,7 @@ def test_production_supabase_missing_is_named(monkeypatch):
 def no_supabase(monkeypatch):
     """The audit's Supabase checks, answered without a network: identical on both sides."""
     monkeypatch.setattr(parity_audit, "dev_supabase", lambda: ("https://dev-project.supabase.co", "k"))
-    monkeypatch.setattr(parity_audit, "buckets", lambda url, key: {"media-renditions": False})
+    monkeypatch.setattr(parity_audit, "buckets", lambda url, key: {"firmware": False})
     monkeypatch.setattr(parity_audit, "auth_providers", lambda url, key: {"google": True})
 
 

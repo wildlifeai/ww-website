@@ -68,8 +68,7 @@ LOCAL_OVERRIDES: dict[str, str] = {**LOCAL_STORAGE, **LOCAL_AI_OFF}
 # Read from the dev stack's outputs (infra/aws/template.yaml), which the functions get from the
 # template, not from SSM: variable to output key. RENDITIONS_BASE_URL sends a local backend's
 # thumbnails, previews and crops to renditions/ in S3_BUCKET, served by dev's CloudFront
-# distribution, as cloud dev does (#688). Without it they go to Supabase Storage's media-renditions
-# bucket, which ww-backend#428 removes.
+# distribution, as cloud dev does (#688). Without it a local backend writes none.
 STACK = "ww-dev"
 STACK_OUTPUTS: dict[str, str] = {"RENDITIONS_BASE_URL": "RenditionsUrl"}
 
@@ -272,8 +271,8 @@ def fetch_env(dest: Path, profile: str, region: str, names_only: bool = False, f
         print(f"  {name}: /ww/dev/'s value replaced by the {STACK} stack's {STACK_OUTPUTS[name]}")
     for name, why in stack_missing.items():
         print(
-            f"warning: {name} left out ({why}). A backend on this machine then writes thumbnails, previews and crops "
-            "to Supabase Storage's media-renditions bucket, not S3; rerun with --force once the profile can read the stack",
+            f"warning: {name} left out ({why}). A backend on this machine then writes no thumbnails, previews "
+            "or crops; rerun with --force once the profile can read the stack",
             file=sys.stderr,
         )
     missing = [name for name in REQUIRED if not values.get(name)]

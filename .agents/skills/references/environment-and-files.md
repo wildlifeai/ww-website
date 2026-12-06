@@ -107,7 +107,7 @@ How the accounts are laid out and how a person signs in:
   come the script's `STACK_OUTPUTS`, read from the `ww-dev` stack's outputs with
   `cloudformation describe-stacks` (`RENDITIONS_BASE_URL`, its `RenditionsUrl`, so local renditions
   go to S3 as on cloud dev, #688); one it cannot read is left out with a warning, and the backend
-  then writes renditions to Supabase Storage. The `.env` ends with
+  then writes no renditions. The `.env` ends with
   the script's `LOCAL_OVERRIDES` (local buffer, in-process jobs, the dev bucket as the archive,
   every flag that starts a model run `false`; a new such flag goes in `LOCAL_AI_OFF`, and a new
   pipeline step's flag fails a test until it does. A flag there is the local switch, so it stays

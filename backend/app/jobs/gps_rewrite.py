@@ -5,8 +5,8 @@
 The Lambda tick and the reaper's loop call :func:`maybe_queue`, which queues a job for each
 deployment corrected since its last rewrite (``domain/gps_rewrite.due_deployments``). The job runs
 on the ``cpu`` function: each call works for at most :data:`BATCH_SECONDS` and queues itself again
-with where it stopped and its counts so far, recorded for the reaper, as ``move_renditions_job``
-does. A call that finds its job already finished (failed by the reaper, say) does nothing. The
+with where it stopped and its counts so far, recorded for the reaper
+(``jobs/store.next_call_reap_decision``). A call that finds its job already finished (failed by the reaper, say) does nothing. The
 result keeps the deployment's ``location_changed_at`` the job read.
 
 Never raises into the tick that calls it.

@@ -379,7 +379,7 @@ def next_call_reap_decision(jd: dict, last: str, now: Optional[datetime] = None)
     """``keep`` while a job's own next call may still wait for a ``cpu`` instance, else None (the
     60-minute rule).
 
-    ``move_renditions_job`` and ``rewrite_gps_job`` queue their next call at the end of one, and
+    ``rewrite_gps_job`` queues its next call at the end of one, and
     the event can wait over an hour for an instance (6,141 s on dev, 1 Dec 2026), while nothing
     writes to the job. The write before the queue records it, ``next_call_queued_at``, at its own
     ``updated_at``. The job is kept while that is still its last write, so the call has not

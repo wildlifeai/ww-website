@@ -18,7 +18,6 @@ import structlog
 from app.jobs.gemini_followup import gemini_followup_job
 from app.jobs.gps_rewrite import rewrite_gps_job
 from app.jobs.inat_sync import sync_inat_job
-from app.jobs.rendition_move import move_renditions_job
 from app.jobs.store import (
     batch_wait_phrase,
     create_job,
@@ -1216,7 +1215,6 @@ JOBS = [
     label_checks_job,
     nightly_label_checks_job,
     grouping_fill_in_job,
-    move_renditions_job,
     rewrite_gps_job,
     gemini_followup_job,
 ]
