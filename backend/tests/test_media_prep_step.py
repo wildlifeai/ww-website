@@ -1,15 +1,20 @@
 # Copyright (c) 2026
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""MediaPreparationStep: newest first, a few at a time, progress as it goes (#286), and it keeps
-the renditions a photo has (#641)."""
+"""MediaPreparationStep: newest first, a few at a time, progress as it goes (#286), it keeps
+the renditions a photo has (#641), and it records each photo's image quality (#164)."""
 
 import asyncio
 from unittest.mock import MagicMock
 
+import pytest
+
 import app.domain.pipeline as pipeline
+from app.config import settings
 from app.domain import media_registry
+from app.domain.image_quality import QUALITY_VERSION, QualityReport
 from app.domain.pipeline import PREP_CONCURRENCY, MediaPreparationStep, newest_first
 from app.schemas.pipeline import PipelineStepResult, PipelineStepType
+from app.services import media_evidence
 
 DEP = "00000000-0000-0000-0000-0000000000d1"
 
@@ -31,10 +36,12 @@ def _fake_prepare(monkeypatch, refuse: set[str] = frozenset()):
     started: list[str] = []
     state = {"in_flight": 0, "peak": 0}
 
-    async def prepare(m):
+    async def prepare(m, reports=None):
         started.append(m["id"])
         if m["id"] in refuse:
             raise _Refused("permission denied for table media_assets")
+        if reports is not None:
+            reports[m["id"]] = QualityReport("good", sharpness=50.0)
         state["in_flight"] += 1
         state["peak"] = max(state["peak"], state["in_flight"])
         await asyncio.sleep(0.001)
@@ -197,3 +204,104 @@ def test_the_pipeline_reads_the_renditions_only_for_media_prep(monkeypatch):
 
     pipeline.fetch_pipeline_media(svc, DEP, [PipelineStepType.SPECIESNET], force=True)
     assert "media_assets" not in svc.table.return_value.select.call_args.args[0]
+
+
+# ── Image quality (#164) ─────────────────────────────────────────────
+
+OTHER = "00000000-0000-0000-0000-0000000000d2"
+
+
+def _quality(monkeypatch, have: frozenset = frozenset(), table: bool = True, write_error: Exception | None = None):
+    """Flag on and media_evidence faked; returns the rows written and the photos measured from their originals."""
+    monkeypatch.setattr(settings, "FF_IMAGE_QUALITY_ENABLED", True)
+    monkeypatch.setattr(pipeline, "create_service_client", lambda: object())
+    monkeypatch.setattr(media_evidence, "table_available", lambda svc: table)
+    monkeypatch.setattr(media_evidence, "media_with_signal", lambda svc, ids, signal, source=None: {i for i in ids if i in have})
+    written: list[dict] = []
+    measured: list[str] = []
+
+    def write(svc, rows, deployment_id=None):
+        if write_error is not None:
+            raise write_error
+        written.extend(rows)
+        return len(rows)
+
+    async def measure(m):
+        measured.append(m["id"])
+        return {"m1": QualityReport("dark", sharpness=3.0), "m4": QualityReport("corrupted")}.get(m["id"])
+
+    monkeypatch.setattr(media_evidence, "write_signals", write)
+    monkeypatch.setattr(media_registry, "measure_quality", measure)
+    return written, measured
+
+
+def _signals(rows: list[dict]) -> dict[str, dict]:
+    return {f"{r['media_id']}:{r['signal']}": r for r in rows}
+
+
+async def test_records_the_quality_of_each_photo_it_prepares_or_keeps_without_a_row(monkeypatch):
+    _fake_prepare(monkeypatch)
+    written, measured = _quality(monkeypatch, have=frozenset({"m0"}))
+    m0, m1, m2, m3, m4, m5 = _media(6)
+    media = [_with_renditions(m0), _with_renditions(m1), m2, {**m3, "deployment_id": OTHER}, _with_renditions(m4), _with_renditions(m5)]
+
+    result = await MediaPreparationStep().run(media, f"{DEP},{OTHER}", {})
+
+    # m0 has a row; m5's original does not resolve; m2 and m3 are measured while prepared.
+    assert sorted(measured) == ["m1", "m4", "m5"]
+    rows = _signals(written)
+    assert sorted(rows) == [
+        "m1:quality_class",
+        "m1:quality_sharpness",
+        "m2:quality_class",
+        "m2:quality_sharpness",
+        "m3:quality_class",
+        "m3:quality_sharpness",
+        "m4:quality_class",  # corrupted: no sharpness
+    ]
+    assert (rows["m1:quality_class"]["value_text"], rows["m1:quality_sharpness"]["value"]) == ("dark", 3.0)
+    assert rows["m4:quality_class"]["value_text"] == "corrupted"
+    assert {(r["source"], r["source_version"]) for r in written} == {("quality", QUALITY_VERSION)}
+    assert rows["m3:quality_class"]["deployment_id"] == OTHER and rows["m2:quality_class"]["deployment_id"] == DEP
+    assert (result.media_processed, result.errors) == (2, 0)
+
+
+async def test_a_forced_run_measures_every_photo_while_it_prepares_it(monkeypatch):
+    _fake_prepare(monkeypatch)
+    written, measured = _quality(monkeypatch, have=frozenset({"m0"}))
+
+    await MediaPreparationStep().run([_with_renditions(m) for m in _media(3)], DEP, {"force": True})
+
+    assert measured == []
+    assert sorted({r["media_id"] for r in written}) == ["m0", "m1", "m2"]
+
+
+async def test_writes_nothing_with_the_flag_off(monkeypatch):
+    seen: list = []
+
+    async def prepare(m, reports=None):
+        seen.append(reports)
+        return {"thumbnail_url": "cdn/t.jpg"}
+
+    def no_client():
+        raise AssertionError("no media_evidence access with the flag off")
+
+    monkeypatch.setattr(settings, "FF_IMAGE_QUALITY_ENABLED", False)
+    monkeypatch.setattr(media_registry, "prepare_media_assets_with_retry", prepare)
+    monkeypatch.setattr(pipeline, "create_service_client", no_client)
+
+    result = await MediaPreparationStep().run(_media(2) + [_with_renditions(_media(3)[2])], DEP, {})
+
+    assert seen == [None, None] and result.errors == 0
+
+
+@pytest.mark.parametrize("table, write_error", [(False, None), (True, RuntimeError("Server disconnected"))])
+async def test_a_missing_table_or_a_failed_write_leaves_the_step_alone(monkeypatch, table, write_error):
+    _fake_prepare(monkeypatch)
+    written, measured = _quality(monkeypatch, table=table, write_error=write_error)
+    m0, m1 = _media(2)
+
+    result = await MediaPreparationStep().run([_with_renditions(m0), m1], DEP, {})
+
+    assert written == [] and measured == ([] if not table else ["m0"])
+    assert (result.media_processed, result.errors) == (1, 0)

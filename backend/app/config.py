@@ -225,6 +225,16 @@ class Settings(BaseSettings):
         description="Evidence score at or above which the consensus row says animal (weights are hand-set guesses, version v1)",
     )
 
+    # ── Image quality (#164) ──────────────────────────────────────────
+    # Media preparation measures each frame (domain/image_quality.py::assess) and writes its
+    # quality_class and quality_sharpness to media_evidence, source quality. Off until the cuts
+    # meet #164's bar against human labels (scripts/eval_quality.py). Set it wherever media
+    # preparation runs: on AWS, in /ww/<env>/.
+    FF_IMAGE_QUALITY_ENABLED: bool = Field(
+        False,
+        description="Write each frame's quality_class and quality_sharpness to media_evidence during media preparation (domain/image_quality.py)",
+    )
+
     # Vector store is pgvector in Supabase (media_embeddings.embedding) — no separate
     # service or config; it reuses the SUPABASE_* connection above.
 

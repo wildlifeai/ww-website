@@ -155,3 +155,9 @@ def test_eval_main_writes_the_table(tmp_path):
     assert "| motion_blur | 2 | 1 | 100.0% | 1 | 0 | 0 | 1 | not met |" in text
     assert "Unreadable files (missing or not opened): 1" in text
     assert "called blurred by the person (1)" in text
+
+
+def test_quality_signals_carry_the_class_and_the_sharpness():
+    assert iq.quality_signals(iq.QualityReport("good", sharpness=42.0)) == {"quality_class": "good", "quality_sharpness": 42.0}
+    # A frame that does not decode has no sharpness, so it gets no sharpness row.
+    assert iq.quality_signals(iq.QualityReport("corrupted")) == {"quality_class": "corrupted", "quality_sharpness": None}

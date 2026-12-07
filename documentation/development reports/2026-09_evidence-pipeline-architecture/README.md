@@ -83,7 +83,7 @@ frames from the SD card, one burst per trigger
 | 3 | Never overwrite a model's verdict | L4 | `domain/pipeline.py::delete_superseded_ai_observations` honours it; `BioCLIPStep._refine_crops_per_detection` breaks it | Item 3; P5 |
 | 4 | Presence, localise, species, confidence, human as separate stages | L2, L4 to L6 | `build_speciesnet_observations` decides blank from the detector only; `build_edge_observations` records nothing below threshold | Item 2 records `edge_presence = 0`; P6 |
 | 5 | Localisation recovery | L4 | `domain/crop_recovery.py` ([#165](https://github.com/wildlifeai/ww-website/issues/165)): the animal-crop step records `crop_method` (section 8); a consensus-animal photo cropped from Gemini's box or the motion ROI (`generate_motion_roi_crops`, `FF_MOTION_ROI_FALLBACK_ENABLED`, off) gets BioCLIP's species row, on AWS from the embed lease ([contracts](../2026-10_aws-reannz-migration/README.md#contracts)). Needs `FF_BIOCLIP_ENABLED` and evidence fusion. No DINO attention crop | Issue 6 |
-| 6 | Image-quality class before presence | L1 | `domain/image_quality.py::assess` gives a `quality_class` from pixels and EXIF, and `scripts/eval_quality.py` scores it against human labels; nothing writes it yet ([#164](https://github.com/wildlifeai/ww-website/issues/164)) | Issue 5 |
+| 6 | Image-quality class before presence | L1 | `domain/image_quality.py::assess` gives a `quality_class` from pixels and EXIF, and `scripts/eval_quality.py` scores it against human labels. Media preparation writes it and `quality_sharpness` (section 8) with `FF_IMAGE_QUALITY_ENABLED`, off until the cuts meet the bar. No separate camera shift flag: preparation sees about 10 photos at a time, never a whole burst, and fusion's `motion_frac` above 0.6 is the flag ([#164](https://github.com/wildlifeai/ww-website/issues/164)) | Issue 5 |
 | 7 | VLM confidence is not a probability | L4 | `services/gemini_presence.py`* prompt v1 | Item 1 (prompt v2) |
 | 8 | Close the human-review loop | L6 | `domain/active_learning.py::get_review_queue`, `qa_report` | Issue 8 |
 | 9 | Stratified benchmark | L6 | `scripts/eval_presence.py::metrics_by_stratum` (section 10) | Item 1; issue 4 |
@@ -114,6 +114,7 @@ Settings (in `/ww/<env>/` on AWS; on the Azure rollback, on the ARQ worker, not 
 |---|---|---|
 | `FF_GEMINI_PRESENCE_ENABLED` | false | Gemini step before SpeciesNet |
 | `FF_EVIDENCE_FUSION_ENABLED` | false | Fusion step, consensus rows, `media_evidence` writes |
+| `FF_IMAGE_QUALITY_ENABLED` | false | `quality_class` and `quality_sharpness` from media preparation (point 6) |
 | `EVIDENCE_FUSION_THRESHOLD` | 0.5 | Consensus animal at or above |
 | `BURST_GAP_SECONDS` | 10 | Gap when the sequence tag is absent; replaces `MOTION_ROI_BURST_GAP_SECONDS` (P7) |
 
@@ -289,6 +290,8 @@ RLS mirroring observations
 | `evidence_threshold` | 0.50 | | `fusion` |
 | `evidence_weights_version` | | `v1` | `fusion` |
 | `crop_method` | | `detector`, `vlm_bbox` or `motion_roi`: how the photo's animal was localised, the first of SpeciesNet's box, Gemini's box, the motion ROI | `crop` (`animal-crop-v1`) |
+| `quality_class` | | `good`, `corrupted`, `dark`, `overexposed`, `underexposed`, `ir_low_contrast` or `motion_blur` (`domain/image_quality.py::assess`) | `quality` (`quality_v1`) |
+| `quality_sharpness` | Laplacian variance at the preview's size; none when the frame does not decode | | `quality` |
 
 ## 9. Gemini prompt v2: structured evidence
 

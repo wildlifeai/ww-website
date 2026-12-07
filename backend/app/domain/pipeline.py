@@ -125,6 +125,12 @@ class MediaPreparationStep(PipelineStep):
     A photo whose ``media_assets`` already holds its thumbnail and preview keeps them unless the
     run is forced (#641): a REANNZ results part's ingest runs this step on photos whose upload
     made them. Rows without the embedded ``media_assets`` (a batch's new rows) are all prepared.
+
+    With ``FF_IMAGE_QUALITY_ENABLED`` each photo it prepares has its image quality measured from
+    the original already in memory, and each photo it keeps the renditions of is measured from
+    its original when it has no quality row yet. The rows go to ``media_evidence``, source
+    ``quality`` (#164). The upload calls this step with about 10 photos from one or more
+    deployments, so each row takes its photo's own deployment.
     """
 
     step_type = PipelineStepType.MEDIA_PREP
@@ -136,10 +142,12 @@ class MediaPreparationStep(PipelineStep):
         deployment_id: str,
         config: dict[str, Any],
     ) -> PipelineStepResult:
+        from app.config import settings
         from app.domain.media_registry import _PROGRESS_EVERY, has_renditions, is_permission_error, prepare_media_assets_with_retry
 
         start = time.monotonic()
         todo = media if config.get("force") else [m for m in media if not has_renditions(m)]
+        reports: Optional[dict[str, Any]] = {} if settings.FF_IMAGE_QUALITY_ENABLED else None
         pending = iter(newest_first(todo))
         total = len(todo)
         taken = done = errors = 0
@@ -152,7 +160,7 @@ class MediaPreparationStep(PipelineStep):
             while not refused and (m := next(pending, None)) is not None:
                 taken += 1
                 try:
-                    await prepare_media_assets_with_retry(m)
+                    await prepare_media_assets_with_retry(m, reports=reports)
                 except Exception as exc:
                     if is_permission_error(exc):
                         # Every remaining photo would be refused the same way; say so once and stop.
@@ -172,6 +180,8 @@ class MediaPreparationStep(PipelineStep):
         await asyncio.gather(*(_worker() for _ in range(min(PREP_CONCURRENCY, total))))
         if refused:
             errors += total - taken  # the photos never started count as failed, as before
+        if reports is not None:
+            await self._record_quality(media, todo, reports, deployment_id)
 
         skipped = len(media) - total
         if skipped:
@@ -184,6 +194,56 @@ class MediaPreparationStep(PipelineStep):
             model_version=self.model_version,
             counts={"skipped_existing": skipped} if skipped else {},
         )
+
+    async def _record_quality(self, media: list[dict], todo: list[dict], reports: dict[str, Any], deployment_id: str) -> None:
+        """Measure the kept photos with no quality row, then write every report (#164); best-effort, as the other steps' signals."""
+        from collections import Counter
+
+        from app.domain.image_quality import QUALITY_VERSION, quality_signals
+        from app.domain.media_registry import measure_quality
+        from app.services.media_evidence import media_with_signal, signal_rows, table_available, write_signals
+
+        try:
+            svc = create_service_client()
+            if not await asyncio.to_thread(table_available, svc):
+                return
+            prepared = {m["id"] for m in todo}
+            kept = [m for m in media if m["id"] not in prepared]
+            have = await asyncio.to_thread(media_with_signal, svc, [m["id"] for m in kept], "quality_class", "quality") if kept else set()
+            unmeasured = iter([m for m in kept if m["id"] not in have])
+
+            async def _worker() -> None:
+                while (m := next(unmeasured, None)) is not None:
+                    try:
+                        report = await measure_quality(m)
+                    except Exception as exc:
+                        logger.warning("media_quality_error", media_id=m.get("id"), error=str(exc))
+                        continue
+                    if report is not None:
+                        reports[m["id"]] = report
+
+            await asyncio.gather(*(_worker() for _ in range(PREP_CONCURRENCY)))
+            computed_at = datetime.now(timezone.utc).isoformat()
+            run_id = str(uuid.uuid4())
+            deployment_of = {m["id"]: m.get("deployment_id") or deployment_id for m in media}
+            rows = [
+                row
+                for media_id, report in reports.items()
+                for row in signal_rows(
+                    media_id,
+                    deployment_of[media_id],
+                    quality_signals(report),
+                    source="quality",
+                    source_version=QUALITY_VERSION,
+                    computed_at=computed_at,
+                    run_id=run_id,
+                )
+            ]
+            written = await asyncio.to_thread(write_signals, svc, rows, deployment_id)
+            classes = dict(Counter(r.quality_class for r in reports.values()))
+            logger.info("media_quality_written", deployment_id=deployment_id, measured=len(reports), rows=written, classes=classes)
+        except Exception as exc:  # the renditions are already in; a quality row is not worth failing the step
+            logger.warning("media_quality_write_failed", deployment_id=deployment_id, error=str(exc))
 
 
 # ── Animal Crop Step (DINOv3 input) ──────────────────────────────────

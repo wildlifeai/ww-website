@@ -49,8 +49,11 @@ SIGNALS = (
     "evidence_weights_version",
     # How the photo's animal was localised (#165, domain/crop_recovery.py).
     "crop_method",
+    # The frame's image quality, from media preparation (#164, domain/image_quality.py).
+    "quality_class",
+    "quality_sharpness",
 )
-SOURCES = ("speciesnet", "gemini", "edge", "motion", "bursts", "fusion", "crop")
+SOURCES = ("speciesnet", "gemini", "edge", "motion", "bursts", "fusion", "crop", "quality")
 
 UPSERT_CONFLICT = "media_id,signal,source,source_version"
 _CHUNK = 200
@@ -170,6 +173,19 @@ def write_signals(svc, rows: Iterable[dict], deployment_id: Optional[str] = None
         svc.table("media_evidence").upsert(chunk, on_conflict=UPSERT_CONFLICT).execute()
         written += len(chunk)
     return written
+
+
+def media_with_signal(svc, media_ids: list[str], signal: str, source: Optional[str] = None) -> set[str]:
+    """The ids in ``media_ids`` with at least one ``signal`` row, of any version; empty when the table is missing."""
+    if not media_ids or not table_available(svc):
+        return set()
+    found: set[str] = set()
+    for i in range(0, len(media_ids), 100):
+        q = svc.table("media_evidence").select("media_id").in_("media_id", media_ids[i : i + 100]).eq("signal", signal)
+        if source:
+            q = q.eq("source", source)
+        found.update(r["media_id"] for r in q.execute().data or [])
+    return found
 
 
 def read_signal(svc, media_ids: list[str], signal: str, source: Optional[str] = None) -> dict[str, float]:
