@@ -34,7 +34,7 @@ from app.schemas.pipeline import (
 from app.services import inference_cache
 from app.services.bioclip_service import BIOCLIP_VERSION
 from app.services.db_utils import read_all, rows_of
-from app.services.speciesnet_service import SPECIESNET_VERSION
+from app.services.speciesnet_service import SPECIESNET_VERSION, taxon_name
 from app.services.supabase_client import create_service_client
 
 logger = structlog.get_logger()
@@ -963,21 +963,25 @@ def rollup_taxon(
     - score ≥ GENUS_CONFIDENCE and a genus exists → "Genus" (no common name).
     - otherwise → the most specific of family/order/class that is present.
     When ``taxonomy`` is empty (older predictions), fall back to the raw values.
+
+    Each rank goes through ``taxon_name`` here as well as in ``parse_taxonomy``: a GPU
+    results part carries the ranks as the GPU image parsed them, so one built before #741
+    still holds SpeciesNet's ``no cv result``.
     """
     if not taxonomy:
         return fallback_scientific, fallback_vernacular
 
     s = score if score is not None else 0.0
-    genus = (taxonomy.get("genus") or "").strip()
-    species = (taxonomy.get("species") or "").strip()
-    common = taxonomy.get("common")
+    genus = taxon_name(taxonomy.get("genus")) or ""
+    species = taxon_name(taxonomy.get("species")) or ""
+    common = taxon_name(taxonomy.get("common"))
 
     if s >= SPECIES_CONFIDENCE and genus and species:
         return f"{genus} {species}".capitalize(), common
     if s >= GENUS_CONFIDENCE and genus:
         return genus.capitalize(), None
     for rank in ("family", "order", "class"):
-        name = (taxonomy.get(rank) or "").strip()
+        name = taxon_name(taxonomy.get(rank))
         if name:
             return name.capitalize(), None
     # No confident higher rank — keep whatever binomial we have rather than nothing.

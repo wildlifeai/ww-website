@@ -83,6 +83,17 @@ def category_to_observation_type(category: Any) -> str:
     return _CATEGORY_TO_TYPE.get(str(category).lower(), "unknown")
 
 
+# SpeciesNet's label for a detection its classifier can't name. It fills every rank, and as a
+# name it surfaced as the species "No cv result no cv result" (#741).
+NO_CV_RESULT = "no cv result"
+
+
+def taxon_name(value: Optional[str]) -> Optional[str]:
+    """One rank's name, or None when it is empty or ``NO_CV_RESULT``."""
+    name = (value or "").strip()
+    return None if not name or name.lower() == NO_CV_RESULT else name
+
+
 def parse_prediction_string(prediction: Optional[str]) -> tuple[Optional[str], Optional[str]]:
     """Parse a SpeciesNet taxonomy string into (scientific_name, common_name).
 
@@ -97,11 +108,8 @@ def parse_prediction_string(prediction: Optional[str]) -> tuple[Optional[str], O
     # Drop a leading UUID field if present (SpeciesNet prefixes one).
     if parts and ("-" in parts[0] and " " not in parts[0]):
         parts = parts[1:]
-    # Drop empties AND SpeciesNet's "no cv result" sentinel (an unclassifiable detection):
-    # it fills the genus/species/common fields and otherwise surfaces as the species label
-    # "No cv result no cv result". Removing it → the row stays an animal with no species,
-    # which the UI shows as "Animal".
-    parts = [p for p in parts if p and p.lower() != "no cv result"]
+    # Drop empties and NO_CV_RESULT: the row stays an animal with no species, shown as "Animal".
+    parts = [p for p in parts if taxon_name(p)]
     if not parts:
         return None, None
     common_name = parts[-1] or None
@@ -127,8 +135,8 @@ def parse_taxonomy(prediction: Optional[str]) -> dict[str, Optional[str]]:
 
     ``"<uuid>;mammalia;apterygiformes;apterygidae;apteryx;mantelli;… kiwi"`` →
     ``{"class": "mammalia", "order": "apterygiformes", "family": "apterygidae",
-    "genus": "apteryx", "species": "mantelli", "common": "… kiwi"}``. Missing or
-    empty ranks map to ``None``. Returns ``{}`` for an empty prediction.
+    "genus": "apteryx", "species": "mantelli", "common": "… kiwi"}``. Missing,
+    empty and ``NO_CV_RESULT`` ranks map to ``None``. Returns ``{}`` for an empty prediction.
     """
     if not prediction:
         return {}
@@ -140,7 +148,7 @@ def parse_taxonomy(prediction: Optional[str]) -> dict[str, Optional[str]]:
         parts = parts[1:]
     if not parts:
         return {}
-    return {rank: (parts[i].strip() or None) if i < len(parts) else None for i, rank in enumerate(_TAXONOMY_RANKS)}
+    return {rank: taxon_name(parts[i]) if i < len(parts) else None for i, rank in enumerate(_TAXONOMY_RANKS)}
 
 
 def _parse_bbox(raw: Any) -> Optional[tuple[float, float, float, float]]:

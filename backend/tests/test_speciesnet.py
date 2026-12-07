@@ -407,6 +407,15 @@ def test_parse_taxonomy_empty():
     assert parse_taxonomy(None) == {}
 
 
+# SpeciesNet's label for a detection its classifier can't name, as it comes from the model.
+_NO_CV = "f2efdae9-efb8-48fb-8a91-eccf79ab4ffb;no cv result;no cv result;no cv result;no cv result;no cv result;no cv result"
+
+
+def test_parse_taxonomy_drops_no_cv_result_sentinel():
+    # #741: the sentinel in every rank reached rollup_taxon as a confident binomial.
+    assert parse_taxonomy(_NO_CV) == dict.fromkeys(("class", "order", "family", "genus", "species", "common"))
+
+
 _KIWI_TAX = {
     "class": "mammalia",
     "order": "apterygiformes",
@@ -438,6 +447,38 @@ def test_rollup_backs_off_to_family_on_low_score():
 def test_rollup_empty_taxonomy_uses_fallback():
     sci, vern = rollup_taxon({}, 0.9, fallback_scientific="Felis catus", fallback_vernacular="cat")
     assert (sci, vern) == ("Felis catus", "cat")
+
+
+def test_rollup_ignores_no_cv_result_ranks():
+    # A GPU results part from an image built before #741 still carries the sentinel ranks.
+    stale = dict.fromkeys(("class", "order", "family", "genus", "species", "common"), "no cv result")
+    assert rollup_taxon(stale, 0.83) == (None, None)
+
+
+def test_no_cv_result_detection_is_an_animal_with_no_species():
+    # #741, end to end: the model's raw label to the row the review panel shows as "Animal".
+    raw = {
+        "predictions": [
+            {
+                "filepath": "/tmp/leaves.jpg",
+                "detections": [
+                    {
+                        "category": "1",
+                        "label": "animal",
+                        "conf": 0.6,
+                        "bbox": [0.6, 0.7, 0.3, 0.3],
+                        "processed_classification": {"class": _NO_CV, "score": 0.83, "source": "classifier"},
+                    }
+                ],
+            }
+        ]
+    }
+    (pred,) = parse_speciesnet_output(raw)
+    rows = build_speciesnet_observations({"id": "m"}, "dep", pred, "v", "2026-01-01T00:00:00Z")
+    assert len(rows) == 1
+    assert rows[0]["observation_type"] == "animal"
+    assert rows[0].get("scientific_name") is None
+    assert rows[0].get("vernacular_name") is None
 
 
 # ── Detection dedup → one observation per type with count (Tier 2 #6) ────────
