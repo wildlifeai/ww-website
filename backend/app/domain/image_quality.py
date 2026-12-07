@@ -10,15 +10,15 @@ Rain, fog and lens obstruction are not here: pixel rules for them are weak, and 
 from Gemini's answers instead (#164's scope note, 6 Dec 2026).
 
 The cuts below are provisional until ``scripts/eval_quality.py`` has scored them against 200
-frames a person labelled for ``night_ir`` and ``motion_blur`` (the 90% bar in #164). Nothing
-writes a quality signal before then.
+frames a person labelled for ``night_ir`` and ``motion_blur`` (the 90% bar in #164). Media
+preparation writes ``quality_signals`` only with ``FF_IMAGE_QUALITY_ENABLED``, off until then.
 """
 
 from __future__ import annotations
 
 import io
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 from PIL import Image
@@ -63,6 +63,10 @@ BLUR_MAX_SHARPNESS = 20.0
 
 QUALITY_CLASSES = ("good", "corrupted", "dark", "overexposed", "underexposed", "ir_low_contrast", "motion_blur")
 
+# The rows' media_evidence source_version. A new cut or class is a new version, so the rows it
+# writes sit beside the old ones instead of rewriting them.
+QUALITY_VERSION = "quality_v1"
+
 
 @dataclass(frozen=True)
 class QualityReport:
@@ -81,6 +85,11 @@ class QualityReport:
     def blurred(self) -> bool:
         """Sharpness under the cut, whatever class won: a flat IR frame can be blurred too."""
         return self.sharpness is not None and self.sharpness < BLUR_MAX_SHARPNESS
+
+
+def quality_signals(report: QualityReport) -> dict[str, Any]:
+    """The frame's ``media_evidence`` signals, source ``quality``: its class, and its sharpness unless it did not decode."""
+    return {"quality_class": report.quality_class, "quality_sharpness": report.sharpness}
 
 
 def is_greyscale(data: bytes, max_channel_diff: float = GREYSCALE_MAX_CHANNEL_DIFF) -> bool:

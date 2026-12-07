@@ -6,6 +6,7 @@ from io import BytesIO
 from unittest.mock import MagicMock
 
 import numpy as np
+import pytest
 from PIL import Image
 
 from app.domain import media_registry
@@ -283,6 +284,45 @@ async def test_prepare_does_not_retry_a_permission_error(monkeypatch):
     except _Refused:
         pass
     assert calls["upload"] == 1
+
+
+_ROW = {"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"}
+
+
+async def test_prepare_records_the_quality_of_the_original_it_has_in_memory(monkeypatch):
+    calls, _ = _prep_fakes(monkeypatch, [])
+    reports: dict = {}
+
+    await media_registry.prepare_media_assets_with_retry(_ROW, reports=reports)
+
+    assert reports["m1"].quality_class == "dark"  # the fake original is black
+    assert len(calls["rows"]) == 1  # one read for the renditions and the quality
+
+
+async def test_prepare_records_a_frame_that_does_not_decode_as_corrupted(monkeypatch):
+    _prep_fakes(monkeypatch, [])
+
+    async def broken(file_path, size="full", media=None):
+        return b"\xff\xd8 not a JPEG", "image/jpeg"
+
+    monkeypatch.setattr("app.domain.media_resolver.resolve_media", broken)
+    reports: dict = {}
+
+    with pytest.raises(Exception):
+        await media_registry.prepare_media_assets(_ROW, reports)
+    assert reports["m1"].quality_class == "corrupted"
+
+
+async def test_measure_quality_reads_the_original(monkeypatch):
+    calls, _ = _prep_fakes(monkeypatch, [])
+    assert (await media_registry.measure_quality(_ROW)).quality_class == "dark"
+    assert calls["rows"] == [MediaRef("m1", "dep1")]
+
+    async def gone(file_path, size="full", media=None):
+        return None
+
+    monkeypatch.setattr("app.domain.media_resolver.resolve_media", gone)
+    assert await media_registry.measure_quality(_ROW) is None
 
 
 def test_is_permission_error():
