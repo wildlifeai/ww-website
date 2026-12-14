@@ -33,8 +33,15 @@ export const OP_RANGE: Record<MotionOp, [min: number, max: number]> = {
   [OP_MD_INTERVAL]: [0, HM0360_MAX_INTERVAL_MS],
 }
 
+/** The page writes an MD interval of 0 or at least this. Under about 250 ms the AI processor shows
+ *  only some of the sensor's frames (live_preview.md, "Why the HM0360 interval defaults to op 11"),
+ *  and op 11 is saved to the card and used in the field, where the app sets 1000. */
+export const MIN_MD_INTERVAL_MS = 250
+
+/** A value the page writes: in the firmware's range, and for op 11 never 1 to 249 ms. */
 export function validOpValue(op: MotionOp, value: number): boolean {
   const [min, max] = OP_RANGE[op]
+  if (op === OP_MD_INTERVAL && value > 0 && value < MIN_MD_INTERVAL_MS) return false
   return Number.isInteger(value) && value >= min && value <= max
 }
 

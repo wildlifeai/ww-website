@@ -157,6 +157,11 @@ describe('op values and replies', () => {
     expect(validOpValue(33, 0)).toBe(false)
     expect(validOpValue(33, 255)).toBe(true)
     expect(validOpValue(11, 0)).toBe(true)
+    // 1 to 249 ms is refused: the page would skip sensor frames, and the field uses the value (#744).
+    expect(validOpValue(11, 1)).toBe(false)
+    expect(validOpValue(11, 249)).toBe(false)
+    expect(validOpValue(11, 250)).toBe(true)
+    expect(validOpValue(11, 1997)).toBe(true)
     expect(validOpValue(11, 1998)).toBe(false)
     expect(validOpValue(11, 2.5)).toBe(false)
   })

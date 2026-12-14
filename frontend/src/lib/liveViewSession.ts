@@ -32,8 +32,8 @@
  *   ops 7 and 8 back as found, and `dpd`. From a camera that never answered it closes at once.
  */
 import {
-  DEVICE_LINES, LINES, OP_MD_INTERVAL, OP_SENSITIVITY, OP_THRESHOLD, captureIntervalMs, cleanLine,
-  motionCells, parseFrameLine, replyExpected, validFrameInterval, validOpValue, wouldWake, type MotionOp,
+  DEVICE_LINES, GRID_ROWS, LINES, MD_COLS, OP_MD_INTERVAL, OP_SENSITIVITY, OP_THRESHOLD, captureIntervalMs,
+  cleanLine, gridCells, motionCells, parseFrameLine, replyExpected, validFrameInterval, validOpValue, wouldWake, type MotionOp,
   type PreviewFrame,
 } from './liveView'
 
@@ -54,6 +54,9 @@ const KEEPALIVE_MS = 20000
 const SILENT_MS = 10000
 /** Shown only: frames stopped this long, or two frame intervals, reads as no picture. */
 const NO_PICTURE_MS = 5000
+/** Shown only: every grid cell with motion on this many frames in a row reads as a stuck sensor.
+ *  On the bench one stayed so through RESET and a cold boot, until its power was removed (#744). */
+const STUCK_FRAMES = 5
 const CLOSE_TIMEOUT_MS = 30000
 /** Lines the log pane shows; the whole session goes into a saved log. */
 const LOG_TAIL = 300
@@ -180,6 +183,8 @@ export interface LiveViewSnapshot {
   /** Stop or One image is waiting for the burst that is running: its frames still to come, from
    *  the size its start line gave less the frames received. Null otherwise, or before that line. */
   framesToGo: number | null
+  /** Every grid cell has shown motion on the last STUCK_FRAMES frames: the sensor may be stuck. */
+  sensorStuck: boolean
   /** Frames with a motion grid, and those that would wake the camera, since Free run. */
   md: { frames: number; wakes: number }
   device: DeviceInfo
@@ -234,6 +239,8 @@ export class LiveViewSession {
   private frame: LiveViewFrame | null = null
   private mdFrames = 0
   private wakeFrames = 0
+  /** Frames in a row with every grid cell set. */
+  private fullFrames = 0
   private device: DeviceInfo = { ...NO_DEVICE }
   private dropped = 0
   private unconfirmed: string[] = []
@@ -582,7 +589,7 @@ export class LiveViewSession {
       motionDetection: this.mdOn,
       keepAwake: this.keepAwake,
       intervalMs: this.intervalMs,
-      intervalSet: this.userIntervalMs !== null,
+      intervalSet: this.userIntervalMs !== null && !this.followsOp11(),
       camera: this.camera,
       ops: { ...this.ops },
       pendingOps: { ...this.pending },
@@ -590,6 +597,7 @@ export class LiveViewSession {
       frame: this.frame,
       framesToGo: this.waitingBurst && this.captureBusy && this.burstSize !== null
         ? Math.max(0, this.burstSize - this.burstSeen) : null,
+      sensorStuck: this.fullFrames >= STUCK_FRAMES,
       md: { frames: this.mdFrames, wakes: this.wakeFrames },
       device: { ...this.device },
       dropped: this.dropped,
@@ -682,7 +690,15 @@ export class LiveViewSession {
     const md = cells
       ? `, motion ${cells.length}, threshold ${threshold ?? '-'} (B ${thresholdB ?? '-'}), ${wake ? 'WAKE' : 'no wake'}`
       : ', no motion grid'
-    this.push(now, `frame ${frame.count}, ${frame.width}x${frame.height}, ${kb(bytes)}${md}`)
+    // The raw motion bits and registers, as live_view.py's [md] line has them.
+    const reg = (n: number) => `0x${n.toString(16).padStart(2, '0')}`
+    const raw = frame.md ? ` | md ${Array.from(frame.md, b => b.toString(16).padStart(2, '0')).join('')}` : ''
+    const stat = frame.mdstat
+      ? ` INT_INDIC ${reg(frame.mdstat.int)} MD_CTRL ${reg(frame.mdstat.ctrl)} MD_CTRL1 ${reg(frame.mdstat.ctrl1)}`
+      : ''
+    this.push(now, `frame ${frame.count}, ${frame.width}x${frame.height}, ${kb(bytes)}${md}${raw}${stat}`)
+    this.fullFrames = cells && gridCells(cells).cells.length === GRID_ROWS * MD_COLS ? this.fullFrames + 1 : 0
+    if (this.fullFrames === STUCK_FRAMES) this.note(now, `every cell on ${STUCK_FRAMES} frames in a row: the motion sensor may be stuck`)
   }
 
   private push(now: number, line: string): void {
@@ -799,9 +815,15 @@ export class LiveViewSession {
     }
   }
 
+  /** The HM0360 with the motion grid on takes its frames at op 11's interval, and the page hides
+   *  the frame interval box (#744), so a value typed in it before does not apply. */
+  private followsOp11(): boolean {
+    return this.mdOn && this.camera === 'HM0360'
+  }
+
   /** The stream's interval: the box's value, else the camera type, op 11 and the grid switch. */
   private intervalChanged(now: number): void {
-    const ms = this.userIntervalMs ?? captureIntervalMs(this.camera, this.op11, this.mdOn)
+    const ms = (this.followsOp11() ? null : this.userIntervalMs) ?? captureIntervalMs(this.camera, this.op11, this.mdOn)
     if (ms === this.intervalMs) return
     this.intervalMs = ms
     this.note(now, `${this.camera ?? 'camera'}: a frame every ${ms} ms`)
@@ -984,6 +1006,11 @@ export const LIVE_VIEW_WARNINGS: Record<LiveViewWarning, string> = {
   'no-preview': 'This firmware has no live preview, so the page takes no pictures.',
 }
 
+/** Beside the Connect button while every cell keeps showing motion (#744). */
+export const LIVE_VIEW_STUCK =
+  `Every cell has shown motion on ${STUCK_FRAMES} pictures in a row: the motion sensor may be stuck. RESET does not clear it: `
+  + 'remove all power, USB and batteries, then connect again.'
+
 /** Under the steps once they stop moving. */
 export const LIVE_VIEW_STALLED = "Still starting: if no picture appears, press the camera's RESET button."
 
@@ -1005,6 +1032,7 @@ export function liveViewStatus(view: LiveViewSnapshot | null): string | null {
         : `The camera sleeps once after it starts, then wakes ${WAKE_SECONDS} s later.`
     case 'streaming':
       if (view.noPictureFor !== null) return `No picture for ${view.noPictureFor} s.`
+      if (view.sensorStuck) return LIVE_VIEW_STUCK
       return view.runMode === 'free' ? null : `${woke}Finishing the current burst…`
     case 'paused':
       return view.keepAwake

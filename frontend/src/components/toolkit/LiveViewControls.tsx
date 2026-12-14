@@ -3,17 +3,19 @@
 //
 // LiveViewControls: the live view's Controls tab (#400), as live_view.py lays them out. Free run,
 // Stop and One image, with the frames left while they wait for a burst (#426); Save frame; the
-// frame interval; the motion grid switch with the three motion op params, written to the camera
-// and shown once it confirms them; Keep awake, whose untick stops Free run.
+// frame interval, hidden while the HM0360's frames follow the MD interval (#744); the motion grid
+// switch with the three motion op params, written to the camera and shown once it confirms them;
+// Keep awake, whose untick stops Free run.
 import { useState } from 'react'
 import {
-  MAX_FRAME_INTERVAL_MS, MIN_FRAME_INTERVAL_MS, OP_MD_INTERVAL, OP_RANGE, OP_SENSITIVITY, OP_THRESHOLD,
-  type MotionOp,
+  HM0360_MAX_INTERVAL_MS, MAX_FRAME_INTERVAL_MS, MIN_FRAME_INTERVAL_MS, MIN_MD_INTERVAL_MS, OP_MD_INTERVAL, OP_RANGE,
+  OP_SENSITIVITY, OP_THRESHOLD, validFrameInterval, validOpValue, type MotionOp,
 } from '../../lib/liveView'
 import { liveViewFramesToGo, type LiveViewSnapshot, type RunMode } from '../../lib/liveViewSession'
 import { saveFrame } from './liveViewSave'
 import { CHECK, INPUT, ROW, SECTION, SECTION_TITLE } from './liveViewStyles'
 
+const MD_INTERVAL_RANGE = `0 turns motion detection off. Otherwise ${MIN_MD_INTERVAL_MS} to ${HM0360_MAX_INTERVAL_MS} ms; the app uses 1000.`
 const SENSITIVITY = [{ value: 1, label: 'Low' }, { value: 2, label: 'Medium' }, { value: 3, label: 'High' }]
 const RUN: { mode: RunMode; label: string }[] = [
   { mode: 'free', label: 'Free run' }, { mode: 'paused', label: 'Stop' }, { mode: 'one', label: 'One image' },
@@ -39,7 +41,8 @@ export function LiveViewControls({ view, actions }: {
   const run = { free: actions.freeRun, paused: actions.pause, one: actions.oneImage }
   const { ops, pendingOps } = view
   const op = (n: MotionOp) => pendingOps[n] ?? ops[n]
-  const intervalHint = view.intervalSet ? 'set here' : view.motionDetection && view.camera === 'HM0360' ? 'follows the MD interval' : 'default'
+  // With the grid on, the HM0360 takes its frames at the MD interval: one box, not two.
+  const followsMdInterval = view.motionDetection && view.camera === 'HM0360'
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', fontSize: '0.8125rem' }}>
@@ -69,14 +72,18 @@ export function LiveViewControls({ view, actions }: {
             with the grid
           </label>
         </div>
-        <NumberBox
-          label={`Frame interval (ms, ${intervalHint})`}
-          value={view.intervalMs}
-          min={MIN_FRAME_INTERVAL_MS}
-          max={MAX_FRAME_INTERVAL_MS}
-          disabled={!live}
-          onSet={actions.setFrameInterval}
-        />
+        {!followsMdInterval && (
+          <NumberBox
+            label={`Frame interval (ms, ${view.intervalSet ? 'set here' : 'default'})`}
+            value={view.intervalMs}
+            min={MIN_FRAME_INTERVAL_MS}
+            max={MAX_FRAME_INTERVAL_MS}
+            valid={validFrameInterval}
+            range={`${MIN_FRAME_INTERVAL_MS} to ${MAX_FRAME_INTERVAL_MS}`}
+            disabled={!live}
+            onSet={actions.setFrameInterval}
+          />
+        )}
       </section>
 
       <section style={SECTION}>
@@ -132,23 +139,36 @@ function OpBox({ label, op, view, live, onSet }: {
   const [min, max] = OP_RANGE[op]
   const pending = view.pendingOps[op]
   const value = pending ?? view.ops[op]
-  return <NumberBox label={label} value={value} min={min} max={max} disabled={!live || value === undefined || pending !== undefined} onSet={v => onSet(op, v)} />
+  return (
+    <NumberBox
+      label={label}
+      value={value}
+      min={min}
+      max={max}
+      valid={v => validOpValue(op, v)}
+      range={op === OP_MD_INTERVAL ? MD_INTERVAL_RANGE : `${min} to ${max}`}
+      disabled={!live || value === undefined || pending !== undefined}
+      onSet={v => onSet(op, v)}
+    />
+  )
 }
 
 /** A number the camera holds: typed freely, sent on Enter or leaving the box, then shown as the
- *  camera reports it, so a refused value goes back to the camera's. One out of range stays in the
- *  box with the range under it. */
-function NumberBox({ label, value, min, max, disabled, onSet }: {
+ *  camera reports it, so a refused value goes back to the camera's. One that is not `valid` stays
+ *  in the box with `range` under it. */
+function NumberBox({ label, value, min, max, valid, range, disabled, onSet }: {
   label: string
   value: number | undefined
   min: number
   max: number
+  valid: (value: number) => boolean
+  range: string
   disabled: boolean
   onSet: (value: number) => void
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const typed = draft === null || draft.trim() === '' ? null : Number(draft)
-  const outOfRange = typed !== null && !(Number.isInteger(typed) && typed >= min && typed <= max)
+  const outOfRange = typed !== null && !valid(typed)
   const commit = () => {
     if (draft === null || outOfRange) return
     setDraft(null)
@@ -170,7 +190,7 @@ function NumberBox({ label, value, min, max, disabled, onSet }: {
         aria-invalid={outOfRange || undefined}
         style={INPUT}
       />
-      {outOfRange && <span role="alert" style={{ fontWeight: 400, color: '#ef4444' }}>{min} to {max}</span>}
+      {outOfRange && <span role="alert" style={{ fontWeight: 400, color: '#ef4444' }}>{range}</span>}
     </label>
   )
 }
