@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import structlog
+from postgrest.exceptions import APIError
 
 from app.jobs.definitions import _is_uuid, auto_embed_deployment, build_pipeline_steps
 from app.jobs.store import (
@@ -486,6 +487,18 @@ async def _archive(job_id: str, files_with_bytes: list[dict], heartbeat: _Heartb
 
 # ── Register uploaded images as media rows ───────────────────
 
+# Postgres's unique_violation.
+_UNIQUE_VIOLATION = "23505"
+
+
+def _landed_already(exc: Exception) -> bool:
+    """True when a row's insert failed because the row is there, written by this job's chunk insert.
+
+    The id is the uuid4 ``_register_media`` just made, so only this job can have written it: the
+    chunk insert landed, and a dropped connection lost its answer (#743).
+    """
+    return isinstance(exc, APIError) and exc.code == _UNIQUE_VIOLATION and "media_pkey" in (exc.message or "")
+
 
 async def _register_media(job_id: str, stats: dict, file_entries: list[dict]) -> list[dict]:
     """Insert a ``media`` row for each archived photo that has none yet; returns the rows that landed.
@@ -537,13 +550,19 @@ async def _register_media(job_id: str, stats: dict, file_entries: list[dict]) ->
                 # A batch insert is all-or-nothing, so one bad row strands the whole
                 # chunk (and silently leaves images with no media → empty Annotations).
                 # Fall back to per-row inserts so good rows still land and the
-                # offending row is identified.
+                # offending row is identified. A chunk that landed but lost its answer to a
+                # dropped connection finds each row there already: those count as registered.
                 logger.warning("media_register_chunk_failed", error=str(exc), job_id=job_id)
+                landed = 0
                 for row in chunk:
                     try:
                         svc.table("media").insert(row).execute()
                         registered.append(row)
                     except Exception as row_exc:
+                        if _landed_already(row_exc):
+                            registered.append(row)
+                            landed += 1
+                            continue
                         logger.warning(
                             "media_register_failed",
                             error=str(row_exc),
@@ -551,6 +570,8 @@ async def _register_media(job_id: str, stats: dict, file_entries: list[dict]) ->
                             timestamp=row.get("timestamp"),
                             job_id=job_id,
                         )
+                if landed:
+                    logger.info("media_register_chunk_landed", count=landed, job_id=job_id)
         media_created = len(registered)
         logger.info("media_registered", count=media_created, job_id=job_id)
         await emit_event(

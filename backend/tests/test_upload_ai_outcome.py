@@ -7,13 +7,16 @@ job runs it, with the wait for the next GPU run when that job is on the REANNZ b
 the upload dock words it; "AI not run" with the reason otherwise. The outcome is also the job's
 ``result``, which the dock reads, and an upload that did not run the AI says why in its log.
 Errors keep their wording. An upload whose AI does not run soon makes the thumbnails of the rows
-it registered itself (#620).
+it registered itself (#620), counting a chunk that landed but lost its answer to a dropped
+connection (#743).
 """
 
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
+from postgrest.exceptions import APIError
 
 from app.config import settings
 from app.domain import pipeline
@@ -306,3 +309,61 @@ async def test_a_batch_whose_ai_ran_leaves_the_thumbnails_to_it(upload, stored, 
     job = await upload(stored=files)
     assert job.result == {"ai": "ran"}
     assert batches == []
+
+
+class _ChunkAnswerLost:
+    """Supabase where a media chunk insert lands, then loses its answer to a dropped connection.
+
+    A row whose id is there already fails as ``media_pkey`` does. Other tables are a MagicMock,
+    as ``upload`` makes them.
+    """
+
+    def __init__(self):
+        self.ids: list[str] = []
+        self.rest = MagicMock()
+
+    def table(self, name: str):
+        return self if name == "media" else self.rest.table(name)
+
+    def insert(self, payload):
+        self.payload = payload
+        return self
+
+    def execute(self):
+        rows = self.payload if isinstance(self.payload, list) else [self.payload]
+        if any(r["id"] in self.ids for r in rows):
+            raise APIError({"code": "23505", "message": 'duplicate key value violates unique constraint "media_pkey"'})
+        self.ids += [r["id"] for r in rows]
+        if isinstance(self.payload, list):
+            raise httpx.RemoteProtocolError("Server disconnected")
+        return SimpleNamespace(data=rows)
+
+
+async def test_a_chunk_that_landed_before_its_answer_was_lost_still_makes_its_thumbnails(upload, stored, monkeypatch):
+    """The 7 Dec production upload: 10 rows written, "Registered 0", no thumbnails (#743)."""
+    monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
+
+    async def reserve(dep_ids, user_id):
+        return None, [], {d: AI_JOB for d in dep_ids}, {}
+
+    monkeypatch.setattr(upload_job, "reserve_ai_job", reserve)
+    db = _ChunkAnswerLost()
+    monkeypatch.setattr("app.services.supabase_client.create_service_client", lambda: db)
+    files, batches = stored
+    job = await upload(stored=files)
+    assert len(db.ids) == 2
+    assert [[r["file_path"] for r in rows] for rows in batches] == [["s3://b/f0", "s3://b/f1"]]
+    assert "🗂️ Registered 2 image(s) — view them in Annotations" in _log(job)
+
+
+@pytest.mark.parametrize(
+    ("error", "landed"),
+    [
+        (APIError({"code": "23505", "message": 'duplicate key value violates unique constraint "media_pkey"'}), True),
+        (APIError({"code": "23505", "message": 'duplicate key value violates unique constraint "uq_media_id_deployment"'}), False),
+        (APIError({"code": "23503", "message": 'insert or update on table "media" violates foreign key constraint'}), False),
+        (httpx.RemoteProtocolError("Server disconnected"), False),
+    ],
+)
+def test_only_its_own_id_already_taken_counts_a_row_as_registered(error, landed):
+    assert upload_job._landed_already(error) is landed
