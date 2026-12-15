@@ -131,6 +131,23 @@ def test_read_signal_latest_value_per_media():
     assert me.read_signal(svc, [], "speciesnet_max_conf") == {}
 
 
+def test_media_with_signal_names_the_media_that_have_a_row():
+    svc, calls = _svc(rows=[{"media_id": "a"}, {"media_id": "a"}, {"media_id": "c"}])
+    assert me.media_with_signal(svc, ["a", "b", "c"], "quality_class", source="quality") == {"a", "c"}
+    assert me.media_with_signal(svc, [], "quality_class") == set() and calls["reads"] == 1
+
+
+def test_media_with_signal_is_empty_when_the_table_is_missing():
+    svc, calls = _svc(probe_error=_Missing("Could not find the table 'public.media_evidence' in the schema cache"))
+    assert me.media_with_signal(svc, ["a"], "quality_class") == set() and calls["reads"] == 0
+
+
+def test_quality_signals_are_known():
+    signals = {"quality_class": "good", "quality_sharpness": 42.0}
+    rows = me.signal_rows("m", "d", signals, source="quality", source_version="quality_v1", computed_at="t", run_id=None)
+    assert [(r["signal"], r["value"], r["value_text"]) for r in rows] == [("quality_class", None, "good"), ("quality_sharpness", 42.0, None)]
+
+
 def test_other_probe_errors_do_not_cache():
     svc, calls = _svc(probe_error=ConnectionError("boom"))
     assert me.table_available(svc) is False

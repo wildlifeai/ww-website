@@ -49,6 +49,32 @@ MAX_ANON_IMAGES = 50
 _FOLDER_DEP_RE = re.compile(r"MEDIA[/\\]([A-Fa-f0-9]{8})[/\\]", re.IGNORECASE)
 
 
+# What the upload job needs of a photo's deployment and project. ``altitude`` and
+# ``record_gps_in_images`` decide the GPS the job writes into the photo (``domain/exif_gps.py``, #582).
+_DEPLOYMENT_COLUMNS = (
+    "id, deployment_start, deployment_end, location_name, latitude, longitude, altitude, project_id, projects(id, name, record_gps_in_images)"
+)
+
+
+def deployment_context(dep_row: dict) -> dict:
+    """``{"deployment", "project"}`` for the upload job's payload, from a row of :data:`_DEPLOYMENT_COLUMNS`."""
+    dep_start = dep_row.get("deployment_start")
+    proj = dep_row.get("projects")
+    return {
+        "deployment": {
+            "id": dep_row["id"],
+            "date": dep_start[:10] if dep_start else datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            "deployment_start": dep_start,
+            "deployment_end": dep_row.get("deployment_end"),
+            "location_name": dep_row.get("location_name", ""),
+            "latitude": dep_row.get("latitude"),
+            "longitude": dep_row.get("longitude"),
+            "altitude": dep_row.get("altitude"),
+        },
+        "project": ({"id": proj["id"], "name": proj["name"], "record_gps_in_images": bool(proj.get("record_gps_in_images"))} if proj else None),
+    }
+
+
 # The write check on deployments, ``authz.classify_deployment_access``: ``valid``, ``no_access`` or
 # ``not_found`` per id. The router passes it in, so this module needs nothing from the HTTP layer.
 ClassifyAccess = Callable[[str, List[str]], Awaitable[dict[str, str]]]
@@ -356,34 +382,9 @@ async def _enqueue_upload_job(
     # 1. Exact ID lookup for full UUIDs
     if deployment_ids:
         try:
-            dep_resp = (
-                client.table("deployments")
-                .select("id, deployment_start, deployment_end, location_name, latitude, longitude, project_id, projects(id, name)")
-                .in_("id", deployment_ids)
-                .execute()
-            )
+            dep_resp = client.table("deployments").select(_DEPLOYMENT_COLUMNS).in_("id", deployment_ids).execute()
             for dep_row in rows_of(dep_resp):
-                dep_id = dep_row["id"]
-                dep_start = dep_row.get("deployment_start")
-                dep_date = dep_start[:10] if dep_start else datetime.now(timezone.utc).strftime("%Y-%m-%d")
-                deployment_info = {
-                    "id": dep_id,
-                    "date": dep_date,
-                    "deployment_start": dep_start,
-                    "deployment_end": dep_row.get("deployment_end"),
-                    "location_name": dep_row.get("location_name", ""),
-                    "latitude": dep_row.get("latitude"),
-                    "longitude": dep_row.get("longitude"),
-                }
-                project_info = None
-                proj = dep_row.get("projects")
-                if proj:
-                    project_info = {"id": proj["id"], "name": proj["name"]}
-
-                context_map[dep_id] = {
-                    "deployment": deployment_info,
-                    "project": project_info,
-                }
+                context_map[dep_row["id"]] = deployment_context(dep_row)
         except Exception as exc:
             logger.warning("deployment_batch_lookup_failed", error=str(exc))
 
@@ -399,36 +400,11 @@ async def _enqueue_upload_job(
                 continue
             lo, hi = bounds
             try:
-                prefix_resp = (
-                    client.table("deployments")
-                    .select("id, deployment_start, deployment_end, location_name, latitude, longitude, project_id, projects(id, name)")
-                    .gte("id", lo)
-                    .lte("id", hi)
-                    .limit(1)
-                    .execute()
-                )
+                prefix_resp = client.table("deployments").select(_DEPLOYMENT_COLUMNS).gte("id", lo).lte("id", hi).limit(1).execute()
                 if prefix_resp.data:
                     dep_row = rows_of(prefix_resp)[0]
                     dep_id = dep_row["id"]
-                    dep_start = dep_row.get("deployment_start")
-                    dep_date = dep_start[:10] if dep_start else datetime.now(timezone.utc).strftime("%Y-%m-%d")
-                    deployment_info = {
-                        "id": dep_id,
-                        "date": dep_date,
-                        "deployment_start": dep_start,
-                        "deployment_end": dep_row.get("deployment_end"),
-                        "location_name": dep_row.get("location_name", ""),
-                        "latitude": dep_row.get("latitude"),
-                        "longitude": dep_row.get("longitude"),
-                    }
-                    project_info = None
-                    proj = dep_row.get("projects")
-                    if proj:
-                        project_info = {"id": proj["id"], "name": proj["name"]}
-                    context_map[dep_id] = {
-                        "deployment": deployment_info,
-                        "project": project_info,
-                    }
+                    context_map[dep_id] = deployment_context(dep_row)
                     prefix_to_full_id[prefix.upper()] = dep_id
                     logger.info("folder_prefix_resolved", prefix=prefix, full_id=dep_id)
                 else:
@@ -454,30 +430,9 @@ async def _enqueue_upload_job(
             if assigned_deployment_id not in context_map:
                 # Load the assigned deployment's context, as for the deployments above.
                 try:
-                    a_resp = (
-                        client.table("deployments")
-                        .select("id, deployment_start, deployment_end, location_name, latitude, longitude, project_id, projects(id, name)")
-                        .eq("id", assigned_deployment_id)
-                        .limit(1)
-                        .execute()
-                    )
+                    a_resp = client.table("deployments").select(_DEPLOYMENT_COLUMNS).eq("id", assigned_deployment_id).limit(1).execute()
                     if a_resp.data:
-                        dep_row = rows_of(a_resp)[0]
-                        dep_start = dep_row.get("deployment_start")
-                        dep_date = dep_start[:10] if dep_start else datetime.now(timezone.utc).strftime("%Y-%m-%d")
-                        proj = dep_row.get("projects")
-                        context_map[assigned_deployment_id] = {
-                            "deployment": {
-                                "id": assigned_deployment_id,
-                                "date": dep_date,
-                                "deployment_start": dep_start,
-                                "deployment_end": dep_row.get("deployment_end"),
-                                "location_name": dep_row.get("location_name", ""),
-                                "latitude": dep_row.get("latitude"),
-                                "longitude": dep_row.get("longitude"),
-                            },
-                            "project": {"id": proj["id"], "name": proj["name"]} if proj else None,
-                        }
+                        context_map[assigned_deployment_id] = deployment_context(rows_of(a_resp)[0])
                 except Exception as exc:
                     logger.warning("assigned_deployment_lookup_failed", error=str(exc))
         else:

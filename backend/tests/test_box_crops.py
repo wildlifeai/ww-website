@@ -48,7 +48,7 @@ def _db(observations=(), roles=()):
         {
             "projects": [{"id": "p1", "organisation_id": "org-1"}],
             "deployments": [{"id": "d1", "project_id": "p1"}],
-            "media": [{"id": m, "deployment_id": "d1", "file_path": f"gdrive://{m}"} for m in ("m1", "m2", "m3")],
+            "media": [{"id": m, "deployment_id": "d1", "file_path": f"s3://ww-test-media/{m}"} for m in ("m1", "m2", "m3")],
             "media_assets": [
                 {"media_id": "m1", "animal_crop_url": "https://x/ai-m1.jpg"},
                 {"media_id": "m2", "animal_crop_url": "https://x/ai-m2.jpg"},

@@ -488,7 +488,7 @@ def lease_env(monkeypatch):
 
     def fetch(svc, dep, steps, **kw):
         fetched.append((list(steps), kw))
-        return [{"id": "m1", "deployment_id": dep, "file_path": "gdrive://abc"}]
+        return [{"id": "m1", "deployment_id": dep, "file_path": "s3://ww-test-media/abc"}]
 
     monkeypatch.setattr("app.domain.pipeline.fetch_pipeline_media", fetch)
     monkeypatch.setattr(batch_lease, "create_service_client", lambda: MagicMock())
@@ -507,6 +507,18 @@ async def test_the_lease_runs_the_models_with_the_jobs_settings(lease_env):
     assert config["bioclip_labels"] == ["Rattus rattus"] and config["bioclip_rank"] == "species"
     ((steps, kw),) = lease_env
     assert steps == [PipelineStepType.SPECIESNET, PipelineStepType.BIOCLIP] and kw["only_unannotated"] is False
+
+
+async def test_the_lease_sends_each_deployments_point_with_the_geofence_on(lease_env, monkeypatch):
+    """#714: the cluster gives SpeciesNet each photo's country from these; off, the config has none."""
+    asked = []
+    monkeypatch.setattr("app.services.speciesnet_geofence.deployment_locations", lambda svc, ids: asked.append(set(ids)) or {DEP: [-41.29, 174.78]})
+    monkeypatch.setattr(settings, "FF_SPECIESNET_GEOFENCE_ENABLED", False)
+    assert "locations" not in (await batch_lease._annotate_work(_dispatch()))["config"]
+
+    monkeypatch.setattr(settings, "FF_SPECIESNET_GEOFENCE_ENABLED", True)
+    work = await batch_lease._annotate_work(_dispatch())
+    assert work["config"]["locations"] == {DEP: [-41.29, 174.78]} and asked == [{DEP}]
 
 
 async def test_the_lease_sends_only_the_selected_photos(lease_env):

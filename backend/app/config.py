@@ -66,6 +66,13 @@ class Settings(BaseSettings):
             "across threads/forks and fail with NameError('module is not installed as a submodule')."
         ),
     )
+    FF_SPECIESNET_GEOFENCE_ENABLED: bool = Field(
+        False,
+        description=(
+            "Give SpeciesNet each photo's country, from its deployment's coordinates, so its geofence applies, "
+            "with New Zealand's introduced species allowed (#714, services/speciesnet_geofence.py). Off: no country, as before"
+        ),
+    )
     FF_BIOCLIP_ENABLED: bool = Field(False, description="Enable the BioCLIP secondary/zero-shot classifier pipeline step")
     FF_PER_CROP_CLASSIFY_ENABLED: bool = Field(False, description="One AI observation per detection (not collapsed per image)")
     FF_LABEL_CHECKS_ENABLED: bool = Field(
@@ -218,6 +225,16 @@ class Settings(BaseSettings):
         description="Evidence score at or above which the consensus row says animal (weights are hand-set guesses, version v1)",
     )
 
+    # ── Image quality (#164) ──────────────────────────────────────────
+    # Media preparation measures each frame (domain/image_quality.py::assess) and writes its
+    # quality_class and quality_sharpness to media_evidence, source quality. Off until the cuts
+    # meet #164's bar against human labels (scripts/eval_quality.py). Set it wherever media
+    # preparation runs: on AWS, in /ww/<env>/.
+    FF_IMAGE_QUALITY_ENABLED: bool = Field(
+        False,
+        description="Write each frame's quality_class and quality_sharpness to media_evidence during media preparation (domain/image_quality.py)",
+    )
+
     # Vector store is pgvector in Supabase (media_embeddings.embedding) — no separate
     # service or config; it reuses the SUPABASE_* connection above.
 
@@ -320,7 +337,13 @@ class Settings(BaseSettings):
     )
     BATCH_LEASE_MAX_PHOTOS: int = Field(2000, ge=1, description="Photos one lease hands to the cluster")
     BATCH_PART_MAX_PHOTOS: int = Field(
-        40, ge=1, description="Photos per results part: one Lambda call ingests a part, at up to 12 s a photo with Gemini presence (#531)"
+        60,
+        ge=1,
+        description=(
+            "Photos per results part: one Lambda call ingests a part. Measured on dev, 3 and 4 Dec 2026, with Gemini presence at "
+            "concurrency 4: Gemini 3.3 to 9.4 s a photo and the steps after it 1.5 s, so a part of 60 fits the call, its steps "
+            "after Gemini inside GEMINI_PRESENCE_RESERVE_SECONDS (#531; the deployment guide's row says how it was measured)"
+        ),
     )
     WW_LAMBDA_ROLE: Literal["", "api", "cpu"] = Field("", description="Set by the SAM template: which Lambda function this process is")
     CPU_FUNCTION_TIMEOUT_SECONDS: int = Field(
@@ -341,7 +364,7 @@ class Settings(BaseSettings):
         ),
     )
     CPU_EVENT_MAX_AGE_SECONDS: int = Field(
-        21600,
+        10800,
         ge=60,
         description=(
             "The cpu function's MaximumEventAgeInSeconds, set by the SAM template from the parameter that sets it: an event "
@@ -353,16 +376,9 @@ class Settings(BaseSettings):
     RENDITIONS_BASE_URL: str = Field(
         "",
         description=(
-            "Where renditions are served from: set (the AWS template sets it to the environment's CloudFront "
-            "distribution), they are written to renditions/ in S3_BUCKET and served from this URL; empty (local "
-            "stacks, CI), they go to SUPABASE_MEDIA_BUCKET, until that bucket is removed (ww-backend#428)"
-        ),
-    )
-    SUPABASE_MEDIA_BUCKET: str = Field(
-        "media-renditions",
-        description=(
-            "Public Supabase Storage bucket for renditions while RENDITIONS_BASE_URL is empty, and where the "
-            "rendition move (jobs/rendition_move.py) reads the ones written before it was set"
+            "Where renditions are served from: the AWS template sets it to the environment's CloudFront "
+            "distribution, and scripts/fetch-env writes dev's into a local .env. They are written to renditions/ "
+            "in S3_BUCKET and served from this URL; empty, as in CI, no rendition is written"
         ),
     )
 
@@ -374,13 +390,14 @@ class Settings(BaseSettings):
     INAT_CLIENT_SECRET: str = Field("", description="The token key while INAT_TOKEN_KEY is unset (the name the key had before INAT_TOKEN_KEY)")
 
     # ── Notifications: email channel ─────────────────────────────────
-    # Provider for the email notification channel. 'none' = no-op stub (logs instead of
-    # sending). Set to 'resend' | 'sendgrid' + the provider's credentials
-    # to enable real delivery (see services/email_channel.py).
-    EMAIL_PROVIDER: str = Field("none", description="Email provider: none|resend|sendgrid")
-    EMAIL_FROM: str = Field("", description="From address for notification emails")
-    RESEND_API_KEY: str = Field("")
-    SENDGRID_API_KEY: str = Field("")
+    # The switch for every notification email. 'none' = no-op stub (logs instead of sending)
+    # and no camera alert email. 'resend' (the provider chosen for #488) or 'sendgrid', with
+    # EMAIL_FROM and the provider's key, sends the species detection emails and the camera
+    # alert emails (domain/camera_alert_emails.py, from the tick). See services/email_channel.py.
+    EMAIL_PROVIDER: str = Field("none", description="Email provider: none|resend|sendgrid. none sends no email")
+    EMAIL_FROM: str = Field("", description="From address for notification emails, on a domain the provider has verified")
+    RESEND_API_KEY: str = Field("", description="Resend API key, with EMAIL_PROVIDER=resend")
+    SENDGRID_API_KEY: str = Field("", description="SendGrid API key, with EMAIL_PROVIDER=sendgrid")
 
     model_config = {"env_file": ("../.env", ".env"), "env_file_encoding": "utf-8", "extra": "ignore"}
 

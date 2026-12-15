@@ -19,6 +19,7 @@ import { ProjectDefaultsPanel } from './ProjectDefaultsPanel'
 import { GbifDatasetField } from './GbifDatasetField'
 import { ProjectDetailsPanel } from './ProjectDetailsPanel'
 import { ProjectUsagePanel } from './ProjectUsagePanel'
+import { RestorationSiteField } from './RestorationSiteField'
 import { SaveStatus } from './SaveStatus'
 
 type Tab = 'details' | 'members' | 'defaults' | 'notifications' | 'usage'
@@ -119,6 +120,7 @@ export function ProjectSettingsDrawer({ project, onClose, onDetailsSaved, onDele
             <>
               <ProjectDetailsPanel projectId={project.id} onSaved={onDetailsSaved} />
               <GbifDatasetField projectId={project.id} />
+              <RestorationSiteField projectId={project.id} />
               <div style={{ borderTop: '1px solid var(--border)', marginTop: '1.5rem', paddingTop: '1rem' }}>
                 <button
                   onClick={onDelete}

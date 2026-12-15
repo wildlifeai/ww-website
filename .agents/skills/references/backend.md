@@ -82,15 +82,15 @@ Where each runs, as of 2026-11-29:
 * **Local**, in-process by default; the ML deps only exist in the `dev` Docker image.
 * Gemini presence (`FF_GEMINI_PRESENCE_ENABLED`) is on in dev only: production has no
   `GEMINI_API_KEY`, held on 2026-12-04 until the privacy policy names Google's Gemini API and
-  production has its own key. Dev's ingest timings (up to 12 s a photo with Gemini, hence 40-photo parts)
-  overstate production's.
+  production has its own key. Dev's ingest timings (up to 11.4 s a photo with Gemini, measured for the 60-photo parts in the
+  deployment guide's `BATCH_PART_MAX_PHOTOS` row) overstate production's.
 * Originals archive to S3 whenever `S3_BUCKET` is set (without it, uploads are parsed only).
   Nothing reads or writes Google Drive since #586.
 * Renditions (thumbnails, previews, crops) go through `services/storage.upload_rendition`, never
   straight to a bucket: to `renditions/` in `S3_BUCKET`, served by the stack's CloudFront
-  distribution, when `RENDITIONS_BASE_URL` is set (AWS, #688), else to the public Supabase bucket
-  (local stacks, CI) until ww-backend#428. A reader of a rendition URL accepts both forms, as
-  `batch_lease._public_rendition` does, until the rendition move has rewritten the old ones.
+  distribution at `RENDITIONS_BASE_URL` (AWS, #688, and a local backend with the fetched
+  `.env`). Without it (CI, a `.env` without it) none is written; the Supabase bucket that took
+  them before went with ww-backend#428.
 
 Rules:
 
@@ -112,7 +112,10 @@ Rules:
   runs only the models; ingest writes the rows with the same pipeline code. Contracts and status:
   [2026-10_aws-reannz-migration](../../../documentation/development%20reports/2026-10_aws-reannz-migration/README.md).
   A model call that bypasses `get_speciesnet_service()`, `get_bioclip_service()` or
-  `get_dinov3_service()` breaks that path. A batch job's arguments are read again from its
+  `get_dinov3_service()` breaks that path. So does a model input made at ingest, such as a crop
+  from Gemini's box or the motion ROI: the annotate lease ran before it existed, so its label is a
+  miss. The embed lease runs after ingest; recovered crops are classified there (#165,
+  `domain/crop_recovery.py`). A batch job's arguments are read again from its
   dispatch record by the lease (`domain/batch_lease.py`) and by ingest (`jobs/ingest.py`): an
   argument added to `annotate_deployments_job` that those two do not read is silently dropped on
   AWS (`AnnotateRun.of_dispatch` in `jobs/pipeline_run.py` reads its `pipeline` for both).
@@ -133,14 +136,20 @@ Rules:
   set by `lambda_events` from the adapter's `x-amzn-lambda-context` header; None elsewhere).
   Work that can end early reads it and stops short of it, as the Gemini presence step does
   (`GEMINI_PRESENCE_RESERVE_SECONDS`, #531), rather than be cut off at the Timeout with its
-  later steps unrun. A retry of a stopped `cpu` job is sent on a signal that its try is over
-  (`jobs/ingest.py`, `_try_of`), never after a guessed wait: an event can wait hours for a
-  free instance, and a second one only joins the same queue. An ingest does not wait for its
-  deployment's lock inside the invocation either, where the wait counts against the Timeout: it
-  parks the part, and the ingest that lets go sends it (`_run_or_park`). Nor for the job's
-  finalise lock, whose 900 s lease is as long as the Timeout: it records `_finalize_wanted` and
-  the holder checks again (`finalize_if_complete`, #684). Any new lock taken in a `cpu` job
+  later steps unrun; what it left is asked afterwards (`jobs/gemini_followup.py`, #721). A
+  retry of a stopped `cpu` job is sent on a signal that its try is over (`jobs/ingest.py`,
+  `_try_of`), never after a guessed wait: an event can wait hours for a free instance, and a
+  second one only joins the same queue. An ingest does not wait for its deployment's lock
+  inside the invocation either, where the wait counts against the Timeout: it parks the part,
+  and the ingest that lets go sends it (`_run_or_park`). A Gemini follow-up call parks the same
+  way, and any run that lets the deployment go sends it (`domain/gemini_followup.py`). Nor for
+  the job's finalise lock, whose 900 s lease is as long as the Timeout: it records
+  `_finalize_wanted` and the holder checks again (`finalize_if_complete`, #684). Any new lock taken in a `cpu` job
   follows the same rule: `wait=False`, and a message to whoever holds it.
+* A `cpu` job that queues its own next call passes `next_call_queued=True` to the `update_job`
+  just before its `enqueue_job` (`jobs/gps_rewrite.py`): the event can
+  wait over an hour for an instance, and without the record the reaper fails the job at 60
+  minutes (#730).
 * On Lambda a task left running in the process (`enqueue_local_job`, `asyncio.create_task`)
   stops when the invocation returns, so the job never finishes and the reaper fails it an hour
   later. Code that can run there dispatches through `enqueue_job`, which invokes the `cpu`
@@ -197,6 +206,10 @@ itself with `app/authz.py` (levels and status codes:
 * Creating a project needs an active organisation role (`project_creator_org_id`).
 * A route that adds photos or starts AI work in a project also calls `refuse_if_archived`
   (`domain/project_archive.py`) after the access check, answered as `409 PROJECT_ARCHIVED` (#657).
+* A rate-limited route resolves its caller as a dependency (`get_current_user`,
+  `get_optional_user`), never inside the handler: the limiter counts per account only by the id
+  those dependencies record once the token is verified, and by IP otherwise
+  (`middleware/rate_limit.py`).
   A new GPU job kind needs its deployments in `batch_lease._job_deployments`, or neither
   `pending_summary` nor the claim can end it when its project is archived (#682).
 

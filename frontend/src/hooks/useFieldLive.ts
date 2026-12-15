@@ -5,9 +5,11 @@
 // deployments. Returns whether the channel is subscribed, for the page's "Live" dot.
 //
 // - lorawan_messages INSERT: the camera's last message time, with no read; an empty frame counts.
+//   The picked camera's history (components/data/CameraHistory.tsx) reads again, as does every
+//   decoded row below; only the open history's read is active, so no other camera's runs.
 // - lorawan_parsed_messages INSERT: lorawan-ingest stores the decoded values a moment after the
 //   message, so a re-read on the message alone could miss them. The decoded row reads its message
-//   (one request) for the Messages tab and the camera's values (two) for the Cameras table.
+//   (one request) for the Messages tab and the camera's values and counts (two) for the Cameras table.
 // - lorawan_downlinks, any change: a settings request moved on (queued, sent, answered, failed,
 //   expired, #521). The picked camera's panel (components/data/CheckInPanel.tsx) reads its request
 //   and reply again; so does a settings reply, which can come from a request sent elsewhere.
@@ -24,7 +26,7 @@ import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { supabase } from '../config/supabase'
 import {
-  fetchDeploymentUpdate, realtimeKeys, withEntry, withLastSeen, type FieldDeployment, type Telemetry,
+  fetchDeploymentUpdate, realtimeKeys, withEntry, withLastSeen, type FieldDeployment, type NnCounts, type Telemetry,
 } from '../lib/realtimeReads'
 import { fetchFeedMessage, isFeedKind, isSettingsReply, withLiveRow, type FeedState } from '../lib/lorawanFeed'
 import { shouldRefreshOnReturn, subscribeToTabReturn } from '../lib/tabReturnRefresh'
@@ -45,16 +47,17 @@ export function useFieldLive(deployments: FieldDeployment[]): boolean {
     const shown = new Set(ids)
     const devices = new Set(deployments.map(d => d.device_id))
     const telemetryKey = realtimeKeys.telemetry(ids)
-    const detectionsKey = realtimeKeys.detections(ids)
+    const countsKey = realtimeKeys.counts(ids)
 
     const readAgain = () => { void queryClient.invalidateQueries({ queryKey: realtimeKeys.all }) }
     // Only the open panel's read is active, so this reads nothing for any other camera.
     const readCheckIn = (id: string) => { void queryClient.invalidateQueries({ queryKey: realtimeKeys.checkIn(id) }) }
+    const readHistory = (id: string) => { void queryClient.invalidateQueries({ queryKey: realtimeKeys.history(id) }) }
 
     const refreshCamera = async (id: string) => {
-      const { telemetry, detections } = await fetchDeploymentUpdate(supabase, id)
+      const { telemetry, counts } = await fetchDeploymentUpdate(supabase, id)
       queryClient.setQueryData<Record<string, Telemetry>>(telemetryKey, old => old && withEntry(old, id, telemetry))
-      queryClient.setQueryData<Record<string, number>>(detectionsKey, old => old && withEntry(old, id, detections))
+      queryClient.setQueryData<Record<string, NnCounts>>(countsKey, old => old && withEntry(old, id, counts))
     }
 
     const onDecoded = async (row: { lorawan_message_id: string; device_id: string | null; kind: string }) => {
@@ -65,6 +68,7 @@ export function useFieldLive(deployments: FieldDeployment[]): boolean {
         if (!message || !shown.has(message.deploymentId)) return
         queryClient.setQueryData<FeedState>(realtimeKeys.feed(ids), s => s && withLiveRow(s, message))
         if (isSettingsReply(message)) readCheckIn(message.deploymentId)
+        readHistory(message.deploymentId)
         await refreshCamera(message.deploymentId)
       } catch {
         // Read everything again, which shows the error if the database still refuses.
@@ -86,6 +90,7 @@ export function useFieldLive(deployments: FieldDeployment[]): boolean {
           if (!id || !row.received_at || !shown.has(id)) return
           const at = row.received_at
           queryClient.setQueryData<Record<string, Telemetry>>(telemetryKey, old => old && withLastSeen(old, id, at))
+          readHistory(id)
         })
       .on('postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'lorawan_parsed_messages' },

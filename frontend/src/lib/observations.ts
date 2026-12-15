@@ -11,6 +11,8 @@
  *
  * Data model (ww-backend observations table):
  *   source_type            ai | human | imported | consensus   — who ORIGINATED the row
+ *                          | inaturalist (the photo's iNaturalist community ID, #123: shown
+ *                          apart, never a verdict; the grid's loaders move it off `observations`)
  *   review_status          unreviewed | ai_reviewed | human_reviewed
  *                          | expert_reviewed | consensus_approved — validation lifecycle
  *   classification_method  human | machine                     — who AUTHORED the label
@@ -65,6 +67,18 @@ export function isHumanRow(o: ObservationStatusFields): boolean {
   return o.source_type === 'human' || (!o.source_type && o.classification_method === 'human')
 }
 
+/** `source_type` of a photo's iNaturalist community identification (#123, ww-backend#435). */
+export const INATURALIST_SOURCE = 'inaturalist'
+
+/**
+ * True for the photo's iNaturalist community identification: one row per published photo, written
+ * by the sync at research grade. It is shown apart and never a verdict, and ww-backend counts it
+ * nowhere. The backend's `is_inaturalist_row` (domain/public_api.py) is the same rule.
+ */
+export function isInatRow(o: ObservationStatusFields): boolean {
+  return o.source_type === INATURALIST_SOURCE
+}
+
 /** True when the label came from the camera's on-device (edge) model. */
 export function isEdgeAi(o: ObservationStatusFields): boolean {
   return isAiLabel(o) && o.ai_origin === 'edge'
@@ -92,9 +106,11 @@ export interface PhotoVerdict<T> {
  * neither, the first row, as before the consensus existed. A consensus row a reviewer
  * confirmed is a human verdict, but a reviewed per-model row is preferred as the label, and a
  * person's own row (`isHumanRow`) over an AI row a reviewer confirmed before decision 2.
+ * An iNaturalist row (`isInatRow`) is never the verdict: the photo reads as if it had none.
  * The public API's `photo_verdict` (backend/app/domain/public_api.py) is a port: change both.
  */
-export function photoVerdict<T extends PresenceFields>(obs: readonly T[]): PhotoVerdict<T> {
+export function photoVerdict<T extends PresenceFields>(rows: readonly T[]): PhotoVerdict<T> {
+  const obs = rows.filter(o => !isInatRow(o))
   const reviewed = obs.filter(isHumanReviewed)
   const human = reviewed.find(isHumanRow) ?? reviewed.find(o => o.source_type !== 'consensus') ?? reviewed[0]
   const consensus = obs.find(o => o.source_type === 'consensus')
@@ -154,6 +170,7 @@ export function opinionSource(o: ObservationStatusFields & {
   classified_by?: string | null
 }): string {
   if (isHumanRow(o)) return o.classified_by || 'A person'
+  if (isInatRow(o)) return 'iNaturalist community'
   const version = o.source_model_version
   if (o.source_type === 'consensus') return version ? `Consensus, ${version}` : 'Consensus'
   if (o.ai_origin === 'edge') return version ? `Camera AI, ${version}` : 'Camera AI'

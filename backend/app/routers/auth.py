@@ -17,7 +17,7 @@ import structlog
 from fastapi import APIRouter, Request
 
 from app.config import settings
-from app.middleware.rate_limit import limiter
+from app.middleware.rate_limit import everyone, limiter
 from app.schemas.common import ApiError, ApiResponse
 from app.services import supabase_client
 
@@ -28,11 +28,14 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 @router.post("/demo-session", response_model=ApiResponse)
 @limiter.limit("10/minute")
+@limiter.limit("60/minute", key_func=everyone)
 async def create_demo_session(request: Request):
     """Mint a session for the shared demo account.
 
     Unauthenticated by design — this is the "Try the demo" button. The
     endpoint self-disables when DEMO_EMAIL/DEMO_PASSWORD are not configured.
+    Each caller's IP gets 10 a minute, and all callers together 60 a minute (per Lambda
+    environment), which bounds the sign-ins this server asks Supabase Auth for.
     """
     if not settings.DEMO_EMAIL or not settings.DEMO_PASSWORD:
         return ApiResponse(error=ApiError(code="DEMO_DISABLED", message="The demo account is not configured on this server."))

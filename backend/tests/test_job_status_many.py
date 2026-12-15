@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 from app.dependencies import get_current_user
 from app.jobs import store
@@ -106,17 +107,29 @@ async def test_no_ids_reads_nothing(db):
     assert db.calls == []
 
 
-async def test_a_job_stored_before_the_archive_phase_was_renamed_still_reads(monkeypatch):
-    """Rows from before #564's C5 say "drive_upload" and may hold a "folder_created" event."""
+async def test_a_row_that_no_longer_reads_is_left_out_and_the_rest_still_answer(monkeypatch):
+    """A job stored before #564's C5 says "drive_upload" and may hold a "folder_created" event.
+
+    Neither reads any more: that one job answers as not found, and a read of many still answers
+    for the others instead of failing as a whole.
+    """
     old_events = [
         {"seq": 0, "type": "folder_created", "phase": "drive_upload", "message": "Folder", "timestamp": T1},
         {"seq": 1, "type": "file_success", "phase": "drive_upload", "message": "Uploaded", "timestamp": T1},
     ]
-    fake = FakeDB({"api_jobs": [_row(A, "failed", T2, current_phase="drive_upload", events=old_events)]})
+    fake = FakeDB(
+        {
+            "api_jobs": [
+                _row(A, "failed", T2, current_phase="drive_upload", events=old_events),
+                _row(B, "completed", T2, current_phase="archive"),
+            ]
+        }
+    )
     monkeypatch.setattr(store, "create_service_client", lambda: fake.client())
-    (got,) = await store.get_jobs([A])
-    assert got.current_phase is not None and got.current_phase.value == "archive"
-    assert [e.phase.value for e in got.events] == ["archive", "archive"]
+    with capture_logs() as logs:
+        assert [j.job_id for j in await store.get_jobs([A, B])] == [B]
+        assert await store.get_job(A) is None
+    assert any(e["event"] == "job_unreadable" and e["job_id"] == A for e in logs)
 
 
 def _api(user: str = "u1") -> TestClient:

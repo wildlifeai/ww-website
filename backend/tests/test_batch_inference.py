@@ -254,6 +254,30 @@ async def test_the_cluster_job_times_each_parts_model_calls_with_the_models_load
     assert events == ["load", "predict", "load", "predict"]
 
 
+async def test_annotate_gives_speciesnet_each_photos_deployment_point(tmp_path):
+    """#714: the lease's points reach SpeciesNet, one per photo; without them it is called as before."""
+    seen: list = []
+
+    class Located(FakeSpeciesNet):
+        async def predict(self, image_paths, locations=None):
+            seen.append(locations)
+            return await super().predict(image_paths)
+
+    fetched = []
+    for n, (mid, dep) in enumerate([("m1", DEP), ("m2", "elsewhere")]):
+        path = tmp_path / f"{mid}.jpg"
+        path.write_bytes(bytes([n + 1]) * 16)
+        fetched.append({"media_id": mid, "deployment_id": dep, "local_path": str(path), "bytes": path.read_bytes()})
+    models = batch_infer.Models(speciesnet=Located, bioclip=FakeBioCLIP, dinov3=FakeDino)  # pyright: ignore[reportArgumentType]
+
+    job = {"models": {"speciesnet": True}, "config": {"locations": {DEP: [-41.29, 174.78]}}}
+    records = await batch_infer.infer_annotate(fetched, job, models, tmp_path)
+    await batch_infer.infer_annotate(fetched, {"models": {"speciesnet": True}, "config": {}}, models, tmp_path)
+
+    assert seen == [[[-41.29, 174.78], None], None]
+    assert all(r["speciesnet"] for r in records)
+
+
 def test_the_cluster_job_keeps_one_dinov3_per_model(monkeypatch):
     """A new DINOv3 service per part loaded the weights again for every part, inside its timing."""
     monkeypatch.setattr(dinov3, "DinoV3Service", FakeDino)
@@ -614,6 +638,96 @@ async def test_embed_vectors_are_identical_from_the_cluster(tmp_path):
     with inference_cache.use(part):
         got = await dinov3.get_dinov3_service().embed([b""] * len(crops), keys=list(crops))
     assert got == expected
+
+
+async def test_an_embed_lease_labels_only_the_crops_it_marks_classify(tmp_path):
+    """#165: BioCLIP on the recovered crops the lease marks, each label with no box (the hero crop)."""
+    marked = list(PHOTOS)[:2]
+    items = [{"media_id": m, "deployment_id": DEP, "url": f"https://crops/{m}", **({"classify": True} if m in marked else {})} for m in PHOTOS]
+    for models, labelled in (
+        ({"dinov3": settings.EMBEDDING_DEFAULT_MODEL, "bioclip": True}, marked),
+        ({"dinov3": settings.EMBEDDING_DEFAULT_MODEL}, []),
+    ):
+        manifest = _manifest(items, kind="embed", models=models)
+        manifest["part_max_photos"] = 10
+        api = FakeApi(manifest)
+        await batch_infer.run(api, tmp_path / f"work-{len(labelled)}", FAKES)  # pyright: ignore[reportArgumentType]
+        (data,) = api.parts.values()
+        part = inference_cache.decode_part(data)
+        assert part.header["contract"] == inference_cache.INFERENCE_CONTRACT == 1
+        assert sorted(part.dinov3) == sorted(PHOTOS)
+        assert sorted(part.bioclip) == sorted((m, None) for m in labelled)
+
+
+async def test_recovered_crop_species_rows_are_identical_from_the_cluster(tmp_path, monkeypatch, photos_on_disk):
+    """#165: the species rows of the photos only Gemini's box or the motion ROI localised are the
+    same whether BioCLIP runs in process or in the embed lease the annotate job's grouping queues."""
+    from app.domain import batch_lease, crop_recovery
+    from app.services import media_evidence
+    from tests.fake_postgrest import FakeDB
+
+    ids = list(PHOTOS)
+    methods = dict(zip(ids, ["vlm_bbox", "motion_roi", "detector"]))
+
+    def database() -> FakeDB:
+        signal = {
+            "signal": "crop_method",
+            "value": None,
+            "source": "crop",
+            "source_version": "animal-crop-v1",
+            "computed_at": "2026-12-06T00:00:00+00:00",
+        }
+        consensus = {"source_type": "consensus", "observation_type": "animal", "review_status": "ai_reviewed", "deleted_at": None}
+        return FakeDB(
+            {
+                "media": [{"id": m, "deployment_id": DEP, "deleted_at": None} for m in ids],
+                "media_assets": [{"media_id": m, "animal_crop_url": m} for m in ids],  # photos_on_disk serves a path's photo
+                "media_evidence": [{"id": f"e-{m}", "media_id": m, "deployment_id": DEP, "value_text": methods[m], **signal} for m in ids],
+                "observations": [{"id": f"c-{m}", "media_id": m, "deployment_id": DEP, **consensus} for m in ids],
+            }
+        )
+
+    def species(db: FakeDB) -> list[dict]:
+        rows = [
+            {k: v for k, v in r.items() if k not in ("id", "classification_timestamp")}
+            for r in db.rows("observations")
+            if r.get("source_type") == "ai"
+        ]
+        return sorted(rows, key=lambda r: json.dumps(r, sort_keys=True, default=str))
+
+    monkeypatch.setattr(settings, "FF_LABEL_CHECKS_ENABLED", False)
+    monkeypatch.setattr(settings, "BIOCLIP_MIN_SCORE", 0.0)
+    media_evidence.reset_probe()
+
+    real = database()
+    monkeypatch.setattr("app.services.supabase_client.create_service_client", real.client)
+    assert await crop_recovery.classify_recovered_crops(DEP) == 2
+
+    leasing = database()
+    monkeypatch.setattr("app.services.supabase_client.create_service_client", leasing.client)
+    monkeypatch.setattr(batch_lease, "create_service_client", leasing.client)
+    work = await batch_lease._embed_work({"name": "embed_deployments_job", "args": [[DEP]]})
+    job = {
+        "job_id": JOB,
+        "kind": "embed",
+        "models": work["models"],
+        "config": work["config"],
+        "items": await batch_lease._items(LEASE, "embed", work["sources"]),
+    }
+    api = FakeApi({"lease_id": LEASE, "heartbeat_seconds": 3600, "part_max_photos": 10, "jobs": [job]})
+    await batch_infer.run(api, tmp_path / "work", FAKES)  # pyright: ignore[reportArgumentType]
+    (data,) = api.parts.values()
+    part = inference_cache.decode_part(data)
+
+    monkeypatch.setattr(bioclip_service, "_service", None)  # the model must not be reachable now
+    cached = database()
+    monkeypatch.setattr("app.services.supabase_client.create_service_client", cached.client)
+    with inference_cache.use(part):
+        assert await crop_recovery.classify_recovered_crops(DEP) == 2
+
+    assert len(species(real)) == 2 and species(real) == species(cached)
+    assert part.misses["bioclip"] == 0
+    media_evidence.reset_probe()
 
 
 # ── ingest ───────────────────────────────────────────────────────────
@@ -1431,6 +1545,69 @@ async def test_near_the_invocations_deadline_gemini_stops_and_the_part_is_still_
     assert stop["photos_unasked"] == 1 and stop["reserve_seconds"] == 120
 
 
+async def test_photos_the_deadline_left_unasked_are_asked_by_a_follow_up_after_the_finalise(real_ingest, monkeypatch):
+    """#721: the part records its photos of a deployment whose Gemini step stopped for the deadline,
+    the job's finalise queues one follow-up a deployment, and the follow-up asks the photo left out."""
+    from types import SimpleNamespace
+
+    from app.domain.batch_lease import results_prefix
+    from app.domain.gemini_followup import read_plan
+    from app.jobs import gemini_followup
+    from app.schemas.job import JobStatus
+    from app.services import deadline
+    from app.services import gemini_presence as gp
+
+    state = await real_ingest()
+    photos, gemini = state.photos, settings.GEMINI_PRESENCE_MODEL
+    clock = {"now": 1000.0}
+    answer = gp.presence
+
+    def slow(images, variant, model, **kw):
+        clock["now"] += 100
+        return answer(images, variant, model, **kw)
+
+    monkeypatch.setattr(gp, "presence", slow)
+    monkeypatch.setattr(deadline, "now", lambda: clock["now"])
+    monkeypatch.setattr(settings, "GEMINI_PRESENCE_RESERVE_SECONDS", 120)
+    with deadline.use(1000.0 + 150 + 120):  # two of the three photos are asked
+        assert await ingest.ingest_results_part(LEASE, JOB, 1) == "ingested"
+    found = await object_store.get_object(ingest.unasked_key(LEASE, JOB, 1))
+    assert found and json.loads(found[0]) == {"deployments": {DEP: photos}}
+
+    created = AsyncMock(return_value="f0000000-0000-4000-8000-000000000000")
+    enqueue = AsyncMock()
+    monkeypatch.setattr(ingest, "create_job", created)
+    monkeypatch.setattr("app.jobs.dispatch.enqueue_job", enqueue)
+    dispatch = {"kind": "annotate", "args": [[DEP], "u1"], "kwargs": {}}
+    words = await ingest._queue_gemini_followups(LEASE, JOB, dispatch, "u1")
+    assert "1 deployment(s)" in words and created.await_args.kwargs["kind"] == "gemini_followup"  # pyright: ignore[reportOptionalMemberAccess]
+    follow_id = created.return_value
+    enqueue.assert_awaited_once_with("gemini_followup_job", follow_id)  # the call reads its plan
+    assert await read_plan(follow_id) == {"deployment_id": DEP, "parts": [photos], "pipeline": None}
+
+    # The follow-up runs on the cpu function, with no deadline near: one call asks the last photo.
+    monkeypatch.setattr(gp, "presence", answer)
+    monkeypatch.setattr("app.domain.gemini_followup.create_service_client", lambda: state.db)
+    monkeypatch.setattr(gemini_followup, "get_job", AsyncMock(return_value=SimpleNamespace(status=JobStatus.PROCESSING)))
+    updates = AsyncMock()
+    monkeypatch.setattr(gemini_followup, "update_job", updates)
+    state.asked.clear()
+    await gemini_followup.gemini_followup_job(follow_id)
+
+    assert state.asked == photos[2:]  # only the photo left unasked
+    rows = _observations(state.db)
+    assert {r["media_id"] for r in rows if r["source_model_version"] == gemini} == set(photos)
+    final = updates.await_args_list[-1]
+    assert final.kwargs["status"] == JobStatus.COMPLETED and final.kwargs["result"] == {"answered": 1, "missing": []}
+    assert final.kwargs["message"] == "Gemini answered 1 photo(s), and every photo has its verdict"
+    assert enqueue.await_count == 1  # no second call was needed
+
+    # A later try of the same part that asks every photo leaves no marker behind.
+    await ingest._write_part(LEASE, JOB, 1, attempt=2)
+    assert not await object_store.object_exists(ingest.unasked_key(LEASE, JOB, 1))
+    assert all(not k.endswith(".unasked") for k in await object_store.list_keys(results_prefix(LEASE, JOB)))
+
+
 def test_a_resumed_run_keeps_out_only_the_photos_a_person_ruled_on():
     from app.domain.pipeline import fetch_pipeline_media
     from app.schemas.pipeline import PipelineStepType
@@ -1525,3 +1702,17 @@ async def test_wildlife_brain_embeds_only_crops_with_a_cluster_vector(monkeypatc
         out = await wildlife_brain.embed_and_cluster_deployment(DEP)
     resolve.assert_not_awaited()  # no crop downloads at ingest
     assert captured["ids"] == ["m1"] and out["image_count"] == 1
+
+
+def test_a_default_part_fits_one_ingest_call_on_the_measured_timings():
+    """``BATCH_PART_MAX_PHOTOS`` comes from dev's measured ingests (#531, the deployment guide's row): the steps after
+    Gemini, 1.5 s a photo, fit ``GEMINI_PRESENCE_RESERVE_SECONDS``, and Gemini at its slowest measured 9.4 s a photo ends
+    before the reserve begins. A larger part needs a larger reserve and a new measurement."""
+    from app.config import Settings
+
+    fields = Settings.model_fields
+    part = fields["BATCH_PART_MAX_PHOTOS"].default
+    reserve = fields["GEMINI_PRESENCE_RESERVE_SECONDS"].default
+    timeout = fields["CPU_FUNCTION_TIMEOUT_SECONDS"].default
+    assert part * 1.5 <= reserve
+    assert part * 9.4 <= timeout - reserve

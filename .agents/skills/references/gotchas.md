@@ -262,6 +262,18 @@ step directly, or two runs pick the same photos again (#284).
 
 ---
 
+## A photo's iNaturalist row is in `observations` but is never a label
+
+The iNaturalist sync writes a photo's research-grade community ID as one `observations` row,
+`source_type='inaturalist'` (#123, ww-backend#435), and ww-backend counts it nowhere. A new
+reader of a photo's rows goes through `photoVerdict` / `photo_verdict`, reads the grid's records
+(`asMediaRecords` moves the row to `inat_identification`), or skips the row itself
+(`isInatRow`, `is_inaturalist_row`). In a PostgREST filter that is
+`or=(source_type.is.null,source_type.neq.inaturalist)`: `neq` alone also drops rows with no
+`source_type`.
+
+---
+
 ## `consensus_approved` means human truth
 
 `HUMAN_VERDICT_STATES` (`domain/pipeline.py`) and the frontend's `HUMAN_REVIEWED_STATES` read
@@ -302,6 +314,16 @@ writes, where the project is the deployment's or one it was moved from (`deploym
 leaves the files where they were). Without the row, or for any other key or bucket, the answer is
 the one for a missing original, with a `media_s3_original_refused` warning naming the photo. A new
 reader passes the row, a crop its photo's row.
+
+---
+
+## An original's key hashes the camera's bytes, not the archived ones
+
+For a project with `record_gps_in_images` on, the upload writes the deployment's point into a
+photo's EXIF GPS before archiving it (`domain/exif_gps.py`, #582), but the S3 key and
+`media.file_hash` stay `compute_file_hash` of the photo as the camera wrote it, so a re-upload
+of the same card lands on the same key. The object in S3 then does not hash to its key: never
+check an original's bytes against its `file_hash`. `media.exif_metadata` keeps the camera's GPS.
 
 ---
 

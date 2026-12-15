@@ -292,10 +292,13 @@ they are collected. With no such camera in the selected projects, the tab is gre
     camera is near the edge of what a gateway can hear. It does not change the camera's Health.
   - **Firmware** is the version the camera was deployed with.
   - **Detections 48h** is what the camera's own AI counted in the last 48 hours.
+  - **Analyses 48h** is how many photos the camera's AI checked in the last 48 hours, a measure
+    of how many it took.
 - **Messages** lists the messages, newest first:
-  - **Check-in**, or **Detection +2** when the camera counted 2 detections since its previous
-    message. A camera's first count after it is deployed has nothing to compare with, so that
-    message shows as a Check-in.
+  - **Check-in, 12 analyses** when the camera's AI checked 12 photos since its previous message,
+    or **Detection +2 of 12 analyses** when it found something in 2 of them. A camera's first
+    count after it is deployed has nothing to compare with, so that message shows as a plain
+    **Check-in**, as do messages from firmware that sends no counts.
   - **Setting 16 set to 18**, or **Setting 16 read: 18**, when the camera answers a change to
     one of its settings, or a question about it, sent over LoRaWAN. **Not changed**, in red,
     means its AI processor rejected the value or did not answer.
@@ -328,6 +331,15 @@ they are collected. With no such camera in the selected projects, the tab is gre
     Network's 10 messages to a camera a day.
   - A change lasts until the camera's next deployment, which gives it the project's setting.
   - Requests need the camera to have sent at least one message through The Things Network.
+- **History.** Picking a camera also shows its last 7 days, or 30, in rows that share one time
+  line. Hover over any mark to see its time and value.
+  - **Messages**: a line for each one that arrived. A stretch with none for longer than one and
+    a half check-in periods is shaded red, so one missed message shows (24 hours for a camera
+    deployed without its check-in period recorded), whether the camera stopped sending or no
+    gateway heard it.
+  - **RSSI** and **SNR**: the signal of each message, as on the Messages tab.
+  - **Photos a day**: how many photos the camera's AI checked each day, and in how many it found
+    something.
 - **Live** by the title means new messages appear as they arrive. **Connecting** means the
   page is reconnecting; it reads everything again once it is back, and when you return to the
   tab.

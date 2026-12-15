@@ -8,7 +8,7 @@
 // none (an anti-join). One alias per filter, so two filters may be met by two different rows,
 // as when they ran in the browser.
 
-import { HUMAN_REVIEWED_STATES } from './observations'
+import { HUMAN_REVIEWED_STATES, INATURALIST_SOURCE } from './observations'
 import { PERSON_TYPE, type PersonCell } from './personAgreement'
 import { DAY_START_HOUR, NIGHT_START_HOUR } from './time'
 
@@ -60,6 +60,8 @@ const AI_ROW = 'source_type.eq.ai,classification_method.eq.machine,review_status
 /** A row that is AI or human reviewed: a photo with none is "not labelled yet". */
 const ANY_LABEL = `source_type.eq.ai,classification_method.eq.machine,review_status.in.(ai_reviewed,${REVIEWED_STATES.join(',')})`
 const DAY = /^\d{4}-\d{2}-\d{2}$/
+/** Any row but a photo's iNaturalist community ID; `neq` alone would drop rows with no source_type. */
+const NOT_INAT = `source_type.is.null,source_type.neq.${INATURALIST_SOURCE}`
 
 /** The embeds and filter calls for a set of filters; no filters gives an empty plan. */
 export function gridFilterPlan(f: GridFilters): FilterPlan {
@@ -74,6 +76,8 @@ export function gridFilterPlan(f: GridFilters): FilterPlan {
   if (f.species.length) {
     withRow('f_species')
     ops.push({ op: 'in', column: 'f_species.scientific_name', values: [...f.species] })
+    // Not by its iNaturalist community ID (#123), which grid_facets does not count either.
+    ops.push({ op: 'or', filters: NOT_INAT, referencedTable: 'f_species' })
   }
   if (f.annotator) {
     withRow('f_annotator')

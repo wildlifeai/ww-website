@@ -158,9 +158,12 @@ def test_the_tick_reaps_and_reports_the_queue(monkeypatch, capsys):
     monkeypatch.setattr(settings, "WORKER_BACKEND", "lambda")
     monkeypatch.setattr("app.jobs.store.reap_stale_jobs", AsyncMock(return_value=2))
     monkeypatch.setattr("app.jobs.grouping_fill_in.maybe_queue_nightly", AsyncMock())
+    gps = AsyncMock(return_value=[])
+    monkeypatch.setattr("app.jobs.gps_rewrite.maybe_queue", gps)
     monkeypatch.setattr("app.domain.batch_lease.pending_summary", AsyncMock(return_value={"jobs": 3, "oldest_minutes": 42.5}))
     resp = _client().post("/events", json={"ww-tick": True})
     assert resp.json() == {"reaped": 2, "queued_jobs": 3, "oldest_minutes": 42.5}
+    gps.assert_awaited_once()  # the GPS rewrites of corrected deployments (#582)
     emf = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{"_aws"')]
     assert emf and emf[0]["BatchOldestQueuedMinutes"] == 42.5 and emf[0]["BatchQueuedJobs"] == 3
     assert emf[0]["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "WildlifeWatcher"

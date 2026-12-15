@@ -77,22 +77,24 @@ The frontend is a static React+Vite app deployed to **Cloudflare Pages**, which 
 
 ### Preview Deployments
 
-Which branches Cloudflare builds is the project's branch control, under **Settings → Builds &
-deployments** ([Cloudflare's docs](https://developers.cloudflare.com/pages/configuration/branch-build-controls/)).
-On 26 Oct 2026 it built `main` (production) and `dev` (preview,
-`https://dev.ww-website.pages.dev`) and nothing else: none of the 32 feature and Dependabot pull
-request heads checked, back to June 2026, has a Cloudflare build. Each build reports as a
-`Cloudflare Pages` check run on its commit, with the build's own URL
+Which branches Cloudflare builds is the project's branch control, under **Settings → Build**
+([Cloudflare's docs](https://developers.cloudflare.com/pages/configuration/branch-build-controls/)).
+Since 6 Dec 2026 it is **Preview branch: Custom branches**, **Include Preview branches** `*`,
+**Exclude Preview branches** `dependabot/*`
+([#499](https://github.com/wildlifeai/ww-website/issues/499)): Cloudflare builds `main`
+(production), `dev` (preview, `https://dev.ww-website.pages.dev`) and every other branch of this
+repo but Dependabot's, so each pull request gets a preview and an E2E run
+([`e2e/README.md`](../../e2e/README.md#in-ci)). Until then it built `main` and `dev` only. **Build
+watch paths** stay at include `*`: they filter by the files a commit changes, not by branch.
+
+Each build reports as a `Cloudflare Pages` check run on its commit, with the build's own URL
 (`https://<id>.ww-website.pages.dev`) and the branch alias in its summary, and creates no GitHub
 deployment. Cloudflare never builds a pull request from a fork.
 
-To build every other branch of this repo, and so give each pull request a preview and an E2E run
-([`e2e/README.md`](../../e2e/README.md#in-ci)): **Preview branch: Custom branches**, **Include
-Preview branches** `*`, **Exclude Preview branches** `dependabot/*`. The cost is builds: dev and
-main had 144 pushes, each one built, in the 30 days to 26 Oct 2026, and pull requests outside
-Dependabot had 204 `ci.yml` runs in the same days, each one a push Cloudflare would build. The
-Free plan allows 500 builds a month, one at a time, so a pull request's build can hold up a dev
-build ([limits](https://developers.cloudflare.com/pages/platform/limits/)).
+The cost is builds: dev and main had 144 pushes, each one built, in the 30 days to 26 Oct 2026,
+and pull requests outside Dependabot had 204 `ci.yml` runs in the same days, each one a push
+Cloudflare now builds. The Free plan allows 500 builds a month, one at a time, so a pull
+request's build can hold up a dev build ([limits](https://developers.cloudflare.com/pages/platform/limits/)).
 
 ---
 
@@ -128,18 +130,19 @@ no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that f
 | Var | Enables |
 |-----|---------|
 | `OBJECT_STORE_BACKEND`, `S3_BUCKET` | The upload buffer, the export ZIPs and the originals in the environment's bucket. The template sets them on AWS; nothing in SSM. |
-| `RENDITIONS_BASE_URL` | Thumbnails, previews and crops written to `renditions/` in `S3_BUCKET` and served from this URL, the stack's CloudFront distribution ([#688](https://github.com/wildlifeai/ww-website/issues/688)). The template sets it on AWS; nothing in SSM. Empty, as on local stacks and in CI, they go to `SUPABASE_MEDIA_BUCKET`. |
-| `SUPABASE_MEDIA_BUCKET` | The public Supabase Storage bucket for renditions while `RENDITIONS_BASE_URL` is empty, and where the rendition move reads the older ones from. |
+| `RENDITIONS_BASE_URL` | Thumbnails, previews and crops written to `renditions/` in `S3_BUCKET` and served from this URL, the stack's CloudFront distribution ([#688](https://github.com/wildlifeai/ww-website/issues/688)). The template sets it on AWS; nothing in SSM. Empty, as in CI, none is written. |
 
 **AI pipeline** — *missing → "No animals detected"; no `speciesnet`/`pipeline` log lines:*
 
 | Var | Enables |
 |-----|---------|
 | `FF_SPECIESNET_ENABLED=true` (+ `SPECIESNET_RUN_MODE`) | SpeciesNet detector+classifier. **Runs in the REANNZ batch, not the API image**; the batch also needs `WORKER_TOKEN_SHA256` and `GPU_IMAGE` ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). |
-| `FF_BIOCLIP_ENABLED`; the Wildlife Brain has no flag (`HF_TOKEN` for the gated DINOv3 weights, `EMBEDDING_*`; the vector store is **pgvector** in Supabase, no `QDRANT_*` vars, Qdrant is removed) | BioCLIP + DINOv3 embeddings / clustering. See [Vector Store](#vector-store--pgvector-supabase) and [Wildlife Brain](#wildlife-brain). |
+| `FF_SPECIESNET_GEOFENCE_ENABLED` | Gives SpeciesNet each photo's country from its deployment's coordinates, so its geofence applies, with New Zealand's introduced species allowed ([04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md#speciesnet-inference-pipeline), [#714](https://github.com/wildlifeai/ww-website/issues/714)). Read by the API, which sends the points in the lease; the GPU image needs nothing more. Default off, in dev and production. |
+| `FF_BIOCLIP_ENABLED`; the Wildlife Brain has no flag (`HF_TOKEN` for the gated DINOv3 weights, `EMBEDDING_*`; the vector store is **pgvector** in Supabase, no `QDRANT_*` vars, Qdrant is removed) | BioCLIP + DINOv3 embeddings / clustering. BioCLIP also names the photos only Gemini's box or the motion ROI localised ([localisation recovery](../development%20reports/2026-09_evidence-pipeline-architecture/README.md#3-the-fourteen-points)). See [Vector Store](#vector-store--pgvector-supabase) and [Wildlife Brain](#wildlife-brain). |
 | `FF_MODEL_TRAINING_ENABLED` (+ `EDGE_IMPULSE_API_KEY`, `EDGE_IMPULSE_PROJECT_ID`) | Species Brain training from the Media page. Set all three wherever the job runs; without the credentials the action only exports a dataset ZIP. Keep it off on AWS until training runs on the REANNZ cluster ([#463](https://github.com/wildlifeai/ww-website/issues/463)). |
-| `FF_GEMINI_PRESENCE_ENABLED` + `GEMINI_API_KEY` (+ `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `GEMINI_PRESENCE_CONCURRENCY`, `GEMINI_PRESENCE_RESERVE_SECONDS`) | The Gemini presence step, wherever the pipeline runs (the `cpu` function's ingest on AWS, the API locally). `GEMINI_PRESENCE_CONCURRENCY`, default 4, is the calls in flight at once in one step run, each with its own 429 and 5xx backoff; on AWS up to five `cpu` instances run at once, so 4 puts up to 20 calls in flight. 1 is one call at a time. `GEMINI_PRESENCE_RESERVE_SECONDS`, default 120, applies only under a Lambda invocation's deadline: no call or retry starts within it and a call in flight ends by it, leaving the time to the steps after Gemini and the writes, which took about 0.3 s a photo in production's first ingest (29 Nov 2026, no Gemini), 12 s for a 40-photo part; raise it with `BATCH_PART_MAX_PHOTOS` ([#531](https://github.com/wildlifeai/ww-website/issues/531)). On in dev; off in production, held on 2026-12-04 until the privacy policy names Google's Gemini API and production has its own key. |
+| `FF_GEMINI_PRESENCE_ENABLED` + `GEMINI_API_KEY` (+ `GEMINI_PRESENCE_MODEL`, `GEMINI_PRESENCE_VARIANT`, `GEMINI_PRESENCE_CONCURRENCY`, `GEMINI_PRESENCE_RESERVE_SECONDS`) | The Gemini presence step, wherever the pipeline runs (the `cpu` function's ingest on AWS, the API locally). `GEMINI_PRESENCE_CONCURRENCY`, default 4, is the calls in flight at once in one step run, each with its own 429 and 5xx backoff; on AWS up to five `cpu` instances run at once, so 4 puts up to 20 calls in flight. 1 is one call at a time. `GEMINI_PRESENCE_RESERVE_SECONDS`, default 120, applies only under a Lambda invocation's deadline: no call or retry starts within it and a call in flight ends by it, leaving the time to the steps after Gemini and the writes, which took about 0.3 s a photo in production's first ingest (29 Nov 2026, no Gemini) and 1.5 s on dev with the animal crop (3 and 4 Dec 2026), about 90 s for a 60-photo part; raise it with `BATCH_PART_MAX_PHOTOS` ([#531](https://github.com/wildlifeai/ww-website/issues/531)). Under that deadline `GEMINI_PRESENCE_VARIANT` `batch` runs as `single` ([#721](https://github.com/wildlifeai/ww-website/issues/721)). On in dev; off in production, held on 2026-12-04 until the privacy policy names Google's Gemini API and production has its own key. |
 | `FF_PER_CROP_CLASSIFY_ENABLED` | Per-detection (per-crop) species: one observation per animal, BioCLIP refines each crop. **Requires the GPU** (the REANNZ batch on AWS); default off (collapses per image when off). On in dev and production (2026-12-04); production has BioCLIP off, so each animal keeps SpeciesNet's species. |
+| `FF_IMAGE_QUALITY_ENABLED` | Each frame's image quality written during media preparation, wherever that runs (the upload's thumbnails and the pipeline's first step, the `cpu` function on AWS) ([#164](https://github.com/wildlifeai/ww-website/issues/164)). Default off, in dev and production. |
 | `BIOCLIP_MIN_SCORE` (default 0.5) | BioCLIP's own floor: a crop it scores below this gets no BioCLIP row, whatever the run's `confidence_threshold`, which is SpeciesNet's box cutoff (#433). A run's `config` can override it as `bioclip_min_score`, and `annotation_runs.config` records the value used. The code default needs no cloud change; to override it, set it as `/ww/<env>/BIOCLIP_MIN_SCORE` in SSM on AWS, where the `cpu` function's ingest writes the rows. 0.5 is SpeciesNet's species bar (`SPECIES_CONFIDENCE`), chosen on 27 Nov 2026 ([04-AI-PIPELINE](../onboarding/04-AI-PIPELINE.md#per-detection-classification-ff_per_crop_classify_enabled)). |
 
 **Demo account** — *missing → "Try the demo" self-disables (`DEMO_DISABLED`):*
@@ -153,7 +156,7 @@ no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that f
 | Var | Enables |
 |-----|---------|
 | `FF_INAT_ENABLED` + `INAT_TOKEN_KEY` | iNaturalist publish and sync. Steps: [iNaturalist](#inaturalist). |
-| `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` / `SENDGRID_API_KEY` | Notification email. |
+| `EMAIL_PROVIDER`, `EMAIL_FROM`, `RESEND_API_KEY` | Notification email: species detections and camera alerts. Steps: [Notification email](#notification-email). |
 | `SENTRY_DSN`, `LOG_LEVEL` | Error tracking / log verbosity. |
 
 > **Quick audit** of an environment's parameters (names only, no values):
@@ -179,7 +182,7 @@ which `backend/app/aws_params.py` loads at each cold start. Status and design:
 | `S3_PRESIGN_GET_SECONDS` | 300 | | Lifetime of a presigned GET handed to a browser or the cluster, 30 to 3,600 |
 | `EXPORT_LINK_SECRET` | empty | SSM | HMAC key of the export download route ([API reference](api-reference.md#camtrapdp-export)) on `s3`. Empty, an export link is a plain presigned GET, which dies with the Lambda role's session |
 | `LOCAL_OBJECT_STORE_DIR` | empty, `<system temp>/ww_objects` | | The `local` backend's directory |
-| `RENDITIONS_BASE_URL` | empty, renditions go to Supabase Storage | `https://<id>.cloudfront.net`, set by the template from the stack's distribution (its `RenditionsUrl` output) | Where renditions are written (`renditions/` in `S3_BUCKET`) and served from ([#688](https://github.com/wildlifeai/ww-website/issues/688)). Not an SSM parameter: the template's environment value wins over one there |
+| `RENDITIONS_BASE_URL` | empty, no rendition is written | `https://<id>.cloudfront.net`, set by the template from the stack's distribution (its `RenditionsUrl` output) | Where renditions are written (`renditions/` in `S3_BUCKET`) and served from ([#688](https://github.com/wildlifeai/ww-website/issues/688)). Not an SSM parameter: the template's environment value wins over one there |
 | `WORKER_BACKEND` | `local` | `lambda` | `local`: every job in-process. `lambda`: the jobs in `BATCH_JOBS` (`backend/app/jobs/dispatch.py`) wait in `api_jobs` for the REANNZ batch, and every other job goes to `CPU_FUNCTION_NAME` |
 | `CPU_FUNCTION_NAME` | empty, the job runs in-process | `ww-<env>-cpu` | The Lambda function for CPU jobs |
 | `WORKER_TOKEN_SHA256` | empty, `/api/worker/*` answers 404 | SSM | Hex SHA-256 of the cluster's lease token |
@@ -190,8 +193,8 @@ which `backend/app/aws_params.py` loads at each cold start. Status and design:
 | `BATCH_CRON_UTC_TIMES` | `04:00,23:00` | not set, the default is the scrontab's (12:00 and 17:00 NZ daylight time) | When the cluster's scheduled checks run, UTC; must match its scrontab. The website counts down to the next one a waiting job qualifies for (`next_run_at`); empty, it states the usual wait instead |
 | `BATCH_MAX_QUEUE_HOURS` | 24 | 48 in SSM, so one missed run fails no job | How long the reaper spares a queued batch job |
 | `BATCH_LEASE_MINUTES`, `BATCH_MAX_ATTEMPTS` | 30, 2 | | A lease with no heartbeat for this long is requeued; leases a job may lose before it fails, and tries each results part's ingest gets before the job fails ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)) |
-| `BATCH_LEASE_MAX_PHOTOS`, `BATCH_PART_MAX_PHOTOS` | 2,000, 40 | | Photos per lease (of the jobs that fit before the GPU job's deadline, [#619](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)) and per results part. One `cpu` call of at most 15 minutes ingests a part; with Gemini presence a photo takes up to 12 s (26 Nov 2026 on dev), so 40 leaves room for its retry waits, and the Gemini step stops `GEMINI_PRESENCE_RESERVE_SECONDS` before the call's end ([#531](https://github.com/wildlifeai/ww-website/issues/531)) |
-| `CPU_FUNCTION_TIMEOUT_SECONDS`, `CPU_EVENT_MAX_AGE_SECONDS` | 900, 21,600 | set by the template from its `CpuTimeoutSeconds` and `CpuEventMaxAgeSeconds` parameters, which also set the `cpu` function's Timeout and `MaximumEventAgeInSeconds` | The tick queues a results part's ingest again only once its try is over for certain: started longer ago than the Timeout plus the part lock's TTL, or never started with an event older than the age the async queue keeps one ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)). Not SSM parameters: the template's environment value wins over one there |
+| `BATCH_LEASE_MAX_PHOTOS`, `BATCH_PART_MAX_PHOTOS` | 2,000, 60 | | Photos per lease (of the jobs that fit before the GPU job's deadline, [#619](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)) and per results part. One `cpu` call of at most 15 minutes ingests a part, and the Gemini step stops `GEMINI_PRESENCE_RESERVE_SECONDS` before the call's end ([#531](https://github.com/wildlifeai/ww-website/issues/531)). 60 is measured: dev's five ingests with Gemini presence on 3 and 4 Dec 2026, parts of 21 to 40 photos at `GEMINI_PRESENCE_CONCURRENCY` 4 with 8 to 20 `gemini_presence_transient_wait` each, read from `pipeline_step_timing` and the `REPORT` lines on `/aws/lambda/ww-dev-cpu`. Gemini took 3.3 to 9.4 s a photo (median 4.4), the steps after it 1.5 s (SpeciesNet 0.1, the animal crop 1.3), the whole call 5.9 to 11.4 s. So a part of 60 needs about 90 s after Gemini, inside the 120 s reserve, and at 9.4 s a photo its Gemini calls end about 3 minutes before the reserve begins. Raise it with the reserve, after measuring again the same way |
+| `CPU_FUNCTION_TIMEOUT_SECONDS`, `CPU_EVENT_MAX_AGE_SECONDS` | 900, 10,800 | set by the template from its `CpuTimeoutSeconds` and `CpuEventMaxAgeSeconds` parameters, which also set the `cpu` function's Timeout and `MaximumEventAgeInSeconds` | The tick queues a results part's ingest again only once its try is over for certain: started longer ago than the Timeout plus the part lock's TTL, or never started with an event older than the age the async queue keeps one ([ingest retries](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)), so a dropped event leaves its job processing for up to 3 h 20 min. The longest wait for an instance (CloudWatch `AsyncEventAge`, hourly maximum, since each function first ran) was 6,141 s on dev (1 Dec 2026, 22:00 UTC) and 3,705 s in production (5 Dec 2026, 18:00 UTC), both behind thousands of queued events an hour, so an hour would have dropped events; 3 hours keeps about 1.75 times the longest ([#721](https://github.com/wildlifeai/ww-website/issues/721)). An older event goes to the dead-letter queue, the next call of a job that queues its own (`rewrite_gps_job`, `gemini_followup_job`) included. Not SSM parameters: the template's environment value wins over one there |
 | `CPU_FUNCTION_CONCURRENCY` | 5 | set by the template from its `CpuReservedConcurrency` parameter, which also sets the `cpu` function's reserved concurrency | How many results parts ingest at once, from which the lease judges whether a grouping can still run before the GPU job's deadline ([#629](../development%20reports/2026-10_aws-reannz-migration/README.md#contracts)). Not an SSM parameter, as above |
 | `WW_LAMBDA_ROLE` | empty | `api` or `cpu`, set by the template | Which function this process is: mounts `/events` and the flush middleware, skips the lifespan reaper |
 | `WW_SSM_PREFIX`, `WW_ENV` | unset | `/ww/<env>/`, `<env>`, set by the template | Environment variables, not settings: the SSM path `aws_params.py` loads before `Settings()`, and the environment's name on the tick's metric line |
@@ -257,13 +260,76 @@ wrong (`services/inat_oauth.py`). The frontend needs nothing: it asks `/api/inat
    then one notice; no encounter is split into two observations on iNaturalist.
 4. Publish the same selection again: every photo is skipped as already on iNaturalist.
 5. Settings, *Sync now*: `POST /api/inat/sync` answers a job id at once, the panel shows its
-   progress and then the counts, and the badge follows the quality grade. No identification
-   comes back ([what happens today](../development%20reports/inaturalist-integration.md#what-happens-today-checked-25-oct-2026-123)).
+   progress and then the counts, and the badge follows the quality grade. Once an observation is
+   research grade, its photos show *iNaturalist community, research grade* in the viewer; on a
+   database without ww-backend#435 the API log has `inat_photo_rows_refused` instead
+   ([what happens today](../development%20reports/inaturalist-integration.md#what-happens-today-checked-25-oct-2026-123)).
 6. Delete the test observations on iNaturalist.
 
 Before production, check the three tables exist there (read-only):
 `select to_regclass('public.inat_observations'), to_regclass('public.inat_observation_media'), to_regclass('public.inat_tokens');`
 They exist on dev (checked 25 Oct 2026).
+
+### Notification email
+
+Two kinds of email go out through [Resend](https://resend.com) (chosen 6 Dec 2026, #488), both to
+the people whose notification rule for the project ticks Email: species detections, when an AI run
+finds the rule's species (`services/notifications_service.py`), and the camera alerts, *Camera went
+silent* and *Camera fault* ([#488](https://github.com/wildlifeai/ww-website/issues/488),
+`domain/camera_alert_emails.py`). Off until `EMAIL_PROVIDER` names the provider: with `none`, the
+default, no email leaves (dev and production on 6 Dec 2026).
+
+The database writes each camera alert into `notifications` with the rule's channels
+([ww-backend#433](https://github.com/wildlifeai/ww-backend/issues/433)). The tick (every 5 minutes
+in production, 15 on dev; the reaper loop locally) emails the rows with `email` among their
+`channels` and no `emailed_at`, by the rule's `digest`:
+
+- `immediate`: one email per alert, at the next tick;
+- `daily`: one email per person at the first tick after 19:00 UTC (8 am New Zealand daylight
+  time), of the alerts written in the day before.
+
+Then it sets the row's `emailed_at`. A failed send is tried again at each tick until the alert is
+a day old, or its digest's day has passed, so switching email on, or an outage, never sends a
+backlog. One run at a time (the `camera-alert-emails` lock); an email whose `emailed_at` was not
+saved goes again at the next tick. The links go to the first origin in `ALLOWED_ORIGINS`, the
+site's own. The Notifications tab in Settings sets no `digest`, so a rule is `immediate` unless
+changed in the database.
+
+**1. Resend**, once: an account; the sending domain under *Domains*, with the DNS records Resend
+lists (SPF and DKIM) added where the domain's DNS is managed, until Resend shows it verified; an API
+key with *Sending access*.
+
+**2. Set the parameters in `/ww/<env>/`**, dev first. The camera alerts go from the `api`
+function's tick and the species emails from the `cpu` function's ingest; both read the same
+parameters.
+
+| Var | Value |
+|---|---|
+| `EMAIL_PROVIDER` | `resend` |
+| `EMAIL_FROM` | an address on the verified domain, for example `Wildlife Watcher <alerts@example.org>` |
+| `RESEND_API_KEY` | the key, kept secret |
+
+```bash
+aws ssm put-parameter --name /ww/<env>/EMAIL_PROVIDER --type SecureString --value resend --profile ww-<env>
+aws ssm put-parameter --name /ww/<env>/EMAIL_FROM --type SecureString --value "<from address>" --profile ww-<env>
+aws ssm put-parameter --name /ww/<env>/RESEND_API_KEY --type SecureString --value "<the key>" --profile ww-<env>
+```
+
+Then restart both functions ([AWS and the REANNZ batch](#aws-and-the-reannz-batch)). A named
+provider without its sender or key logs `camera_alert_emails_unconfigured` once per cold start and
+sends no camera alert email. A run that has something to send logs `camera_alert_emails` with
+`sent`, `failed` and `left`.
+
+**3. Test on dev**, as a project member: Settings, the project, *Notifications*, tick Email for
+*Camera went silent*. Let a LoRaWAN camera go silent: with its deployment's ping at 5 minutes,
+turn the camera's LoRaWAN off (`AI setop 32 0`, [the LoRaWAN test](lorawan-dev-testing.md#the-camera))
+or switch it off. After three ping periods the database writes the alert (its job runs every 15
+minutes) and the next tick emails it. Read-only, the row has its `emailed_at`:
+
+```sql
+SELECT type, title, channels, emailed_at, created_at FROM public.notifications
+ WHERE 'email' = ANY(channels) ORDER BY created_at DESC LIMIT 10;
+```
 
 ---
 
@@ -277,13 +343,8 @@ The backend expects these Supabase resources:
 |--------|---------|--------|
 | `firmware` | Config firmware, manifest results | Yes (mobile app downloads) |
 | `ai-models` | Compiled models — `{fw_id}V{ver}.TFL` + `.TXT` stored as **independent blobs, no ZIP** ([ai-model-pipeline](./ai-model-pipeline.md#storage-architecture)) | No (signed URLs) |
-| `media-renditions` | Thumbnails, previews and animal crops (`SUPABASE_MEDIA_BUCKET`) where `RENDITIONS_BASE_URL` is empty (local stacks, CI), and those written on AWS before [#688](https://github.com/wildlifeai/ww-website/issues/688), until the rendition move rewrites their URLs; the Annotations grid reads these instead of the originals. Removed by [ww-backend#428](https://github.com/wildlifeai/ww-backend/issues/428) once the rewrite is checked | **Yes** |
 
 Create them in Supabase Dashboard → Storage → New Bucket.
-
-> ⚠️ A **missing `media-renditions` bucket** was one of the three parity gaps that silently broke
-> production in July 2026 (green ticks over an empty grid) — see the
-> [parity audit](cloud-infrastructure.md#dev--prod-parity-audit). Create it in every environment.
 
 ### Database Tables
 

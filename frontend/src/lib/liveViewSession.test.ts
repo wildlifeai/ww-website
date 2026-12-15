@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LIVE_VIEW_STALLED, LIVE_VIEW_WARNINGS, LiveViewSession, liveViewFramesToGo, liveViewStatus, logText } from './liveViewSession'
+import { LIVE_VIEW_STALLED, LIVE_VIEW_STUCK, LIVE_VIEW_WARNINGS, LiveViewSession, liveViewFramesToGo, liveViewStatus, logText } from './liveViewSession'
 
 const JPEG_B64 = '/9j/4AAQSkZJRg=='
 
@@ -620,6 +620,10 @@ describe('LiveViewSession, run modes', () => {
 
   it('changes the frame interval from the box, from the next frame and for the next burst', () => {
     const b = streaming()
+    b.s.setMotionDetection(false, b.now())
+    b.feed(frameLine())
+    b.run(500)
+    b.take()
     b.s.setFrameInterval(200, b.now())
     b.feed(frameLine())
     b.run(500)
@@ -628,6 +632,15 @@ describe('LiveViewSession, run modes', () => {
     b.feed('Current captures completed: 10')
     b.run(1000)
     expect(b.take()).toEqual(['capture 10 200'])
+  })
+
+  it('with the motion grid on, the HM0360 follows op 11: a frame interval from the hidden box does not apply (#744)', () => {
+    const b = streaming()
+    b.s.setFrameInterval(200, b.now())
+    b.feed(frameLine())
+    b.run(500)
+    expect(b.take()).toEqual([])
+    expect(b.view()).toMatchObject({ intervalMs: 500, intervalSet: false })
   })
 
   it('refuses a frame interval longer than 10 s, which the 20 s "no frames" check would cut into', () => {
@@ -762,10 +775,26 @@ describe('LiveViewSession, device and log', () => {
     expect(view.log.some(l => /saved 59200870\.JPG to its SD card/.test(l.text))).toBe(true)
   })
 
-  it('logs each frame as one short line', () => {
+  it('logs each frame as one line, with its raw motion bits and wake registers (#744)', () => {
     const b = streaming()
     b.feed(frameLine([0, 1]))
-    expect(b.view().log.at(-1)?.text).toBe('frame 3, 640x480, 0.0 KB, motion 2, threshold 4 (B 4), no wake')
+    expect(b.view().log.at(-1)?.text).toBe(
+      `frame 3, 640x480, 0.0 KB, motion 2, threshold 4 (B 4), no wake | md 03${'00'.repeat(31)} INT_INDIC 0x00 MD_CTRL 0x01 MD_CTRL1 0x02`,
+    )
+  })
+
+  it('says the motion sensor may be stuck after every cell on 5 frames in a row, until a frame has fewer (#744)', () => {
+    const b = streaming()
+    const every = frameLine(Array.from({ length: 240 }, (_, i) => i))
+    for (let i = 0; i < 4; i++) b.feed(every)
+    expect(b.view().sensorStuck).toBe(false)
+    expect(liveViewStatus(b.view())).toBeNull()
+    b.feed(every)
+    expect(b.view().sensorStuck).toBe(true)
+    expect(liveViewStatus(b.view())).toBe(LIVE_VIEW_STUCK)
+    expect(b.view().log.at(-1)?.text).toBe('[page] every cell on 5 frames in a row: the motion sensor may be stuck')
+    b.feed(frameLine([0, 1]))
+    expect(b.view().sensorStuck).toBe(false)
   })
 
   it('keeps the whole session for a saved log, and the latest lines for the pane', () => {

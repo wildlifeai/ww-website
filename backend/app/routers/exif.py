@@ -16,7 +16,7 @@ an archived project are refused whole, ``409 PROJECT_ARCHIVED`` (#657).
 from typing import List, Optional
 
 import structlog
-from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
 from app.authz import assert_write, classify_deployment_access
@@ -32,6 +32,11 @@ logger = structlog.get_logger()
 router = APIRouter(prefix="/api/exif", tags=["exif"])
 
 
+async def _caller(request: Request, authorization: Optional[str] = Header(None)):
+    """The signed-in caller or None, resolved as a dependency so the rate limit counts per account."""
+    return await get_optional_user(request, authorization)
+
+
 @router.post("/parse")
 @limiter.limit("30/minute")
 async def parse_exif(
@@ -45,7 +50,7 @@ async def parse_exif(
     archive: bool = Form(False),
     run_ai: bool = Form(True),
     auto_create_deployment: bool = Form(False),
-    authorization: Optional[str] = Header(None),
+    user=Depends(_caller),
 ):
     """Parse EXIF metadata from one or more uploaded JPEG files.
 
@@ -70,8 +75,6 @@ async def parse_exif(
         Whether to run the AI pipeline + Wildlife Brain after upload (default ``True``).
         ``False`` uploads/archives only, no SpeciesNet/embedding.
     """
-    user = await get_optional_user(authorization)
-
     # ── 0. Per-request image cap (anti-abuse), counted before any key is read ──
     refusal = image_limit_refusal(len(files) + len(files_key), signed_in=bool(user))
     if refusal:

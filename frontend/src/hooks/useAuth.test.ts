@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getLocalPreview, registerLocalPreviews } from '../lib/localPreviewStore'
 
 // The auth listener useAuth.ts registers when it loads, and the calls the demo entry makes.
-const { auth, post, setSession } = vi.hoisted(() => ({
+const { auth, post, setSession, signOut } = vi.hoisted(() => ({
   auth: { listener: undefined as ((event: string) => void) | undefined },
   post: vi.fn(),
   setSession: vi.fn(),
+  signOut: vi.fn(),
 }))
 
 vi.mock('../lib/apiClient', () => ({ apiClient: { post } }))
@@ -13,6 +14,7 @@ vi.mock('../config/supabase', () => ({
   supabase: {
     auth: {
       setSession,
+      signOut,
       onAuthStateChange: (cb: (event: string) => void) => {
         auth.listener = cb
         return { data: { subscription: { unsubscribe: () => {} } } }
@@ -21,10 +23,16 @@ vi.mock('../config/supabase', () => ({
   },
 }))
 
-import { loginAsDemo } from './useAuth'
+import { loginAsDemo, signOutHere } from './useAuth'
 
 describe('sign-out', () => {
   afterEach(() => { vi.restoreAllMocks() })
+
+  it("ends this browser's session only, so other sessions of the account stay signed in", async () => {
+    signOut.mockResolvedValue({ error: null })
+    await signOutHere()
+    expect(signOut).toHaveBeenCalledWith({ scope: 'local' })
+  })
 
   it('revokes the upload previews (#558)', () => {
     const revoke = vi.spyOn(URL, 'revokeObjectURL')

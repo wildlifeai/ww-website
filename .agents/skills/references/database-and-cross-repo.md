@@ -15,10 +15,15 @@ The rule is in [AGENTS.md](../../../AGENTS.md#non-negotiables): every schema cha
    gets the change only at ww-backend's next promotion, and the website may release first. A
    read that names a new column goes through `withOptionalColumns` (`frontend/src/lib/optionalColumns.ts`):
    on a 42703 it reads again without the column, for the rest of the session, so the page shows
-   nothing new there instead of failing. A page that can do without a new function or table says
+   nothing new there instead of failing. Once the promotion has reached staging, name the column
+   outright and drop its key. A page that can do without a new function or table says
    its figures are not available yet on PGRST202 (no such function) or PGRST205 (no such table),
-   as `isUnavailable` in `frontend/src/lib/projectUsage.ts` does, and a backend insert can drop a
-   new nullable column on PGRST204, as `insert_run` in `backend/app/domain/gpu_usage.py` does.
+   as `isUnavailable` in `frontend/src/lib/projectUsage.ts` does; a backend call that passes a new
+   argument can leave out what it adds on PGRST202 or 42883, as `_protected_counts` in
+   `backend/app/domain/gbf_report.py` does; a backend read of a function whose answer gains keys
+   works each missing one out as before, as `build_report` there does with `EFFORT`; and a backend
+   insert can drop a new nullable column on PGRST204, as `insert_run` in
+   `backend/app/domain/gpu_usage.py` does.
    Anything else, such as a write the feature needs, waits for the promotion
 
 **No live database is changed by hand, from here or anywhere.** Dev and staging, which serves

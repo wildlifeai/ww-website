@@ -131,7 +131,7 @@ def _media(i, ts="2026-10-08T03:12:40"):
     return {
         "id": f"m{i:04d}",
         "deployment_id": DEP,
-        "file_path": f"gdrive://{i}",
+        "file_path": f"s3://ww-test-media/{i}",
         "file_name": f"{i}.jpg",
         "file_mediatype": "image/jpeg",
         "timestamp": ts,

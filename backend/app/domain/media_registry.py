@@ -3,23 +3,25 @@
 """Media Registry: rendition generation.
 
 Generation (thumbnails, previews, animal crops) writes the small derivatives through
-``services/storage.upload_rendition`` (S3 behind CloudFront on AWS, the public Supabase
-bucket on local stacks, #688) and records the URLs in the ``media_assets`` side table
-(1:1 with ``media``), keeping the mobile-synced ``media`` table lean. Originals stay in
-the archive, S3.
+``services/storage.upload_rendition`` (S3 behind CloudFront, #688) and records the URLs in
+the ``media_assets`` side table (1:1 with ``media``), keeping the mobile-synced ``media``
+table lean. Originals stay in the archive, S3.
 
-Layering: domain orchestration here; Pillow + Supabase Storage live in services.
+Layering: domain orchestration here; Pillow and storage live in services.
 No FastAPI imports.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import Awaitable, Callable, Optional
+from typing import TYPE_CHECKING, Awaitable, Callable, Optional
 
 import structlog
 
 from app.services.db_utils import row_of, rows_of
+
+if TYPE_CHECKING:
+    from app.domain.image_quality import QualityReport
 
 logger = structlog.get_logger()
 
@@ -68,23 +70,44 @@ async def _upsert_media_assets(patch: dict) -> None:
     await asyncio.to_thread(_do)
 
 
-async def prepare_media_assets(media_row: dict) -> dict:
+async def _original(media_row: dict) -> Optional[bytes]:
+    """The photo's original bytes, or None when its path does not resolve."""
+    from app.domain.media_resolver import MediaRef, resolve_media
+
+    resolved = await resolve_media(media_row.get("file_path", ""), size="full", media=MediaRef(media_row["id"], media_row["deployment_id"]))
+    return resolved[0] if resolved else None
+
+
+async def measure_quality(media_row: dict) -> Optional[QualityReport]:
+    """The photo's image quality from its original (#164), or None when the original does not resolve."""
+    from app.domain.image_quality import assess
+
+    data = await _original(media_row)
+    return None if data is None else await asyncio.to_thread(assess, data)
+
+
+async def prepare_media_assets(media_row: dict, reports: Optional[dict[str, QualityReport]] = None) -> dict:
     """Generate thumbnail + preview for one media row and upsert media_assets.
+
+    With ``reports``, the photo's image quality goes there too, keyed by media id, measured from
+    the original already in memory at the preview's size (#164). It is measured before the
+    renditions, so a frame that does not decode is recorded as ``corrupted``.
 
     Returns the patch written (empty dict if the original could not be resolved).
     """
-    from app.domain.media_resolver import MediaRef, resolve_media
+    from app.domain.image_quality import assess
     from app.services import image_processing as imgproc
     from app.services.storage import upload_rendition
 
     media_id = media_row["id"]
     deployment_id = media_row["deployment_id"]
 
-    resolved = await resolve_media(media_row.get("file_path", ""), size="full", media=MediaRef(media_id, deployment_id))
-    if not resolved:
+    data = await _original(media_row)
+    if data is None:
         logger.warning("media_prep_unresolvable", media_id=media_id)
         return {}
-    data, _content_type = resolved
+    if reports is not None:
+        reports[media_id] = await asyncio.to_thread(assess, data)
 
     def _renditions():
         width, height = imgproc.get_dimensions(data)
@@ -118,7 +141,9 @@ def is_permission_error(exc: BaseException) -> bool:
     return getattr(exc, "code", None) == "42501" or "42501" in str(exc) or "permission denied" in str(exc).lower()
 
 
-async def prepare_media_assets_with_retry(media_row: dict, attempts: int = _PREP_ATTEMPTS) -> dict:
+async def prepare_media_assets_with_retry(
+    media_row: dict, attempts: int = _PREP_ATTEMPTS, reports: Optional[dict[str, QualityReport]] = None
+) -> dict:
     """:func:`prepare_media_assets`, retried with a short backoff on transient errors.
 
     A permission error is raised at once: it is the same for every attempt and every
@@ -126,7 +151,7 @@ async def prepare_media_assets_with_retry(media_row: dict, attempts: int = _PREP
     """
     for attempt in range(1, attempts + 1):
         try:
-            return await prepare_media_assets(media_row)
+            return await prepare_media_assets(media_row, reports)
         except Exception as exc:
             if is_permission_error(exc) or attempt == attempts:
                 raise
@@ -277,13 +302,13 @@ async def generate_motion_roi_crops(
     *,
     skip_media_ids: Optional[set[str]] = None,
     burst_gap_seconds: float = 10.0,
-) -> int:
+) -> list[str]:
     """SpeciesNet-free fallback crop: localise the moving subject per burst via frame differencing.
 
     Groups ``media_rows`` (already timestamp-ordered) into bursts, computes a per-frame motion
     ROI (pure numpy + Pillow, no ML), and writes ``animal_crop_url`` for frames that don't already
     have a detection-based crop — so DINOv3 still receives an animal region when SpeciesNet is
-    unavailable. Returns the number of crops created.
+    unavailable. Returns the ids of the photos it cropped.
 
     Only image media participate; frames in ``skip_media_ids`` keep their place in the sequence
     (they still inform the differencing) but are never overwritten.
@@ -298,7 +323,7 @@ async def generate_motion_roi_crops(
     from app.services.storage import upload_rendition
 
     skip = skip_media_ids or set()
-    crops_created = 0
+    cropped: list[str] = []
 
     for burst in group_bursts(media_rows, burst_gap_seconds):
         if len(burst) < 2:
@@ -335,13 +360,13 @@ async def generate_motion_roi_crops(
                 crop = await asyncio.to_thread(imgproc.crop_bbox, data, norm, 0.0)
                 crop_url = await upload_rendition(f"crops/{deployment_id}/{m['id']}.jpg", crop)
                 await _upsert_media_assets({"media_id": m["id"], "animal_crop_url": crop_url})
-                crops_created += 1
+                cropped.append(m["id"])
             except Exception as exc:  # noqa: BLE001
                 logger.warning("motion_roi_crop_error", media_id=m.get("id"), error=str(exc))
 
-    if crops_created:
-        logger.info("motion_roi_fallback_crops", deployment_id=deployment_id, crops_created=crops_created)
-    return crops_created
+    if cropped:
+        logger.info("motion_roi_fallback_crops", deployment_id=deployment_id, crops_created=len(cropped))
+    return cropped
 
 
 async def backfill_thumbnails(

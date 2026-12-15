@@ -213,8 +213,9 @@ async def sync_inat(
     reports progress and, once completed, the counts. The job (``jobs/inat_sync.py``) polls the
     public iNat API for the quality grade and community taxon of this user's published
     observations and updates their inat_observations rows: the sync state (drives the thumbnail
-    badge) and the community taxon. It writes no observations row yet (#123). A scheduled job can
-    call the same domain function with no user filter to sync everyone.
+    badge) and the community taxon. A research-grade community ID also goes on each photo of the
+    observation as one ``source_type='inaturalist'`` row, shown apart and never a verdict (#123).
+    A scheduled job can call the same domain function with no user filter to sync everyone.
     """
     if not settings.FF_INAT_ENABLED:
         return feature_disabled(getattr(request.state, "request_id", None), INAT_OFF)

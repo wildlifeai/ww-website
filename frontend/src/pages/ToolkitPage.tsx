@@ -17,6 +17,7 @@ import { useWritableProjects } from '../hooks/useWritableProjects'
 import { useCamtrapExport } from '../hooks/useCamtrapExport'
 import { useFeatureEnabled } from '../hooks/useFeatureEnabled'
 import { CamtrapExportStatus } from '../components/data/CamtrapExportStatus'
+import { DemoDisabled } from '../components/common/DemoGuard'
 import { INaturalistPanel } from '../components/toolkit/INaturalistPanel'
 import { ToolCard } from '../components/toolkit/ToolCard'
 
@@ -77,17 +78,19 @@ export function ToolkitPage() {
                 </p>
               )}
               <CamtrapExportStatus state={camtrapExport} />
-              <button
-                id="download-camtrapdp-btn"
-                className="btn"
-                onClick={() => camtrapExport.start(selectedProjectIds)}
-                disabled={!canExport || camtrapExport.running}
-                style={{ opacity: !canExport ? 0.45 : 1, width: 'fit-content', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                title={!oneSelected ? 'Select exactly one project first' : undefined}
-              >
-                <Download size={15} aria-hidden="true" />
-                {camtrapExport.running ? 'Exporting…' : 'Download CamtrapDP'}
-              </button>
+              <DemoDisabled tip="Exporting is disabled in the demo">
+                <button
+                  id="download-camtrapdp-btn"
+                  className="btn"
+                  onClick={() => camtrapExport.start(selectedProjectIds)}
+                  disabled={!canExport || camtrapExport.running}
+                  style={{ opacity: !canExport ? 0.45 : 1, width: 'fit-content', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                  title={!oneSelected ? 'Select exactly one project first' : undefined}
+                >
+                  <Download size={15} aria-hidden="true" />
+                  {camtrapExport.running ? 'Exporting…' : 'Download CamtrapDP'}
+                </button>
+              </DemoDisabled>
             </div>
           </ToolCard>
         )}

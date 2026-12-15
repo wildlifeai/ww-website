@@ -69,7 +69,7 @@ def upload_job(monkeypatch):
     """An archive (S3_BUCKET), a confirmed user, and the enqueue step captured instead of run."""
     captured: dict = {}
 
-    async def user(_authorization):
+    async def user(_request, _authorization):
         return SimpleNamespace(id="user-1", email_confirmed_at="2026-01-01T00:00:00Z")
 
     async def enqueue(**kwargs):

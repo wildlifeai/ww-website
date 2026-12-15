@@ -365,6 +365,56 @@ async def test_rows_are_written_as_calls_answer_and_a_stopped_run_keeps_them(mon
     assert sorted(r["media_id"] for b in inserted for r in b) == sorted(f"m{i}" for i in range(GEMINI_WRITE_EVERY + 2))
 
 
+async def test_under_a_deadline_the_batch_variant_asks_single_and_ends_in_time(monkeypatch):
+    """#721: a Batch API job waits whatever the invocation has left, so under a Lambda deadline
+    the step asks one call a photo instead, and those stop before the deadline."""
+    from structlog.testing import capture_logs
+
+    from app.services import deadline
+
+    inserted = _enable_single(monkeypatch, 1)
+    monkeypatch.setattr(settings, "GEMINI_PRESENCE_RESERVE_SECONDS", 120)
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(deadline, "now", lambda: clock["now"])
+
+    def never(*args, **kw):
+        raise AssertionError("no Batch API job under a deadline")
+
+    def presence(images, variant, model, **kw):
+        assert variant == "single"
+        clock["now"] += 100  # each call takes 100 s
+        return _answer(images, model, variant)
+
+    monkeypatch.setattr(gp, "presence_batch", never)
+    monkeypatch.setattr(gp, "presence", presence)
+    media = [{"id": f"m{i}", "deployment_id": "dep1", "file_path": "x"} for i in range(5)]
+    # Calls may start until 1150, 120 s before the deadline: two of the five photos.
+    with capture_logs() as logs, deadline.use(1000.0 + 150 + 120):
+        result = await GeminiPresenceStep().run(media, "dep1", {"gemini_variant": "batch"})
+
+    assert clock["now"] <= 1000.0 + 150 + 120  # ended inside the invocation
+    assert sorted(r["media_id"] for b in inserted for r in b) == ["m0", "m1"]
+    assert result.counts["photos_unasked"] == 3
+    assert [e["variant"] for e in logs if e["event"] == "gemini_presence_batch_refused_under_deadline"] == ["single"]
+
+
+async def test_off_lambda_the_batch_variant_still_sends_one_batch_job(monkeypatch):
+    """With no deadline (locally, an eval) ``batch`` is still one Batch API job."""
+    inserted = _enable_single(monkeypatch, 1)
+    sent: list[int] = []
+
+    def batch(groups, variant, model, **kw):
+        sent.append(len(groups))
+        return [_answer(g, model, variant) for g in groups]
+
+    monkeypatch.setattr(gp, "presence_batch", batch)
+    media = [{"id": f"m{i}", "deployment_id": "dep1", "file_path": "x"} for i in range(3)]
+    result = await GeminiPresenceStep().run(media, "dep1", {"gemini_variant": "batch"})
+
+    assert sent == [3] and result.observations_created == 3 and result.counts["photos_unasked"] == 0
+    assert len([r for b in inserted for r in b]) == 3
+
+
 # ── Wiring ───────────────────────────────────────────────────────────
 
 

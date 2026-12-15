@@ -66,7 +66,7 @@ living docs in `resources/` and `onboarding/` win over any spec here.
 | [exif-telemetry-firmware-spec](development%20reports/exif-telemetry-firmware-spec.md) | firmware | Add temperature/battery to EXIF via UserComment (smallest change) |
 | [ww-backend-schema-handoff](development%20reports/ww-backend-schema-handoff.md) | ww-backend | Items for the schema/seed owners: the `qdrant_collection` rename (done 26 Nov), the seed's stale admin name, live GRANT/RLS parity, and the schema the storage-quota spec waits on |
 | [storage-quota-spec](development%20reports/storage-quota-spec.md) | ww-backend + website | Per-org storage quota: `organisation_usage` schema + trigger + enforcement hook |
-| [inaturalist-integration](development%20reports/inaturalist-integration.md) | website | iNaturalist publish + community-ID sync; the sync updates the badge only and writes no identifications (§6, 25 Oct 2026) |
+| [inaturalist-integration](development%20reports/inaturalist-integration.md) | website | iNaturalist publish + community-ID sync; the sync updates the badge and writes a research-grade ID on each photo as its own row, never a verdict (§6, 6 Dec 2026) |
 
 ## Archive — `development reports/_archive/` (frozen history)
 

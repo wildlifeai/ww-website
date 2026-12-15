@@ -39,7 +39,7 @@ def _seed(svc, run: str, n: int) -> SimpleNamespace:
         .execute()
         .data[0]["id"]
     )
-    media = svc.table("media").insert({"deployment_id": deployment, "file_path": f"gdrive://{run}-{n}"}).execute().data[0]["id"]
+    media = svc.table("media").insert({"deployment_id": deployment, "file_path": f"s3://ww-test-media/{run}-{n}"}).execute().data[0]["id"]
     observation = (
         svc.table("observations")
         .insert(

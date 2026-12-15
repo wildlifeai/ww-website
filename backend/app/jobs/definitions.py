@@ -15,8 +15,9 @@ from typing import Any
 
 import structlog
 
+from app.jobs.gemini_followup import gemini_followup_job
+from app.jobs.gps_rewrite import rewrite_gps_job
 from app.jobs.inat_sync import sync_inat_job
-from app.jobs.rendition_move import move_renditions_job
 from app.jobs.store import (
     batch_wait_phrase,
     create_job,
@@ -261,11 +262,16 @@ async def train_species_brain_job(job_id: str, user_id: str, model_id: str | Non
             path = f"temp/training/{job_id}/{label_slug(req.model_name)}-dataset.zip"
             if not await upload_to_storage("firmware", path, zip_bytes, "application/zip"):
                 raise TrainingError("Could not store the dataset ZIP")
+            # The page downloads from result_url, so a bare storage path would be a dead link:
+            # without a signed URL the job fails and says so, as the SD card package does.
             try:
                 signed = client.storage.from_("firmware").create_signed_url(path, expires_in=3600)
-                result_url = signed.get("signedURL", "") or path
-            except Exception:
-                result_url = path
+                result_url = (signed or {}).get("signedURL", "")
+            except Exception as exc:
+                logger.warning("training_dataset_link_not_signed", job_id=job_id, error=str(exc))
+                result_url = ""
+            if not result_url:
+                raise TrainingError("The dataset ZIP was built, but no download link could be made. Run the export again.")
             await update_job(
                 job_id,
                 status=JobStatus.COMPLETED,
@@ -433,23 +439,33 @@ async def generate_manifest_job(job_id: str, params: dict):
         uploaded = await upload_to_storage("firmware", result_path, manifest_bytes, "application/zip")
 
         if uploaded:
+            # The page downloads from result_url, so a bare storage path would be a dead link:
+            # without a signed URL the job fails and says so.
             client = create_service_client()
             try:
                 signed = client.storage.from_("firmware").create_signed_url(
                     result_path,
                     expires_in=900,  # 15 minutes
                 )
-                result_url = signed.get("signedURL", "")
-            except Exception:
-                result_url = result_path
+                result_url = (signed or {}).get("signedURL", "")
+            except Exception as exc:
+                logger.warning("manifest_link_not_signed", job_id=job_id, error=str(exc))
+                result_url = ""
 
-            await update_job(
-                job_id,
-                status=JobStatus.COMPLETED,
-                progress=1.0,
-                result_url=result_url,
-                message="✅ Setup_Package.zip ready for download",
-            )
+            if result_url:
+                await update_job(
+                    job_id,
+                    status=JobStatus.COMPLETED,
+                    progress=1.0,
+                    result_url=result_url,
+                    message="✅ Setup_Package.zip ready for download",
+                )
+            else:
+                await update_job(
+                    job_id,
+                    status=JobStatus.FAILED,
+                    error="Setup_Package.zip was built, but no download link could be made. Generate it again.",
+                )
         else:
             await update_job(
                 job_id,
@@ -720,6 +736,7 @@ async def auto_annotate_deployments(
     """
     from app.domain.pipeline import run_pipeline
     from app.jobs.pipeline_run import AnnotateRun
+    from app.schemas.pipeline import PipelineStepType
 
     run = AnnotateRun.of(pipeline)
     steps = run.steps
@@ -801,6 +818,12 @@ async def auto_annotate_deployments(
                     **run.run_kwargs(),
                 )
                 await emit_detection_notifications(dep_id)
+                # A species for the photos only Gemini's box or the motion ROI localised, which
+                # no classifier step saw (#165); on AWS the embed job's finalise does this.
+                if PipelineStepType.BIOCLIP in steps:
+                    from app.domain.crop_recovery import recover_species
+
+                    await recover_species(dep_id)
                 # Chain DINOv3 embedding + clustering so "Group by Cluster" has data
                 # without a manual per-deployment trigger. Needs the animal crops the
                 # pipeline just wrote (ANIMAL_CROP step). Best-effort + gated.
@@ -1048,14 +1071,19 @@ async def reprocess_all_job(job_id: str, model_name: str | None = None):
 
 
 async def embed_deployments_job(job_id: str, deployment_ids: list[str], model_name: str | None = None):
-    """Embed and cluster several deployments' crops: the clustering that follows an annotate batch."""
+    """Embed and cluster several deployments' crops: the clustering that follows an annotate batch.
+
+    First, a species for each deployment's photos only Gemini's box or the motion ROI localised
+    (#165): on AWS from the labels the embed lease computed for them, best-effort."""
     logger.info("job_start", job_type="embed_deployments", job_id=job_id, deployments=len(deployment_ids))
     await update_job(job_id, status=JobStatus.PROCESSING, progress=0.05, message="Starting embedding…")
     try:
+        from app.domain.crop_recovery import recover_species
         from app.domain.wildlife_brain import embed_and_cluster_deployment
 
         images = clusters = 0
         for n, deployment_id in enumerate(deployment_ids):
+            await recover_species(deployment_id)
             result = await embed_and_cluster_deployment(deployment_id, model_name=model_name)
             images += int(result.get("image_count") or 0)
             clusters += int(result.get("clusters") or 0)
@@ -1187,5 +1215,6 @@ JOBS = [
     label_checks_job,
     nightly_label_checks_job,
     grouping_fill_in_job,
-    move_renditions_job,
+    rewrite_gps_job,
+    gemini_followup_job,
 ]

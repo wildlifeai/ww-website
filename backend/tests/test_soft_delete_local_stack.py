@@ -98,7 +98,7 @@ def stack(monkeypatch):
             for i, media_deleted in enumerate((None, None, EARLIER)):
                 media = (
                     svc.table("media")
-                    .insert({"deployment_id": dep, "file_path": f"gdrive://sd-{run}-{name}-{i}", "deleted_at": media_deleted or deleted_at})
+                    .insert({"deployment_id": dep, "file_path": f"s3://ww-test-media/sd-{run}-{name}-{i}", "deleted_at": media_deleted or deleted_at})
                     .execute()
                     .data[0]["id"]
                 )

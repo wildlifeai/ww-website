@@ -65,18 +65,9 @@ async def test_ssrf_guard_refuses_a_port_out_of_range():
     assert await _is_safe_public_url("http://8.8.8.8:99999/image.jpg") is False
 
 
-# ── Our own Supabase Storage on a private address (issue 434) ─────────────────
+# ── Private addresses, the local stack's Storage included ─────────────────
 
 LOCAL_SUPABASE = "http://127.0.0.1:54321"
-CROP = f"{LOCAL_SUPABASE}/storage/v1/object/public/media-renditions/crops/d1/m1/o1.jpg"
-
-
-@pytest.fixture
-def local_supabase(monkeypatch):
-    """SUPABASE_URL as on a local stack: loopback, which the public-address guard refuses."""
-    from app.config import settings
-
-    monkeypatch.setattr(settings, "SUPABASE_URL", LOCAL_SUPABASE)
 
 
 @pytest.fixture
@@ -100,96 +91,36 @@ def fetched(monkeypatch):
 @pytest.mark.parametrize(
     "url",
     [
-        CROP,
-        f"{LOCAL_SUPABASE}/storage/v1/object/public/media-renditions/thumbs/m1.jpg",
-        f"{LOCAL_SUPABASE}/storage/v1/object/sign/media-renditions/crops/d1/m1/o1.jpg?token=abc",
-        f"{LOCAL_SUPABASE}/storage/v1/object/public/media-renditions/crops/d1/m1/o1%20copy.jpg",
-    ],
-)
-async def test_own_storage_object_is_fetched(local_supabase, fetched, url):
-    from app.domain.media_resolver import _is_own_storage_url, resolve_media
-
-    assert await _is_safe_public_url(url) is False  # what blocked it before
-    assert _is_own_storage_url(url) is True
-    assert await resolve_media(url) == (b"\xff\xd8jpeg", "image/jpeg")
-    assert len(fetched) == 1
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        # The rest of that host's API
+        # A local stack's Supabase, Storage or not: renditions are on the CDN (ww-backend#428)
+        f"{LOCAL_SUPABASE}/storage/v1/object/public/renditions/crops/d1/m1/o1.jpg",
         f"{LOCAL_SUPABASE}/rest/v1/media?select=*",
-        f"{LOCAL_SUPABASE}/auth/v1/admin/users",
-        f"{LOCAL_SUPABASE}/storage/v1/bucket",
-        f"{LOCAL_SUPABASE}/storage/v1/objects/x.jpg",
-        f"{LOCAL_SUPABASE}/storage/v1/object",
-        f"{LOCAL_SUPABASE}/",
-        # Another port, another scheme
-        "http://127.0.0.1:54322/storage/v1/object/public/media-renditions/x.jpg",
-        "http://127.0.0.1/storage/v1/object/public/media-renditions/x.jpg",
-        "https://127.0.0.1:54321/storage/v1/object/public/media-renditions/x.jpg",
-        "ftp://127.0.0.1:54321/storage/v1/object/public/media-renditions/x.jpg",
-        # Another private host, or the same machine by another name
-        "http://10.0.0.5:54321/storage/v1/object/public/media-renditions/x.jpg",
-        "http://192.168.1.20:54321/storage/v1/object/public/media-renditions/x.jpg",
-        "http://localhost:54321/storage/v1/object/public/media-renditions/x.jpg",
+        "http://localhost:54321/storage/v1/object/public/x.jpg",
+        # Another private host
+        "http://10.0.0.5:54321/storage/v1/object/public/x.jpg",
+        "http://192.168.1.20/x.jpg",
         # Cloud metadata
         "http://169.254.169.254/latest/meta-data/",
-        "http://169.254.169.254:54321/storage/v1/object/public/x.jpg",
-        # Path tricks out of /storage/v1/object/
-        f"{LOCAL_SUPABASE}/storage/v1/object/../../rest/v1/media",
-        f"{LOCAL_SUPABASE}/storage/v1/object/public/../../../rest/v1/media",
-        f"{LOCAL_SUPABASE}/storage/v1/object/./../../auth/v1/admin/users",
-        f"{LOCAL_SUPABASE}/storage/v1/object/%2e%2e/%2E%2E/rest/v1/media",
-        f"{LOCAL_SUPABASE}/storage/v1/object/.%2e/.%2e/rest/v1/media",
-        f"{LOCAL_SUPABASE}/storage/v1/object/%252e%252e/%252e%252e/rest/v1/media",
-        f"{LOCAL_SUPABASE}/storage/v1/object/..%2f..%2frest/v1/media",
-        f"{LOCAL_SUPABASE}/storage/v1/object/..%5c..%5crest/v1/media",
-        f"{LOCAL_SUPABASE}/storage/v1/object/..\\..\\rest/v1/media",
-        f"{LOCAL_SUPABASE}/storage/v1/object/..;/..;/rest/v1/media",
         # User info, or a parser confused about which host it names
-        "http://user:pass@127.0.0.1:54321/storage/v1/object/public/media-renditions/x.jpg",
-        "http://127.0.0.1:54321@169.254.169.254/storage/v1/object/public/x.jpg",
-        "http://169.254.169.254\\@127.0.0.1:54321/storage/v1/object/public/x.jpg",
-        "http://169.254.169.254#@127.0.0.1:54321/storage/v1/object/public/x.jpg",
-        # Unparseable
-        "http://127.0.0.1:99999/storage/v1/object/public/x.jpg",
-        "http://[::1/storage/v1/object/public/x.jpg",
+        "http://127.0.0.1:54321@169.254.169.254/x.jpg",
+        "http://169.254.169.254#@8.8.8.8/x.jpg",
+        # Another scheme, or unparseable
+        "ftp://8.8.8.8/x.jpg",
+        "http://127.0.0.1:99999/x.jpg",
+        "http://[::1/x.jpg",
     ],
 )
-async def test_own_storage_exception_covers_nothing_else(local_supabase, fetched, url):
+async def test_private_addresses_are_not_fetched(monkeypatch, fetched, url):
     from structlog.testing import capture_logs
 
-    from app.domain.media_resolver import _is_own_storage_url, resolve_media
+    from app.config import settings
+    from app.domain.media_resolver import resolve_media
 
-    assert _is_own_storage_url(url) is False
+    monkeypatch.setattr(settings, "SUPABASE_URL", LOCAL_SUPABASE)
     with capture_logs() as logs:
         assert await resolve_media(url) is None
     assert fetched == []
     if url.startswith("http"):
         assert any(e["event"] == "media_resolve_url_blocked" for e in logs)
-
-
-async def test_own_storage_needs_supabase_url(monkeypatch, fetched):
-    from app.config import settings
-    from app.domain.media_resolver import _is_own_storage_url, resolve_media
-
-    monkeypatch.setattr(settings, "SUPABASE_URL", "")
-    assert _is_own_storage_url(CROP) is False
-    assert await resolve_media(CROP) is None
-    assert fetched == []
-
-
-def test_own_storage_on_hosted_supabase_fills_in_the_default_port(monkeypatch):
-    from app.config import settings
-    from app.domain.media_resolver import _is_own_storage_url
-
-    monkeypatch.setattr(settings, "SUPABASE_URL", "https://abc.supabase.co/")
-    assert _is_own_storage_url("https://abc.supabase.co:443/storage/v1/object/public/media-renditions/x.jpg") is True
-    assert _is_own_storage_url("https://ABC.supabase.co/storage/v1/object/public/media-renditions/x.jpg") is True
-    assert _is_own_storage_url("https://abc.supabase.co.evil.example/storage/v1/object/public/x.jpg") is False
-    assert _is_own_storage_url("https://evil.example/storage/v1/object/public/x.jpg") is False
 
 
 # ── Object-level authorization decision (pure) ────────────────────────────────

@@ -143,7 +143,7 @@ def _media(mid, ts, path=None, exif=None):
     return {
         "id": mid,
         "deployment_id": DEP,
-        "file_path": path or f"gdrive://MEDIA/A/{mid}.jpg",
+        "file_path": path or f"s3://ww-test-media/MEDIA/A/{mid}.jpg",
         "file_name": f"{mid}.jpg",
         "timestamp": ts,
         "exif_metadata": exif,

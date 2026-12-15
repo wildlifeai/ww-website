@@ -72,7 +72,7 @@ frames from the SD card, one burst per trigger
 | L3 | `domain/motion_roi.py::compute_motion_roi_per_frame`; `domain/active_learning.py::combine_al_score` | No model calls |
 | L4 | `domain/pipeline.py::GeminiPresenceStep`*, `EvidenceFusionStep`* | Only the consensus row carries the verdict |
 | L5 | `domain/pipeline.py::BioCLIPStep` | Species classifiers never decide presence |
-| L6 | `domain/active_learning.py::get_review_queue`, `qa_report`; `scripts/label_presence.py`*, `scripts/eval_presence.py`* | Only a human closes a case |
+| L6 | `domain/active_learning.py::get_review_queue`, `qa_report`; `scripts/label_presence.py`*, `scripts/eval_presence.py`*, `scripts/eval_quality.py` | Only a human closes a case |
 
 ## 3. The fourteen points
 
@@ -82,14 +82,14 @@ frames from the SD card, one burst per trigger
 | 2 | Burst as the unit | L1, L3 | `domain/media_registry.py::group_bursts`, `scripts/label_presence.py::group_bursts`*, `domain/events.py::_cluster_temporal` (30 min ecological event, unchanged) | Item 2; P7 |
 | 3 | Never overwrite a model's verdict | L4 | `domain/pipeline.py::delete_superseded_ai_observations` honours it; `BioCLIPStep._refine_crops_per_detection` breaks it | Item 3; P5 |
 | 4 | Presence, localise, species, confidence, human as separate stages | L2, L4 to L6 | `build_speciesnet_observations` decides blank from the detector only; `build_edge_observations` records nothing below threshold | Item 2 records `edge_presence = 0`; P6 |
-| 5 | Localisation recovery | L4 | `domain/media_registry.py::generate_motion_roi_crops` (`FF_MOTION_ROI_FALLBACK_ENABLED`, off) | Issue 6 |
-| 6 | Image-quality class before presence | L1 | no | Issue 5 |
+| 5 | Localisation recovery | L4 | `domain/crop_recovery.py` ([#165](https://github.com/wildlifeai/ww-website/issues/165)): the animal-crop step records `crop_method` (section 8); a consensus-animal photo cropped from Gemini's box or the motion ROI (`generate_motion_roi_crops`, `FF_MOTION_ROI_FALLBACK_ENABLED`, off) gets BioCLIP's species row, on AWS from the embed lease ([contracts](../2026-10_aws-reannz-migration/README.md#contracts)). Needs `FF_BIOCLIP_ENABLED` and evidence fusion. No DINO attention crop | Issue 6 |
+| 6 | Image-quality class before presence | L1 | `domain/image_quality.py::assess` gives a `quality_class` from pixels and EXIF, and `scripts/eval_quality.py` scores it against human labels. Media preparation writes it and `quality_sharpness` (section 8) with `FF_IMAGE_QUALITY_ENABLED`, off until the cuts meet the bar. No separate camera shift flag: preparation sees about 10 photos at a time, never a whole burst, and fusion's `motion_frac` above 0.6 is the flag ([#164](https://github.com/wildlifeai/ww-website/issues/164)) | Issue 5 |
 | 7 | VLM confidence is not a probability | L4 | `services/gemini_presence.py`* prompt v1 | Item 1 (prompt v2) |
 | 8 | Close the human-review loop | L6 | `domain/active_learning.py::get_review_queue`, `qa_report` | Issue 8 |
 | 9 | Stratified benchmark | L6 | `scripts/eval_presence.py::metrics_by_stratum` (section 10) | Item 1; issue 4 |
 | 10 | System cost budget | L6 | `services/gemini_pricing.py`*, `PipelineStepResult.cost_usd`* | Section 11; P8 |
 | 11 | Escalation budget per deployment | L4 | no | Issue 9 |
-| 12 | Model disagreement matrix | L6 | `domain/active_learning.py::compute_qa_metrics` (one AI label vs one human label) | Issue 7 |
+| 12 | Model disagreement matrix | L6 | `domain/disagreement.py` (matrix, recall, weight fit), `scripts/disagreement_matrix.py` (section 14) | Issue 7 |
 | 13 | Learned false-negative-risk classifier | L6, L4 | no | Issue 10 |
 | 14 | No vote, no Gemini replacing SpeciesNet yet | all | n/a | Section 17 |
 
@@ -114,6 +114,7 @@ Settings (in `/ww/<env>/` on AWS; on the Azure rollback, on the ARQ worker, not 
 |---|---|---|
 | `FF_GEMINI_PRESENCE_ENABLED` | false | Gemini step before SpeciesNet |
 | `FF_EVIDENCE_FUSION_ENABLED` | false | Fusion step, consensus rows, `media_evidence` writes |
+| `FF_IMAGE_QUALITY_ENABLED` | false | `quality_class` and `quality_sharpness` from media preparation (point 6) |
 | `EVIDENCE_FUSION_THRESHOLD` | 0.5 | Consensus animal at or above |
 | `BURST_GAP_SECONDS` | 10 | Gap when the sequence tag is absent; replaces `MOTION_ROI_BURST_GAP_SECONDS` (P7) |
 
@@ -267,7 +268,7 @@ RLS mirroring observations
 | Values | `value` for numbers, `value_text` for identities and labels; at least one set |
 | `run_id` | Not a foreign key, because the `annotation_runs` row is best-effort |
 | Access | Website writes with the service role; `authenticated` reads under the `observations` deployment-to-project scope |
-| Signal names | Enumerated in `domain/burst_evidence.py`*, not a CHECK, so a new signal is a code change, not a migration |
+| Signal names | Enumerated in `services/media_evidence.py::SIGNALS` and `SOURCES`, not a CHECK, so a new signal or source is a code change, not a migration |
 | Table missing | `services/media_evidence.py::write_signals`* logs `media_evidence_write_skipped` and returns 0; the consensus row and its audit line are still written |
 
 | Signal | `value` | `value_text` | `source` (`source_version`) |
@@ -288,6 +289,9 @@ RLS mirroring observations
 | `evidence_score` | 0 to 1 | | `fusion` (`evidence_fusion_v1`) |
 | `evidence_threshold` | 0.50 | | `fusion` |
 | `evidence_weights_version` | | `v1` | `fusion` |
+| `crop_method` | | `detector`, `vlm_bbox` or `motion_roi`: how the photo's animal was localised, the first of SpeciesNet's box, Gemini's box, the motion ROI | `crop` (`animal-crop-v1`) |
+| `quality_class` | | `good`, `corrupted`, `dark`, `overexposed`, `underexposed`, `ir_low_contrast` or `motion_blur` (`domain/image_quality.py::assess`) | `quality` (`quality_v1`) |
+| `quality_sharpness` | Laplacian variance at the preview's size; none when the frame does not decode | | `quality` |
 
 ## 9. Gemini prompt v2: structured evidence
 
@@ -339,12 +343,12 @@ Recall per stratum with `n` and a 95% Wilson interval; no stratum reported as a 
 
 | Stratum | Derivation | How |
 |---|---|---|
-| day / night IR | automatic | EXIF `flash_fired` (tag 0x9209 bit 0, or MakerNote field 8: visible 1, IR 2), else the WW500 exposure, else the greyscale ratio (`scripts/eval_presence.py::light_of`, [#302](https://github.com/wildlifeai/ww-website/issues/302)) |
+| day / night IR | automatic | EXIF `flash_fired` (tag 0x9209 bit 0, or MakerNote field 8: visible 1, IR 2), else the WW500 exposure, else the greyscale ratio (`domain/image_quality.py::light_of`, [#302](https://github.com/wildlifeai/ww-website/issues/302)) |
 | deployment | automatic | `media.deployment_id`; in file-based tools the EXIF deployment id it is matched from, first 8 characters, plus the export folder |
 | burst length | automatic | `burst_len` |
 | size | automatic with a box | box area over frame area, SpeciesNet box else Gemini box, in prompt v2's four sizes (tiny under 2%, small to 10%, medium to 30%, large above) so box, model and human share one vocabulary; else `gemini_size` |
 | border | automatic with a box | box within 2% of a frame edge; else `animal_location` in (`edge`, `corner`) |
-| motion blur | automatic proxy, human confirms | `laplacian_variance_sharpness` below a per-camera cut set from the labelled frames (not built; the human `motion_blur` condition stands in) |
+| motion blur | automatic proxy, human confirms | `domain/image_quality.py::laplacian_sharpness` below a cut set from labelled frames. The cut is provisional: JPEG compression alone lowers the measure (the same WW500 scene reads about 25 as a JPEG and 68 as a BMP), and the labelled set has no human `motion_blur` labels yet, so `eval_presence.py` still leaves this stratum out |
 | close / distant | human | `distance` column |
 | camouflaged, partial | human | `visibility` column |
 | rain, vegetation, fog, obstruction | human | `conditions` column; the quality stage (issue 5) automates these later |
@@ -416,8 +420,18 @@ Target wiring once the score is calibrated; not production now.
 
 ## 14. Disagreement matrix
 
-Proposed to ww-backend as a view; `domain/disagreement.py` computes the same in Python
-meanwhile. Edge comes from `media_evidence` because edge rows exist only for positives.
+`domain/disagreement.py` computes it in Python from `observations` and `media_evidence`, and
+`backend/scripts/disagreement_matrix.py` writes it for chosen deployments (usage in its header).
+The view below would let SQL read the same verdicts; it is an option for ww-backend, not filed.
+
+How each verdict is read, where the Python differs from a plain non-blank test:
+
+- **Edge** comes from `media_evidence` because edge rows exist only for positives. Without the
+  signal, a camera animal row still counts as 1 (`human` and `vehicle` rows do not, #135).
+- **Motion** is 1 from 0.02 to 0.6. Above that the whole frame changed, and the fusion reads it as
+  no motion (section 6.1).
+- **Human** is the verdict the photo's card shows (`public_api.photo_verdict`), when a person
+  reviewed the photo. An iNaturalist identification is never one.
 
 ```sql
 -- One verdict per source per media: 1 = animal, 0 = blank, NULL = no verdict.
@@ -432,7 +446,7 @@ select
             and o.source_model_version like 'gemini%'
            then (o.observation_type <> 'blank')::int end)                       as gemini,
   max(case when e.signal = 'edge_presence'    then e.value::int end)            as edge,
-  max(case when e.signal = 'motion_frac'      then (e.value >= 0.02)::int end)  as motion,
+  max(case when e.signal = 'motion_frac'      then (e.value between 0.02 and 0.6)::int end) as motion,
   max(case when o.source_type = 'consensus'
            then (o.observation_type <> 'blank')::int end)                       as consensus,
   max(case when o.source_type = 'human'
@@ -457,10 +471,15 @@ order by frames desc;
 
 | Metric | From the matrix |
 |---|---|
+| Per combination | frames, reviewed, called animal by a person, that share, and the share where the person agreed with the consensus |
 | Per-model recall | `human = 1` rows split by each model's column |
 | Combined recall | `human = 1` rows, `consensus` column |
-| Suspicious-only recall | the same, restricted to `0.25 <= evidence_score < 0.50` |
-| v2 weights | fitted to the counts of each pattern with `human` not NULL |
+| Suspicious-band recall | of the `human = 1` rows the consensus called blank, the share with `0.25 <= evidence_score < 0.50` |
+| v2 weights | least squares of the score against the person's verdict over the reviewed photos, each weight in [0, 1]; a signal that says animal on under 30 reviewed photos keeps its v1 weight (section 16's guard), and so does `near_threshold`, which is not a verdict |
+
+State on 2026-12-06: built and tested on fixed rows, not yet run on a reviewed deployment. That
+deployment's matrix and the v2 weights fitted to it go here when it is, and then the weights go
+into `burst_evidence.py` as `v2` (#166).
 
 ## 15. False-negative dataset
 
@@ -468,7 +487,7 @@ Every frame where a presence model said blank and a human said animal; append-on
 a benchmark run cites its snapshot.
 
 ```text
-fn-dataset/                              (Supabase Storage bucket, private)
+fn-dataset/                              (a prefix in the environment's S3 bucket)
   index.csv
   <deployment_id>/<media_id>.jpg         (the full frame, never a crop)
   snapshots/<YYYY-MM-DD>/index.csv       (frozen copies used by a benchmark run)
@@ -494,6 +513,20 @@ join observations o_human
 where o_model.source_type = 'ai' and o_model.observation_type = 'blank'
   and o_model.deleted_at is null;
 ```
+
+**Status (6 Dec 2026, [#167](https://github.com/wildlifeai/ww-website/issues/167)).**
+`backend/scripts/export_fn_dataset.py` appends the misses of the projects or deployments it is
+given to `index.csv` in a folder (`--out`), with the columns above and each photo's
+`file_path`, `preview_url` and `animal_crop_url`, and `--snapshot` freezes a dated copy. How a
+miss and its stages are worked out is in `backend/app/domain/fn_dataset.py`. A miss is read from
+the database when the export runs, not recorded when a person changes the label, so a label from
+the viewer, the grid or the Wildlife Brain counts alike. A person fills in `taxonomy` and `notes`
+in the index, which only gains rows, so the next export keeps them. `strata` carries what the
+database gives without the image: `burst_len`, and Gemini's `size`. The folder lives under the
+`fn-dataset/` prefix of the environment's S3 bucket (decided 6 Dec 2026, no ww-backend change;
+the buckets are in [cloud infrastructure](../../resources/cloud-infrastructure.md)). The script
+writes a local folder: sync the prefix down first (`aws s3 sync s3://<bucket>/fn-dataset/ <out>`),
+so a person's columns carry over, export, then sync it back up. Not built: the full frames.
 
 ## 16. Learned cascade
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  fetchMediaInOrder, isLabelCard, labelCards, MAX_LABEL_CARDS, MEDIA_SELECT, pageStats, pendingMediaRecord, selectableInOrder,
+  asMediaRecords, fetchMediaInOrder, isLabelCard, labelCards, MAX_LABEL_CARDS, MEDIA_SELECT, pageStats, pendingMediaRecord, selectableInOrder,
   type MediaRecord, type ObservationRecord,
 } from './gridMedia'
 
@@ -46,6 +46,26 @@ function fakeDb(rows: MediaRecord[], error: string | null = null) {
   }
   return { db: db as unknown as SupabaseClient, requests, selects }
 }
+
+describe('asMediaRecords', () => {
+  it("moves a photo's iNaturalist community ID off its rows, so nothing reads it as a label (#123)", () => {
+    const ai = obs({ id: 'ai', scientific_name: 'Rattus rattus', source_type: 'ai' })
+    const inat = obs({ id: 'inat', scientific_name: 'Mus musculus', source_type: 'inaturalist', classification_method: null })
+    const plain = photo('b', { observations: [ai] })
+    const [withInat, without] = asMediaRecords([photo('a', { observations: [inat, ai] }), plain])
+    expect(withInat.observations).toEqual([ai])
+    expect(withInat.inat_identification).toEqual(inat)
+    expect(without).toBe(plain)
+    expect(asMediaRecords(null)).toEqual([])
+  })
+
+  it('is how the grid reads photos by id', async () => {
+    const inat = obs({ id: 'inat', source_type: 'inaturalist' })
+    const { db } = fakeDb([photo('a', { observations: [inat] })])
+    const [a] = await fetchMediaInOrder(db, ['a'])
+    expect([a.observations, a.inat_identification]).toEqual([[], inat])
+  })
+})
 
 describe('fetchMediaInOrder', () => {
   it('returns the photos in the order asked, dropping ones that are gone', async () => {

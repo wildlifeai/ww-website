@@ -8,18 +8,25 @@ All request-scoped dependencies live here so routers stay thin.
 import asyncio
 from typing import Optional
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 
 from app.services import supabase_client
 from app.services.cache import cached
 
 
-async def get_current_user(authorization: str = Header(...)):
+def _note_verified_user(request: Optional[Request], user) -> None:
+    """Record the verified caller on the request, so the rate limiter counts per account."""
+    if request is not None and getattr(user, "id", None):
+        request.state.verified_user_id = str(user.id)
+
+
+async def get_current_user(request: Request, authorization: str = Header(...)):
     """Validate Supabase JWT from the Authorization header.
 
     Runs auth.get_user() in a thread so the synchronous Supabase HTTP call
     does not block the asyncio event loop under concurrent requests.
-    Returns the authenticated user object, or raises 401.
+    Returns the authenticated user object, or raises 401. The verified user's id goes on
+    ``request.state`` for the rate limiter (``middleware/rate_limit.py``).
     """
     if not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Invalid auth header")
@@ -37,6 +44,7 @@ async def get_current_user(authorization: str = Header(...)):
     if not user_response or not user_response.user:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
+    _note_verified_user(request, user_response.user)
     return user_response.user
 
 
@@ -98,6 +106,7 @@ async def require_not_demo(user=Depends(get_current_user)):
 
 
 async def get_optional_user(
+    request: Request,
     authorization: Optional[str] = Header(None),
 ):
     """Like get_current_user but returns None for unauthenticated requests."""
@@ -112,6 +121,7 @@ async def get_optional_user(
         # event loop, consistent with get_current_user above.
         user_response = await asyncio.to_thread(client.auth.get_user, token)
         if user_response and user_response.user:
+            _note_verified_user(request, user_response.user)
             return user_response.user
     except Exception:
         pass

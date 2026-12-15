@@ -9,7 +9,6 @@ import {
   isLorawanTestRow,
   isRunMedia,
   parseRunStart,
-  renditionPaths,
 } from './cleanup.mjs'
 
 const DEV = `https://${DEV_PROJECT_REF}.supabase.co`
@@ -89,8 +88,4 @@ test('media rows: created this run in a fixture deployment, whatever the origina
   assert.equal(isRunMedia({ ...row, deployment_id: 'e0000000-0000-0000-0000-000000000010' }, opts), false)
   assert.equal(isRunMedia({ ...row, deployment_id: null }, opts), false)
   assert.equal(isRunMedia(row, { ...opts, prefixes: [] }), false)
-})
-
-test('rendition paths follow the media registry layout', () => {
-  assert.deepEqual(renditionPaths({ id: 'm1', deployment_id: 'd1' }), ['thumbnails/d1/m1.jpg', 'previews/d1/m1.jpg', 'crops/d1/m1.jpg'])
 })

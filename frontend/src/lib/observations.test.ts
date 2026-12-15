@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupByBox, isHumanRow, observationLabel, opinionSource, photoVerdict } from './observations'
+import { groupByBox, isHumanRow, isInatRow, observationLabel, opinionSource, photoVerdict } from './observations'
 
 const box = (id: string, x: number | null, y = 0.2, w = 0.3, h = 0.4) => ({ id, bbox_x: x, bbox_y: y, bbox_w: w, bbox_h: h })
 
@@ -63,6 +63,15 @@ describe('photoVerdict', () => {
     expect(photoVerdict([confirmed, reviewedRat])).toEqual({ labelObs: reviewedRat, isEmpty: false })
   })
 
+  it('never takes an iNaturalist community ID as the verdict (#123), as photo_verdict does', () => {
+    const inat = { id: 'inat', source_type: 'inaturalist', review_status: 'unreviewed', observation_type: 'animal', scientific_name: 'Mus musculus' }
+    expect(isInatRow(inat)).toBe(true)
+    expect(photoVerdict([inat])).toEqual({ labelObs: null, isEmpty: false })
+    expect(photoVerdict([inat, rat])).toEqual({ labelObs: rat, isEmpty: false })
+    expect(photoVerdict([inat, rat, consensus('blank')])).toEqual({ labelObs: null, isEmpty: true })
+    expect(photoVerdict([inat, consensus('animal'), snBlank])).toEqual({ labelObs: null, isEmpty: false })
+  })
+
   it("prefers a person's own row over an AI row a reviewer confirmed, in any order (decision 2)", () => {
     const stamped = { ...rat, review_status: 'human_reviewed' }
     const mine = { id: 'human', source_type: 'human', review_status: 'human_reviewed', observation_type: 'animal', scientific_name: 'Mus musculus' }
@@ -97,5 +106,6 @@ describe('opinionSource', () => {
     expect(opinionSource({ source_type: 'consensus', source_model_version: 'evidence_fusion_v1' })).toBe('Consensus, evidence_fusion_v1')
     expect(opinionSource({ source_type: 'human', classified_by: 'me@example.org' })).toBe('me@example.org')
     expect(opinionSource({ source_type: 'ai', classification_method: 'machine' })).toBe('Cloud AI')
+    expect(opinionSource({ source_type: 'inaturalist', classified_by: 'iNaturalist community' })).toBe('iNaturalist community')
   })
 })

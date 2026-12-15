@@ -181,7 +181,9 @@ create_job() → queued → processing → completed
 - **Persistence**: in-memory dict (fast path) + async sync to the Supabase `api_jobs` table (durable).
 - **Stale jobs**: a `queued` or `processing` job with no update for an hour is marked `failed` by
   `reap_stale_jobs` (`jobs/store.py`), every 15 minutes from the API off Lambda and from the scheduled
-  tick on Lambda. A job waiting for the REANNZ batch keeps its own limits. Nothing is failed at boot.
+  tick on Lambda. A job waiting for the REANNZ batch keeps its own limits, and so does one whose own
+  next call waits for a `cpu` instance (`next_call_reap_decision`,
+  [#730](https://github.com/wildlifeai/ww-website/issues/730)). Nothing is failed at boot.
 - **Finished jobs**: the same run deletes a `completed`, `completed_with_errors` or `failed` job once
   its `updated_at` is `FINISHED_JOB_RETENTION_DAYS` old (`delete_finished_jobs`, `jobs/store.py`), so
   Processing history goes back that far. The retention is ww-backend's contract
@@ -320,6 +322,10 @@ POST /api/exif/parse  → parse EXIF, drop WW500 test photos (domain/exif.py is_
                         (OBJECT_STORE_BACKEND), enqueue upload_images_job
 upload_images_job:
   DOWNLOAD → PREPROCESS (name each photo by its capture time)
+  → GPS              for a project with record_gps_in_images on and a deployment with coordinates,
+                      the deployment's point (and altitude, when set) into each photo whose EXIF GPS
+                      is missing, 0,0 or more than 1 m away (domain/exif_gps.py, #582); only the GPS
+                      bytes change, and media.exif_metadata keeps the camera's values
   → ARCHIVE          the archive (object_store.archive_service): S3 under originals/, a key that
                       already exists is skipped
   → REGISTER MEDIA   insert `media` rows (file_path = s3://..., file_hash) so images
@@ -344,10 +350,24 @@ upload_images_job:
 |-----|-------|
 | `S3_BUCKET` | The archive. Unset means the API parses EXIF, stores **nothing**, and reports `enabled: false`. The AWS template sets it ([AWS settings](../resources/deployment-guide.md#aws-and-the-reannz-batch)); the `.env` from `scripts/fetch-env.sh` writes the dev bucket. |
 
+**A later correction** ([#582](https://github.com/wildlifeai/ww-website/issues/582)): the photos
+archived before a deployment's location is corrected carry the old point. `set_deployment_location`
+stamps `deployments.location_changed_at`, from the website or the app, and the tick (every 5
+minutes in production, 15 on dev; the reaper loop locally) queues `rewrite_gps_job` for each
+deployment of a GPS-recording project corrected in the last 30 days since its last rewrite, an
+`api_jobs` row of kind `gps_rewrite` (`domain/gps_rewrite.py`). The job reads each of the
+deployment's originals in its own S3 folder and writes back, at the same key, the photos whose GPS
+is off, in calls of at most 10 minutes, each queuing the next; a second tick finds nothing to do.
+Every original is in S3 since [#465](https://github.com/wildlifeai/ww-website/issues/465) copied those on Google Drive; a path anywhere else, or in
+another deployment's folder, is left and counted as `not_in_s3` in the job's result. A failed job is tried again an hour later, three times per
+correction. Overwriting an original moved to Glacier Instant Retrieval (after 90 days) costs its
+retrieval and the rest of its 90-day minimum there.
+
 **Idempotency guards** (so re-uploads / partial uploads are safe):
 - **Guard 1, media dedup + self-heal:** an original's S3 key is its content hash
   (`archive_names.compute_file_hash`, with the deployment id), so a key that already exists is
-  skipped. Media registration then dedups by `media.file_hash` **or** archived path (no duplicate
+  skipped. The hash is of the photo as the camera wrote it, before the GPS step, so a photo keeps
+  one key and one `media.file_hash` whatever its GPS. Media registration then dedups by `media.file_hash` **or** archived path (no duplicate
   rows), and **back-fills a `media` row for any image that's in the archive but has no DB row
   yet**, so re-uploading recovers stranded images.
 - **Guard 2, annotate only un-annotated media:** the auto-trigger runs `only_unannotated=true`, so
@@ -393,6 +413,6 @@ instant in the **deployment's** timezone at display time.
 
 ## Supabase resources expected
 
-- **Storage buckets**: `firmware`, `ai-models` (private); `media-renditions` (public: thumbnails/previews written before [#688](https://github.com/wildlifeai/ww-website/issues/688) and on local stacks; on AWS they are in S3 behind CloudFront, see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
+- **Storage buckets**: `firmware`, `ai-models` (private). Thumbnails, previews and crops are in S3 behind CloudFront ([#688](https://github.com/wildlifeai/ww-website/issues/688), see [04-AI-PIPELINE](./04-AI-PIPELINE.md)).
 - **Auth providers**: GitHub + Google OAuth.
 - **Realtime**: `lorawan_messages` and `lorawan_parsed_messages` in the `supabase_realtime` publication (ww-backend migration `20260711043000`), for the website's Realtime page.

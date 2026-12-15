@@ -45,14 +45,21 @@ Team members first sign in to AWS with a `ww-dev` profile from a maintainer; the
 [Secrets & Access](../../readme.md#secrets--access) section has the steps and the options.
 
 The fetched `.env` holds every `/ww/dev/` parameter, cloud dev's settings (the three `SUPABASE_*`
-values among them), and then a block of local overrides the script writes
-([`LOCAL_STORAGE` and `LOCAL_AI_OFF`](../../scripts/ssm_env.py)), which replace a fetched setting
+values among them), then `RENDITIONS_BASE_URL` from the `ww-dev` stack's outputs
+([`STACK_OUTPUTS`](../../scripts/ssm_env.py)), and then a block of local overrides the script writes
+([`LOCAL_STORAGE` and `LOCAL_AI_OFF`](../../scripts/ssm_env.py)). Each replaces a fetched setting
 of the same name (the script names each one it replaced):
 
 - Uploads buffer in a local directory (`OBJECT_STORE_BACKEND=local`), jobs run in the API process
-  (`WORKER_BACKEND=local`), and originals go to the dev bucket (`S3_BUCKET`, `S3_REGION`). The backend reaches that bucket with your AWS sign-in, so start it
-  with `AWS_PROFILE=ww-dev` set in its shell (PowerShell: `$env:AWS_PROFILE = 'ww-dev'`); without
-  it an upload's job fails.
+  (`WORKER_BACKEND=local`), and originals go to the dev bucket (`S3_BUCKET`, `S3_REGION`). The
+  backend reaches that bucket with your AWS sign-in, so start it, venv or Docker, with
+  `AWS_PROFILE=ww-dev` set in its shell (PowerShell: `$env:AWS_PROFILE = 'ww-dev'`); without it
+  an upload's job fails.
+- Thumbnails, previews and crops go to `renditions/` in that bucket, served by dev's CloudFront
+  distribution (`RENDITIONS_BASE_URL`), as on cloud dev
+  ([#688](https://github.com/wildlifeai/ww-website/issues/688)). If the script could not read the
+  stack (it prints a warning), the `.env` has no `RENDITIONS_BASE_URL` and no rendition is
+  written: rerun it with `--force` once your profile can read the stack.
 - The AI is off: every flag that starts a model run is `false` (the pipeline steps, model
   training). To test one, set it to `true` by hand; a `--force` rerun turns it off again. The
   Wildlife Brain has no flag: its embed skips a process without the ML stack or `HF_TOKEN`.
@@ -106,13 +113,13 @@ pip install -r requirements-dev.txt   # optional: tests + linting
 uvicorn app.main:app --reload --port 8000
 ```
 
-Run the backend this way, in a venv, with `AWS_PROFILE` set as above: it is the one local path that
-stores uploads and reads originals like cloud dev. The Docker stack
-([Running the AI/ML pipeline locally](../../readme.md#running-the-aiml-pipeline-locally)) passes
-the container no `S3_*` setting and no AWS sign-in, so an upload there is parsed and stores
-nothing, and a run cannot read an original from S3; the comment in `docker-compose.yml` says what
-it would need. With both running, the container takes the requests meant for the venv server
-([Troubleshooting](../../readme.md#troubleshooting)).
+With `AWS_PROFILE` set as above, a venv backend stores uploads and reads originals as cloud dev
+does. So does the Docker stack
+([Running the AI/ML pipeline locally](../../readme.md#running-the-aiml-pipeline-locally)), which
+also has the model packages: compose passes the container `S3_BUCKET`, `S3_REGION` and
+`AWS_PROFILE`, and mounts your `~/.aws` read-only for the sign-in, so run `aws sso login` on this
+machine first and again when it expires. Run one or the other: with both running, the container
+takes the requests meant for the venv server ([Troubleshooting](../../readme.md#troubleshooting)).
 
 ## 3. Frontend (React/Vite)
 
@@ -133,6 +140,7 @@ npm run dev
 | Signed-in nav | log in | top tabs: **Toolkit · Media · Insights** (the Media tab is `/annotations` in the code) (plus **Realtime**, greyed out unless the selected projects have a camera deployed with LoRaWAN) |
 | Data reads | open **Insights** | your projects / deployments |
 | Upload path | log in as a [seed user](../resources/testing-with-seed-users.md) and drag a folder from [`test-fixtures/camera-trap/sdcard/dev-sdcard/MEDIA/`](../../test-fixtures/camera-trap/README.md) into **Upload Data** | pipeline reaches **✅ Done**; the images appear in **Media** |
+| Detection | with the Docker stack up (both compose files, `AWS_PROFILE` set) and an AI step on in `.env` (`FF_SPECIESNET_ENABLED=true`), from the backend's venv: `python scripts/detection_smoke.py fetch`, then `python scripts/detection_smoke.py run --project-id <project>` ([the image set and what it needs](../../test-fixtures/detection-smoke/README.md)) | `27 of 27 photos match`; a `DIFFERS` line names the photo, the expected label and the AI's |
 
 If observation edits fail with `permission denied for table observations`, the database is missing
 write GRANTs for the `authenticated` role — that's a `ww-backend` migration, see

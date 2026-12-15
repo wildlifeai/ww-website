@@ -37,7 +37,8 @@ from typing import Literal, Optional
 
 from fastapi import Depends, HTTPException
 
-from app.dependencies import get_current_user
+from app.config import settings
+from app.dependencies import get_current_user, get_verified_user
 from app.services.db_utils import rows_of
 from app.services.supabase_client import create_service_client
 
@@ -382,6 +383,60 @@ async def is_system_admin(user_id: str) -> bool:
         return any(r.get("scope_type") == "system" for r in _fetch_active_roles(svc, user_id))
 
     return await asyncio.to_thread(_check)
+
+
+# ── SD card packages (POST /api/manifest/generate) ────────────────────────────
+
+SIGN_IN_FOR_MODEL = "Sign in to package a project's or an organisation's own model."
+
+
+def _model_org_ids(svc, model_id: str) -> list[str]:
+    """The organisations an AI model belongs to: its own and any it is shared with; [] if none."""
+    try:
+        own = rows_of(svc.table("ai_models").select("organisation_id").eq("id", model_id).is_("deleted_at", "null").limit(1).execute())
+        if not own:
+            return []
+        shared = rows_of(svc.table("ai_model_organisation").select("organisation_id").eq("model_id", model_id).execute())
+    except Exception:
+        return []  # not an id the database accepts: unknown, as a missing model
+    return sorted({r["organisation_id"] for r in own + shared if r.get("organisation_id")})
+
+
+async def _account_for_private_model(user):
+    """The caller, when a signed-in account with a confirmed email that is not the demo."""
+    if user is None:
+        raise HTTPException(status_code=401, detail=SIGN_IN_FOR_MODEL)
+    return await get_verified_user(user=user)
+
+
+async def assert_manifest_access(user, model_source: str, *, project_id: Optional[str] = None, org_model_id: Optional[str] = None) -> None:
+    """Raise unless the caller may package the model a manifest request names.
+
+    A project's model needs read access to the project, and an organisation's own model a role
+    in one of its organisations (or ``ww_admin``): both need a signed-in account with a
+    confirmed email that is not the demo, and answer 404 to anyone else. A General
+    organisation model, the pre-trained and SenseCap models and no model are open to anyone.
+    """
+    from app.domain.manifest import normalise_model_source
+
+    source = normalise_model_source(model_source)
+    if source == "project" and project_id:
+        caller = await _account_for_private_model(user)
+        await assert_access(caller.id, project_id=project_id)
+    elif source == "organisation" and org_model_id:
+        org_ids = await asyncio.to_thread(lambda: _model_org_ids(create_service_client(), org_model_id))
+        if not org_ids:
+            raise HTTPException(status_code=404, detail="Not found")
+        if settings.GENERAL_ORG_ID in org_ids:
+            return
+        caller = await _account_for_private_model(user)
+
+        def _member() -> bool:
+            roles = _fetch_active_roles(create_service_client(), caller.id)
+            return any(_has_access(roles, org_id, None) for org_id in org_ids)
+
+        if not await asyncio.to_thread(_member):
+            raise HTTPException(status_code=404, detail="Not found")
 
 
 # ── FastAPI dependencies (use in a route's dependencies=[...]) ────────────────

@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { supabase } from '../config/supabase'
 import { applyFilterOps, applyOrder, GRID_ORDER, type FilterPlan } from '../lib/gridFilters'
-import { MEDIA_SELECT, type MediaRecord } from '../lib/gridMedia'
+import { asMediaRecords, MEDIA_SELECT, type MediaRecord } from '../lib/gridMedia'
 import { PAGE_SIZE } from '../lib/gridPage'
 
 export interface GridQuery {
@@ -84,7 +84,7 @@ export function useGridMedia({ user, deploymentIds, queryKey, scope, plan, page,
       .then(({ data, error: err, count }) => {
         if (cancelled) return
         if (err) { setError(err.message); setLoading(false); return }
-        setMedia((data || []) as unknown as MediaRecord[])
+        setMedia(asMediaRecords(data))
         if (wantCount) {
           countedFor.current = queryKey
           recount.current = false

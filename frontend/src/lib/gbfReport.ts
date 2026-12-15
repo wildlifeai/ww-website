@@ -7,6 +7,9 @@
 
 export const GBF_GUIDE = '/guides/gbf-contribution-report'
 export const GBF_CAVEAT = "Site-level evidence towards the targets, not the GBF's national indicators."
+/** Target 3's protected areas: DOC's Public Conservation Land, under CC BY 4.0. */
+export const DOC_CREDIT = 'Protected areas: Department of Conservation'
+export const CC_BY = 'https://creativecommons.org/licenses/by/4.0/'
 
 export interface GbfSpecies {
   taxon_id: string
@@ -26,6 +29,15 @@ export interface GbfSpeciesTarget {
   sites_monitored: number
   species_recorded: number
   species: GbfSpecies[]
+}
+
+/**
+ * Targets 3 and 2 (#374): the effort and the invasive or threatened species at the deployments
+ * inside the areas, listed once each.
+ */
+export interface GbfArea extends GbfSpeciesTarget {
+  camera_nights: number
+  photos: number
 }
 
 /** Target 21: one project's GBIF dataset beside its reviewed detections in the period (#373). */
@@ -59,6 +71,10 @@ export interface GbfReport {
   }
   target_21: { reviewed_detections: number; datasets: GbfDataset[] }
   target_22: { reviewers: number }
+  /** Inside protected areas; null until the database counts by area (ww-backend#442). */
+  target_3: GbfArea | null
+  /** In the projects their admins mark as restoration sites; null as Target 3. */
+  target_2: (GbfArea & { projects: { id: string; name: string | null }[] }) | null
 }
 
 /** The target's text on cbd.int. */
@@ -135,6 +151,14 @@ function speciesRows(target: number, t: GbfSpeciesTarget): Cell[][] {
   return rows
 }
 
+function areaRows(target: number, a: GbfArea): Cell[][] {
+  return [
+    [target, null, 'camera_nights', null, a.camera_nights],
+    [target, null, 'photos', null, a.photos],
+    ...speciesRows(target, a),
+  ]
+}
+
 function openDataRows(datasets: GbfDataset[]): Cell[][] {
   return datasets.flatMap((d): Cell[][] => {
     const name = d.project_name ?? d.project_id
@@ -151,8 +175,8 @@ function openDataRows(datasets: GbfDataset[]): Cell[][] {
 /**
  * The report as CSV: the period and projects first, then one figure per row, as
  * `target, subject, metric, month, value`. The subject is the species' scientific name, or the
- * project for Target 21, and empty for a figure about the whole report; the month is empty for a
- * figure over the whole period.
+ * project for Targets 21 and 2, and empty for a figure about the whole report; the month is empty
+ * for a figure over the whole period. Targets 3 and 2 are left out where the report has none.
  */
 export function gbfCsv(report: GbfReport): string {
   const e = report.target_20
@@ -176,6 +200,9 @@ export function gbfCsv(report: GbfReport): string {
     [20, null, 'photos_reviewed', null, e.photos_reviewed],
     ...openDataRows(report.target_21.datasets),
     [22, null, 'reviewers', null, report.target_22.reviewers],
+    ...(report.target_3 ? areaRows(3, report.target_3) : []),
+    ...(report.target_2 ? report.target_2.projects.map((p): Cell[] => [2, p.name ?? p.id, 'restoration_site', null, 'yes']) : []),
+    ...(report.target_2 ? areaRows(2, report.target_2) : []),
   ]
   return rows.map(r => r.map(csvCell).join(',')).join('\n') + '\n'
 }

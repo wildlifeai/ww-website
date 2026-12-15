@@ -39,7 +39,7 @@ def batch(monkeypatch):
     made: list[str] = []
     events: list[str] = []
 
-    async def prepare(row):
+    async def prepare(row, reports=None):
         if row["id"] == "broken":
             raise RuntimeError("Server disconnected")
         made.append(row["id"])

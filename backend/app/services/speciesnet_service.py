@@ -83,6 +83,17 @@ def category_to_observation_type(category: Any) -> str:
     return _CATEGORY_TO_TYPE.get(str(category).lower(), "unknown")
 
 
+# SpeciesNet's label for a detection its classifier can't name. It fills every rank, and as a
+# name it surfaced as the species "No cv result no cv result" (#741).
+NO_CV_RESULT = "no cv result"
+
+
+def taxon_name(value: Optional[str]) -> Optional[str]:
+    """One rank's name, or None when it is empty or ``NO_CV_RESULT``."""
+    name = (value or "").strip()
+    return None if not name or name.lower() == NO_CV_RESULT else name
+
+
 def parse_prediction_string(prediction: Optional[str]) -> tuple[Optional[str], Optional[str]]:
     """Parse a SpeciesNet taxonomy string into (scientific_name, common_name).
 
@@ -97,11 +108,8 @@ def parse_prediction_string(prediction: Optional[str]) -> tuple[Optional[str], O
     # Drop a leading UUID field if present (SpeciesNet prefixes one).
     if parts and ("-" in parts[0] and " " not in parts[0]):
         parts = parts[1:]
-    # Drop empties AND SpeciesNet's "no cv result" sentinel (an unclassifiable detection):
-    # it fills the genus/species/common fields and otherwise surfaces as the species label
-    # "No cv result no cv result". Removing it → the row stays an animal with no species,
-    # which the UI shows as "Animal".
-    parts = [p for p in parts if p and p.lower() != "no cv result"]
+    # Drop empties and NO_CV_RESULT: the row stays an animal with no species, shown as "Animal".
+    parts = [p for p in parts if taxon_name(p)]
     if not parts:
         return None, None
     common_name = parts[-1] or None
@@ -127,8 +135,8 @@ def parse_taxonomy(prediction: Optional[str]) -> dict[str, Optional[str]]:
 
     ``"<uuid>;mammalia;apterygiformes;apterygidae;apteryx;mantelli;… kiwi"`` →
     ``{"class": "mammalia", "order": "apterygiformes", "family": "apterygidae",
-    "genus": "apteryx", "species": "mantelli", "common": "… kiwi"}``. Missing or
-    empty ranks map to ``None``. Returns ``{}`` for an empty prediction.
+    "genus": "apteryx", "species": "mantelli", "common": "… kiwi"}``. Missing,
+    empty and ``NO_CV_RESULT`` ranks map to ``None``. Returns ``{}`` for an empty prediction.
     """
     if not prediction:
         return {}
@@ -140,7 +148,7 @@ def parse_taxonomy(prediction: Optional[str]) -> dict[str, Optional[str]]:
         parts = parts[1:]
     if not parts:
         return {}
-    return {rank: (parts[i].strip() or None) if i < len(parts) else None for i, rank in enumerate(_TAXONOMY_RANKS)}
+    return {rank: taxon_name(parts[i]) if i < len(parts) else None for i, rank in enumerate(_TAXONOMY_RANKS)}
 
 
 def _parse_bbox(raw: Any) -> Optional[tuple[float, float, float, float]]:
@@ -241,8 +249,19 @@ class SpeciesNetService:
         if self._model is None:
             from speciesnet import SpeciesNet  # heavy (torch/tf) — imported on first use
 
+            from app.services.speciesnet_geofence import allow_in_country
+
             logger.info("speciesnet_loading", model=self.model_name)
-            self._model = SpeciesNet(self.model_name)
+            model = SpeciesNet(self.model_name)
+            # The release's geofence leaves New Zealand's possums, rabbits, deer and mustelids out of
+            # NZL; it applies only to a photo given a country (#714, services/speciesnet_geofence.py).
+            geofence = getattr(getattr(model, "ensemble", None), "geofence_map", None)
+            if isinstance(geofence, dict):
+                logger.info("speciesnet_geofence_amended", country="NZL", entries=len(allow_in_country(geofence)))
+            else:
+                # A release that keeps its geofence elsewhere: New Zealand's taxa stay fenced, so say so.
+                logger.warning("speciesnet_geofence_not_amended", model=self.model_name)
+            self._model = model
         return self._model
 
     def load(self) -> None:
@@ -250,12 +269,22 @@ class SpeciesNetService:
         with self._lock:
             self._get_model()
 
-    async def predict(self, image_paths: Sequence[str]) -> list[ImagePrediction]:
-        """Run the ensemble on local image paths (off the event loop)."""
+    async def predict(self, image_paths: Sequence[str], locations: Optional[Sequence[Optional[Sequence[float]]]] = None) -> list[ImagePrediction]:
+        """Run the ensemble on local image paths (off the event loop).
+
+        ``locations``: one ``[latitude, longitude]`` or None per path, the photo's deployment point.
+        A photo with one is given its country, so SpeciesNet's geofence applies to it (#714).
+        """
         if not image_paths:
             return []
 
         from app.config import settings
+
+        instances: Optional[list[dict]] = None
+        if locations and any(loc is not None for loc in locations):
+            from app.services.speciesnet_geofence import located_instances
+
+            instances = await asyncio.to_thread(located_instances, list(image_paths), list(locations))
 
         def _run() -> dict[str, Any]:
             # Hold the lock across BOTH construction and inference so concurrent
@@ -265,6 +294,12 @@ class SpeciesNetService:
                 # run_mode='single_thread' additionally avoids SpeciesNet's internal
                 # ThreadPool tracing the detector concurrently *within* one predict.
                 try:
+                    if instances is not None:
+                        return model.predict(
+                            instances_dict={"instances": instances},
+                            run_mode=settings.SPECIESNET_RUN_MODE,
+                            progress_bars=False,
+                        )
                     return model.predict(
                         filepaths=list(image_paths),
                         run_mode=settings.SPECIESNET_RUN_MODE,

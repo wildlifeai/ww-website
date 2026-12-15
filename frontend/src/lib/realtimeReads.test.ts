@@ -1,12 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  fetchDeploymentUpdate, fetchFieldDeployments, fetchLatestTelemetry, fetchLorawanDetections, firmwareText,
-  hasLorawanCameras, isLorawanCamera, startOfLocalDay, sumDetections, temperatureText, withEntry, withLastSeen, DETECTION_HOURS, ID_CHUNK, NO_MESSAGE,
-  TELEMETRY_COLUMNS, TELEMETRY_SIGNAL_COLUMNS,
+  fetchDeploymentUpdate, fetchFieldDeployments, fetchLatestTelemetry, fetchLorawanCounts, firmwareText,
+  hasLorawanCameras, isLorawanCamera, startOfLocalDay, sumCounts, temperatureText, withEntry, withLastSeen, DETECTION_HOURS, ID_CHUNK, NO_MESSAGE,
 } from './realtimeReads'
 import { batteryText, sdFreeText } from './lorawanFeed'
-import { resetOptionalColumns } from './optionalColumns'
 import { PAGE_SIZE } from './liveObservations'
 
 type Call = [string, ...unknown[]]
@@ -40,22 +38,19 @@ function fakeDb(answer: (calls: Call[], n: number) => Answer) {
 
 const latest = (deployment: string, at: string, battery: number | null = 80) => ({
   deployment_id: deployment, received_at: at, battery_level: battery, battery_mv: null, sd_free_pct: 41,
-  temperature_c: null, health_state: null, health_reasons: null,
+  temperature_c: null, health_state: null, health_reasons: null, rssi: null, snr: null, gateway_count: null,
+  signal_received_at: null,
 })
 /** What `latest` reads as. */
 const seen = (at: string, battery: number | null = 80) => ({
   ...NO_MESSAGE, lastSeen: at, batteryPct: battery, sdFreePct: 41,
 })
 
-const detected = (deployment: string, ...counts: (number | null)[]) => ({
-  deployment_id: deployment, lorawan_parsed_messages: counts.map(nn_detections => ({ nn_detections })),
+/** A message's counts: [detections, analyses]; analyses null unless given. */
+const counted = (deployment: string, ...counts: [number | null, (number | null)?][]) => ({
+  deployment_id: deployment,
+  lorawan_parsed_messages: counts.map(([nn_detections, nn_analyses = null]) => ({ nn_detections, nn_analyses })),
 })
-
-/** PostgREST's answer to a select naming a column production's view does not have yet. */
-const NO_SIGNAL_COLUMN = { message: 'column deployment_latest_lorawan.rssi does not exist', code: '42703' }
-const selectOf = (calls: Call[]) => calls.find(c => c[0] === 'select')?.[1] as string
-
-beforeEach(resetOptionalColumns)
 
 describe('fetchLatestTelemetry', () => {
   it('reads the view once for the deployments and maps each row', async () => {
@@ -83,22 +78,6 @@ describe('fetchLatestTelemetry', () => {
       },
     })
     expect(JSON.stringify(queries)).not.toContain('sd_card_used_capacity')
-  })
-
-  it('reads without the signal where the view has no such columns yet, and asks that way once', async () => {
-    // Production's view until ww-backend#414 is promoted.
-    const { db, queries } = fakeDb(calls => (selectOf(calls).includes('rssi')
-      ? { data: null, error: NO_SIGNAL_COLUMN }
-      : { data: [latest('d1', 't1')], error: null }))
-    expect(await fetchLatestTelemetry(db, ['d1'])).toEqual({ d1: seen('t1') })
-    expect(await fetchLatestTelemetry(db, ['d1'])).toEqual({ d1: seen('t1') })
-    expect(queries.map(selectOf)).toEqual([TELEMETRY_SIGNAL_COLUMNS, TELEMETRY_COLUMNS, TELEMETRY_COLUMNS])
-  })
-
-  it('throws any other refusal of the read with the signal, without asking again', async () => {
-    const { db, queries } = fakeDb(() => ({ data: null, error: { message: 'permission denied', code: '42501' } }))
-    await expect(fetchLatestTelemetry(db, ['d1'])).rejects.toThrow('permission denied')
-    expect(queries).toHaveLength(1)
   })
 
   it('reads an unknown health_state as none', async () => {
@@ -239,27 +218,34 @@ describe('startOfLocalDay', () => {
   })
 })
 
-describe('sumDetections', () => {
-  it("adds each deployment's nn_detections and skips none and zero", () => {
-    expect(sumDetections([
-      detected('d1', 2), detected('d1', 1, null), detected('d2', 0), detected('d3', null), detected('d4', 5),
-    ])).toEqual({ d1: 3, d4: 5 })
+describe('sumCounts', () => {
+  it("adds each deployment's nn_detections and nn_analyses, and skips none and zero", () => {
+    expect(sumCounts([
+      counted('d1', [2, 12]), counted('d1', [1, 5], [null, 7]), counted('d2', [0, 0]), counted('d3', [null, null]),
+      counted('d4', [5]), counted('d5', [null, 9]),
+    ])).toEqual({
+      d1: { detections: 3, analyses: 24 }, d4: { detections: 5, analyses: 0 }, d5: { detections: 0, analyses: 9 },
+    })
   })
 })
 
-describe('fetchLorawanDetections', () => {
-  it("reads the last 48 hours' messages with a detection and sums them per deployment", async () => {
+describe('fetchLorawanCounts', () => {
+  it("reads the last 48 hours' messages that counted something and sums them per deployment", async () => {
     const now = Date.parse('2026-11-26T12:00:00Z')
-    const { db, queries } = fakeDb(() => ({ data: [detected('d1', 2), detected('d1', 3), detected('d2', 1)], error: null }))
-    expect(await fetchLorawanDetections(db, ['d1', 'd2'], now)).toEqual({ d1: 5, d2: 1 })
+    const { db, queries } = fakeDb(() => ({
+      data: [counted('d1', [2, 10]), counted('d1', [3, 8]), counted('d2', [null, 4])], error: null,
+    }))
+    expect(await fetchLorawanCounts(db, ['d1', 'd2'], now)).toEqual({
+      d1: { detections: 5, analyses: 18 }, d2: { detections: 0, analyses: 4 },
+    })
     const since = new Date(now - DETECTION_HOURS * 3_600_000).toISOString()
     expect(since).toBe('2026-11-24T12:00:00.000Z')
     expect(queries[0]).toEqual([
       ['from', 'lorawan_messages'],
-      ['select', 'id, deployment_id, lorawan_parsed_messages!inner(nn_detections)'],
+      ['select', 'id, deployment_id, lorawan_parsed_messages!inner(nn_detections, nn_analyses)'],
       ['in', 'deployment_id', ['d1', 'd2']],
       ['gte', 'received_at', since],
-      ['gt', 'lorawan_parsed_messages.nn_detections', 0],
+      ['or', 'nn_detections.gt.0,nn_analyses.gt.0', { referencedTable: 'lorawan_parsed_messages' }],
       ['order', 'id'],
       ['range', 0, PAGE_SIZE - 1],
     ])
@@ -267,26 +253,26 @@ describe('fetchLorawanDetections', () => {
 
   it('pages past 1,000 messages', async () => {
     const { db, queries } = fakeDb((_, n) => n === 0
-      ? { data: Array.from({ length: PAGE_SIZE }, () => detected('d1', 1)), error: null }
-      : { data: [detected('d1', 1)], error: null })
-    expect(await fetchLorawanDetections(db, ['d1'])).toEqual({ d1: PAGE_SIZE + 1 })
+      ? { data: Array.from({ length: PAGE_SIZE }, () => counted('d1', [1, 2])), error: null }
+      : { data: [counted('d1', [1, 2])], error: null })
+    expect(await fetchLorawanCounts(db, ['d1'])).toEqual({ d1: { detections: PAGE_SIZE + 1, analyses: 2 * (PAGE_SIZE + 1) } })
     expect(queries).toHaveLength(2)
   })
 
   it('throws a refused read', async () => {
     const { db } = fakeDb(() => ({ data: null, error: { message: 'permission denied' } }))
-    await expect(fetchLorawanDetections(db, ['d1'])).rejects.toThrow('permission denied')
+    await expect(fetchLorawanCounts(db, ['d1'])).rejects.toThrow('permission denied')
   })
 })
 
 describe('fetchDeploymentUpdate', () => {
-  it("reads one deployment's telemetry and detections, two requests", async () => {
+  it("reads one deployment's telemetry and counts, two requests", async () => {
     const { db, queries } = fakeDb(calls => calls[0][1] === 'deployment_latest_lorawan'
       ? { data: [latest('d1', 't9', 55)], error: null }
-      : { data: [detected('d1', 2)], error: null })
+      : { data: [counted('d1', [2, 14])], error: null })
     expect(await fetchDeploymentUpdate(db, 'd1', Date.parse('2026-10-21T00:00:00Z'))).toEqual({
       telemetry: seen('t9', 55),
-      detections: 2,
+      counts: { detections: 2, analyses: 14 },
     })
     expect(queries).toHaveLength(2)
     expect(queries.map(q => q.find(c => c[0] === 'in'))).toEqual([
@@ -296,7 +282,7 @@ describe('fetchDeploymentUpdate', () => {
 
   it('gives undefined for what the deployment does not have', async () => {
     const { db } = fakeDb(() => ({ data: [], error: null }))
-    expect(await fetchDeploymentUpdate(db, 'd1')).toEqual({ telemetry: undefined, detections: undefined })
+    expect(await fetchDeploymentUpdate(db, 'd1')).toEqual({ telemetry: undefined, counts: undefined })
   })
 })
 

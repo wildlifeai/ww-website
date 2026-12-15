@@ -34,7 +34,7 @@ from app.schemas.pipeline import (
 from app.services import inference_cache
 from app.services.bioclip_service import BIOCLIP_VERSION
 from app.services.db_utils import read_all, rows_of
-from app.services.speciesnet_service import SPECIESNET_VERSION
+from app.services.speciesnet_service import SPECIESNET_VERSION, taxon_name
 from app.services.supabase_client import create_service_client
 
 logger = structlog.get_logger()
@@ -125,6 +125,12 @@ class MediaPreparationStep(PipelineStep):
     A photo whose ``media_assets`` already holds its thumbnail and preview keeps them unless the
     run is forced (#641): a REANNZ results part's ingest runs this step on photos whose upload
     made them. Rows without the embedded ``media_assets`` (a batch's new rows) are all prepared.
+
+    With ``FF_IMAGE_QUALITY_ENABLED`` each photo it prepares has its image quality measured from
+    the original already in memory, and each photo it keeps the renditions of is measured from
+    its original when it has no quality row yet. The rows go to ``media_evidence``, source
+    ``quality`` (#164). The upload calls this step with about 10 photos from one or more
+    deployments, so each row takes its photo's own deployment.
     """
 
     step_type = PipelineStepType.MEDIA_PREP
@@ -136,10 +142,12 @@ class MediaPreparationStep(PipelineStep):
         deployment_id: str,
         config: dict[str, Any],
     ) -> PipelineStepResult:
+        from app.config import settings
         from app.domain.media_registry import _PROGRESS_EVERY, has_renditions, is_permission_error, prepare_media_assets_with_retry
 
         start = time.monotonic()
         todo = media if config.get("force") else [m for m in media if not has_renditions(m)]
+        reports: Optional[dict[str, Any]] = {} if settings.FF_IMAGE_QUALITY_ENABLED else None
         pending = iter(newest_first(todo))
         total = len(todo)
         taken = done = errors = 0
@@ -152,7 +160,7 @@ class MediaPreparationStep(PipelineStep):
             while not refused and (m := next(pending, None)) is not None:
                 taken += 1
                 try:
-                    await prepare_media_assets_with_retry(m)
+                    await prepare_media_assets_with_retry(m, reports=reports)
                 except Exception as exc:
                     if is_permission_error(exc):
                         # Every remaining photo would be refused the same way; say so once and stop.
@@ -172,6 +180,8 @@ class MediaPreparationStep(PipelineStep):
         await asyncio.gather(*(_worker() for _ in range(min(PREP_CONCURRENCY, total))))
         if refused:
             errors += total - taken  # the photos never started count as failed, as before
+        if reports is not None:
+            await self._record_quality(media, todo, reports, deployment_id)
 
         skipped = len(media) - total
         if skipped:
@@ -184,6 +194,56 @@ class MediaPreparationStep(PipelineStep):
             model_version=self.model_version,
             counts={"skipped_existing": skipped} if skipped else {},
         )
+
+    async def _record_quality(self, media: list[dict], todo: list[dict], reports: dict[str, Any], deployment_id: str) -> None:
+        """Measure the kept photos with no quality row, then write every report (#164); best-effort, as the other steps' signals."""
+        from collections import Counter
+
+        from app.domain.image_quality import QUALITY_VERSION, quality_signals
+        from app.domain.media_registry import measure_quality
+        from app.services.media_evidence import media_with_signal, signal_rows, table_available, write_signals
+
+        try:
+            svc = create_service_client()
+            if not await asyncio.to_thread(table_available, svc):
+                return
+            prepared = {m["id"] for m in todo}
+            kept = [m for m in media if m["id"] not in prepared]
+            have = await asyncio.to_thread(media_with_signal, svc, [m["id"] for m in kept], "quality_class", "quality") if kept else set()
+            unmeasured = iter([m for m in kept if m["id"] not in have])
+
+            async def _worker() -> None:
+                while (m := next(unmeasured, None)) is not None:
+                    try:
+                        report = await measure_quality(m)
+                    except Exception as exc:
+                        logger.warning("media_quality_error", media_id=m.get("id"), error=str(exc))
+                        continue
+                    if report is not None:
+                        reports[m["id"]] = report
+
+            await asyncio.gather(*(_worker() for _ in range(PREP_CONCURRENCY)))
+            computed_at = datetime.now(timezone.utc).isoformat()
+            run_id = str(uuid.uuid4())
+            deployment_of = {m["id"]: m.get("deployment_id") or deployment_id for m in media}
+            rows = [
+                row
+                for media_id, report in reports.items()
+                for row in signal_rows(
+                    media_id,
+                    deployment_of[media_id],
+                    quality_signals(report),
+                    source="quality",
+                    source_version=QUALITY_VERSION,
+                    computed_at=computed_at,
+                    run_id=run_id,
+                )
+            ]
+            written = await asyncio.to_thread(write_signals, svc, rows, deployment_id)
+            classes = dict(Counter(r.quality_class for r in reports.values()))
+            logger.info("media_quality_written", deployment_id=deployment_id, measured=len(reports), rows=written, classes=classes)
+        except Exception as exc:  # the renditions are already in; a quality row is not worth failing the step
+            logger.warning("media_quality_write_failed", deployment_id=deployment_id, error=str(exc))
 
 
 # ── Animal Crop Step (DINOv3 input) ──────────────────────────────────
@@ -203,17 +263,22 @@ def hero_detection(rows: list[dict]) -> Optional[dict]:
     return max(boxed, key=lambda r: float(r.get("confidence") or 0.0)) if boxed else None
 
 
+ANIMAL_CROP_VERSION = "animal-crop-v1"
+
+
 class AnimalCropStep(PipelineStep):
     """Crop every AI animal detection on each frame.
 
     Writes one crop per observation to observations.crop_url and points the
     media's hero media_assets.animal_crop_url at the highest-confidence crop.
     Runs after SpeciesNet (needs the detection bboxes it wrote). Creates no
-    observations; produces the crop DINOv3 consumes in Phase 5.
+    observations; produces the crop DINOv3 consumes in Phase 5. Records how
+    each cropped photo's animal was localised, the ``crop_method`` signal
+    (``domain/crop_recovery.py``, #165).
     """
 
     step_type = PipelineStepType.ANIMAL_CROP
-    model_version = "animal-crop-v1"
+    model_version = ANIMAL_CROP_VERSION
 
     async def run(
         self,
@@ -222,11 +287,13 @@ class AnimalCropStep(PipelineStep):
         config: dict[str, Any],
     ) -> PipelineStepResult:
         from app.config import settings
+        from app.domain.crop_recovery import record_crop_methods
         from app.domain.media_registry import generate_motion_roi_crops, generate_observation_crops
 
         start = time.monotonic()
         errors = 0
         cropped_ids: set[str] = set()
+        motion_ids: list[str] = []
         for m in media:
             try:
                 if await generate_observation_crops(m["id"]):
@@ -240,7 +307,7 @@ class AnimalCropStep(PipelineStep):
         # image where SpeciesNet can't load). Gated, off by default.
         if settings.FF_MOTION_ROI_FALLBACK_ENABLED and len(cropped_ids) < len(media):
             try:
-                await generate_motion_roi_crops(
+                motion_ids = await generate_motion_roi_crops(
                     deployment_id,
                     media,
                     skip_media_ids=cropped_ids,
@@ -248,6 +315,20 @@ class AnimalCropStep(PipelineStep):
                 )
             except Exception as exc:
                 logger.warning("motion_roi_fallback_error", deployment_id=deployment_id, error=str(exc))
+
+        try:
+            svc = create_service_client()
+            await asyncio.to_thread(
+                record_crop_methods,
+                svc,
+                [m["id"] for m in media],
+                deployment_id,
+                motion_ids,
+                source_version=ANIMAL_CROP_VERSION,
+                run_id=str(uuid.uuid4()),
+            )
+        except Exception as exc:  # best-effort, as the other steps' signals; the crops are already in
+            logger.warning("crop_method_write_failed", deployment_id=deployment_id, error=str(exc))
 
         return PipelineStepResult(
             step=self.step_type,
@@ -364,8 +445,11 @@ class GeminiPresenceStep(PipelineStep):
     Under a deadline (``services/deadline.py``: a Lambda invocation's) the ``single`` and
     ``contact_sheet`` calls stop ``GEMINI_PRESENCE_RESERVE_SECONDS`` before it: no call or
     retry starts after that, a call in flight ends by it, and the photos left unasked are
-    logged (``gemini_presence_stopped_for_deadline``), so the steps after this one finish and
-    a results part's ingest completes instead of being cut off (#531).
+    logged (``gemini_presence_stopped_for_deadline``) and counted (``counts["photos_unasked"]``),
+    so the steps after this one finish and a results part's ingest completes instead of being cut
+    off (#531). The ingest records them, and the job's finalise has them asked again
+    (``jobs/gemini_followup.py``, #721). ``batch`` waits for its Batch API job whatever the
+    invocation has left, so under a deadline the step asks ``single`` instead.
 
     Config overrides: ``gemini_model``, ``gemini_variant`` (single |
     contact_sheet | batch), ``gemini_prompt_version`` (default
@@ -398,6 +482,11 @@ class GeminiPresenceStep(PipelineStep):
             return PipelineStepResult(step=self.step_type, media_processed=0, model_version=model)
         if variant not in gp.VARIANTS:
             raise ValueError(f"GEMINI_PRESENCE_VARIANT must be one of {gp.VARIANTS}, got {variant!r}")
+        if variant == "batch" and deadline.at() is not None:
+            # A Batch API job waits up to gemini_batch_max_wait_seconds whatever the invocation has
+            # left, so under a deadline the photos are asked one call each, which stop in time (#721).
+            logger.warning("gemini_presence_batch_refused_under_deadline", deployment_id=deployment_id, variant="single")
+            variant = "single"
         prompt_version = config.get("gemini_prompt_version") or gp.PROMPT_VERSION
         if prompt_version not in gp.PROMPT_VERSIONS:
             raise ValueError(f"gemini_prompt_version must be one of {gp.PROMPT_VERSIONS}, got {prompt_version!r}")
@@ -606,7 +695,7 @@ class GeminiPresenceStep(PipelineStep):
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             cost_usd=round(total_cost, 6),
-            counts={"evidence_rows": evidence_written},
+            counts={"evidence_rows": evidence_written, "photos_unasked": unasked},
         )
 
 
@@ -874,21 +963,25 @@ def rollup_taxon(
     - score ≥ GENUS_CONFIDENCE and a genus exists → "Genus" (no common name).
     - otherwise → the most specific of family/order/class that is present.
     When ``taxonomy`` is empty (older predictions), fall back to the raw values.
+
+    Each rank goes through ``taxon_name`` here as well as in ``parse_taxonomy``: a GPU
+    results part carries the ranks as the GPU image parsed them, so one built before #741
+    still holds SpeciesNet's ``no cv result``.
     """
     if not taxonomy:
         return fallback_scientific, fallback_vernacular
 
     s = score if score is not None else 0.0
-    genus = (taxonomy.get("genus") or "").strip()
-    species = (taxonomy.get("species") or "").strip()
-    common = taxonomy.get("common")
+    genus = taxon_name(taxonomy.get("genus")) or ""
+    species = taxon_name(taxonomy.get("species")) or ""
+    common = taxon_name(taxonomy.get("common"))
 
     if s >= SPECIES_CONFIDENCE and genus and species:
         return f"{genus} {species}".capitalize(), common
     if s >= GENUS_CONFIDENCE and genus:
         return genus.capitalize(), None
     for rank in ("family", "order", "class"):
-        name = (taxonomy.get(rank) or "").strip()
+        name = taxon_name(taxonomy.get(rank))
         if name:
             return name.capitalize(), None
     # No confident higher rank — keep whatever binomial we have rather than nothing.
@@ -1134,8 +1227,7 @@ def delete_superseded_ai_observations(svc, media_ids, model_version: str) -> Non
 
     Each removed observation's per-observation crop
     (``crops/{deployment}/{media}/{observation}.jpg``) is deleted from storage
-    first so reprocessing doesn't leak orphaned crops: from S3 and from the
-    Supabase bucket, which still holds the crops written before #688
+    from S3 first so reprocessing doesn't leak orphaned crops
     (``services/storage.remove_renditions``). Storage cleanup is best-effort,
     a failure there never blocks the row deletion.
     """
@@ -1154,7 +1246,7 @@ def delete_superseded_ai_observations(svc, media_ids, model_version: str) -> Non
             .execute()
         ).data or []
         crop_paths = [f"crops/{r['deployment_id']}/{r['media_id']}/{r['id']}.jpg" for r in doomed if r.get("media_id") and r.get("deployment_id")]
-        remove_renditions(svc, crop_paths)  # best-effort; never blocks the row deletion
+        remove_renditions(crop_paths)  # best-effort; never blocks the row deletion
         (
             svc.table("observations")
             .delete()
@@ -1163,6 +1255,22 @@ def delete_superseded_ai_observations(svc, media_ids, model_version: str) -> Non
             .eq("review_status", "ai_reviewed")
             .execute()
         )
+
+
+async def _deployment_point(svc: Any, deployment_id: str) -> Optional[list[float]]:
+    """The deployment's ``[latitude, longitude]`` for SpeciesNet's geofence (#714), or None: with the
+    flag off, at ingest (the cluster applied it), or for a deployment with no valid point."""
+    from app.config import settings
+    from app.services import inference_cache
+    from app.services.speciesnet_geofence import deployment_locations
+
+    if not settings.FF_SPECIESNET_GEOFENCE_ENABLED or inference_cache.active() is not None:
+        return None
+    try:
+        return (await asyncio.to_thread(deployment_locations, svc, [deployment_id])).get(str(deployment_id))
+    except Exception as exc:  # noqa: BLE001 - without a point the photos run as before, unfenced
+        logger.warning("speciesnet_deployment_point_unread", deployment_id=deployment_id, error=str(exc))
+        return None
 
 
 class SpeciesNetStep(PipelineStep):
@@ -1222,7 +1330,10 @@ class SpeciesNetStep(PipelineStep):
                     logger.warning("speciesnet_resolve_error", media_id=m.get("id"), error=str(exc))
                     errors += 1
 
-            predictions = await get_speciesnet_service().predict(list(path_to_media.keys()))
+            paths = list(path_to_media.keys())
+            speciesnet = get_speciesnet_service()
+            point = await _deployment_point(svc, deployment_id) if paths else None
+            predictions = await (speciesnet.predict(paths, locations=[point] * len(paths)) if point else speciesnet.predict(paths))
 
             timestamp = datetime.now(timezone.utc).isoformat()
             from app.config import settings
@@ -1876,6 +1987,25 @@ def fetch_pipeline_media(
     return [m for m in rows if m["id"] not in skip]
 
 
+def run_config(config: dict[str, Any] | None, confidence_threshold: float, force: bool) -> dict[str, Any]:
+    """The config every step of a run reads: ``config``, with the run's settings set on it.
+
+    Shared by :func:`run_pipeline` and the Gemini follow-up (``domain/gemini_followup.py``), so a
+    step run on its own reads what it would read in a run.
+    """
+    config = config if config is not None else {}
+    config["confidence_threshold"] = confidence_threshold
+    # The effective SpeciesNet box cutoffs (#285): every step reads the same values,
+    # and the annotation_runs row records them.
+    config.update(DetectionCutoffs.from_config(config).as_config())
+    # BioCLIP's own floor (#433), recorded the same way.
+    config["bioclip_min_score"] = bioclip_min_score(config)
+    # Set here, never taken from the caller's config: it decides whether a step may
+    # write beside a human verdict (without_human_verdicts).
+    config["force"] = force
+    return config
+
+
 async def run_pipeline(
     deployment_id: str,
     steps: list[PipelineStepType],
@@ -1920,7 +2050,8 @@ async def run_pipeline(
             row; a new one when None.
 
     The lock (``services.locks.exclusive``) spans every process that shares the database; its
-    docstring has the exact guarantee.
+    docstring has the exact guarantee. Once the run lets it go, it sends the Gemini follow-up
+    parked on the deployment, if any (``domain/gemini_followup.py``, #721).
 
     Returns:
         PipelineRunResult with per-step and aggregate metrics.
@@ -1937,8 +2068,10 @@ async def run_pipeline(
 
     from app.services.locks import LockBusy, exclusive
 
+    held = False
     try:
         async with exclusive(deployment_lock_name(deployment_id), wait=wait):
+            held = True
             if on_start is not None:
                 await on_start()
             return await _run_pipeline_held(
@@ -1958,6 +2091,12 @@ async def run_pipeline(
             )
     except LockBusy as exc:
         raise PipelineBusyError(deployment_id) from exc
+    finally:
+        if held:
+            # Once it lets the deployment go, the run sends the Gemini follow-up parked on it (#721).
+            from app.domain.gemini_followup import send_parked
+
+            await send_parked(deployment_id)
 
 
 async def _run_pipeline_held(
@@ -1982,16 +2121,7 @@ async def _run_pipeline_held(
     # after the Python-computed completed_at below — violating the table's
     # CHECK (completed_at >= started_at) constraint.
     run_started_at = datetime.now(timezone.utc)
-    config = config or {}
-    config["confidence_threshold"] = confidence_threshold
-    # The effective SpeciesNet box cutoffs (#285): every step reads the same values,
-    # and the annotation_runs row below records them.
-    config.update(DetectionCutoffs.from_config(config).as_config())
-    # BioCLIP's own floor (#433), recorded the same way.
-    config["bioclip_min_score"] = bioclip_min_score(config)
-    # Set here, never taken from the caller's config: it decides whether a step may
-    # write beside a human verdict (without_human_verdicts).
-    config["force"] = force
+    config = run_config(config, confidence_threshold, force)
     svc = create_service_client()
 
     # 1. Fetch media for the deployment, applying the guards (fetch_pipeline_media says which).

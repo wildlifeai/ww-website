@@ -35,7 +35,9 @@ parked part whose signal is lost once no run holds the deployment and none sent 
 
 Each ingest runs under the invocation's deadline (``services/deadline.py``), and the Gemini
 presence step stops sending calls ``GEMINI_PRESENCE_RESERVE_SECONDS`` before it, so a part
-whose Gemini calls are slow is still ingested, with the photos left unasked logged.
+whose Gemini calls are slow is still ingested. A part that left photos unasked records the
+part's photos of each such deployment in a ``.unasked`` marker, and the job's finalise queues one
+``gemini_followup_job`` a deployment to ask them (``jobs/gemini_followup.py``, #721).
 
 Nor does anything wait for the job's finalise lock (:func:`finalize_if_complete`, #684): its
 lease lasts as long as the Timeout, so on 5 Dec 2026 one left behind held five ingests, each with
@@ -93,6 +95,12 @@ _PART_LOCK_SECONDS = 300
 INGEST_FAILED_MESSAGE = "❌ Failed: the GPU results could not be written."
 # A part's .attempt or .ingested marker, as listed under the job's folder.
 _PART_MARKER = re.compile(r"/part-(\d+)\.(attempt|ingested)$")
+_UNASKED_SUFFIX = ".unasked"
+
+
+def unasked_key(lease_id: str, job_id: str, part: int) -> str:
+    """The part's photos of each deployment whose Gemini presence step left some unasked (#721)."""
+    return f"{results_prefix(lease_id, job_id)}part-{int(part):04d}{_UNASKED_SUFFIX}"
 
 
 class IngestError(Exception):
@@ -236,8 +244,14 @@ async def _write_part(lease_id: str, job_id: str, part: int, attempt: int) -> No
     results = await _load_part(lease_id, job_id, part)
     await refresh_job(job_id)
     dispatch = await _dispatch_of(job_id)
+    unasked: dict[str, list[str]] = {}
     if results.header.get("kind") == "annotate":
-        await _ingest_annotate(lease_id, job_id, part, attempt, dispatch, results)
+        unasked = await _ingest_annotate(lease_id, job_id, part, attempt, dispatch, results)
+    if unasked:
+        body = json.dumps({"deployments": unasked}).encode("utf-8")
+        await object_store.put_object(unasked_key(lease_id, job_id, part), body, "application/json")
+    elif attempt > 1:  # an earlier try may have left one
+        await object_store.delete_object(unasked_key(lease_id, job_id, part))
     marker = {"at": datetime.now(timezone.utc).isoformat(), "photos": len(results.media_ids), "misses": results.misses}
     await object_store.put_object(ingested_key(lease_id, job_id, part), json.dumps(marker).encode("utf-8"), "application/json")
     if any(results.misses.values()):
@@ -245,17 +259,23 @@ async def _write_part(lease_id: str, job_id: str, part: int, attempt: int) -> No
     logger.info("batch_part_ingested", lease_id=lease_id, job_id=job_id, part=part, photos=len(results.media_ids), attempt=attempt)
 
 
-async def _ingest_annotate(lease_id: str, job_id: str, part: int, attempt: int, dispatch: dict, results: inference_cache.ResultsPart) -> None:
+async def _ingest_annotate(
+    lease_id: str, job_id: str, part: int, attempt: int, dispatch: dict, results: inference_cache.ResultsPart
+) -> dict[str, list[str]]:
     """``run_pipeline`` on the part's photos, per deployment (:func:`_run_or_park`); a try after the
-    first finishes the photos a stopped one began (``resume``)."""
+    first finishes the photos a stopped one began (``resume``).
+
+    Returns the part's photos of each deployment whose Gemini presence step left some unasked.
+    """
     from app.domain.edge_reflection import reflect_edge_deployment
     from app.jobs.pipeline_run import AnnotateRun
 
     _deployments, user_id, force = _annotate_args(dispatch)
     # The steps and settings the lease ran the models for (batch_lease._annotate_work).
     run = AnnotateRun.of_dispatch(dispatch)
+    unasked: dict[str, list[str]] = {}
     if not run.steps:
-        return
+        return unasked
     # Only an earlier try can have written some of the part's rows.
     resume = attempt > 1
     groups = results.by_deployment()
@@ -274,12 +294,25 @@ async def _ingest_annotate(lease_id: str, job_id: str, part: int, attempt: int, 
                     "gpu_seconds": gpu[deployment_id],
                     "annotation_run_id": gpu_usage.run_id(lease_id, job_id, str(part), deployment_id),
                 }
-                await _run_or_park(lease_id, job_id, part, attempt, {**pipeline, **run.run_kwargs()})
+                result = await _run_or_park(lease_id, job_id, part, attempt, {**pipeline, **run.run_kwargs()})
+                if _gemini_unasked(result):
+                    unasked[deployment_id] = list(media_ids)
                 await update_job(job_id, message=f"Writing results, deployment {n + 1} of {len(groups)}")
+    return unasked
 
 
-async def _run_or_park(lease_id: str, job_id: str, part: int, attempt: int, pipeline: dict[str, Any]) -> None:
-    """``run_pipeline(**pipeline)`` on one deployment of the part, never waiting for its lock.
+def _gemini_unasked(result: Any) -> int:
+    """Photos the run's Gemini presence step left unasked at the deadline; 0 without that step."""
+    from app.schemas.pipeline import PipelineStepType
+
+    for step in getattr(result, "steps", None) or []:
+        if step.step == PipelineStepType.GEMINI_PRESENCE:
+            return int(step.counts.get("photos_unasked", 0))
+    return 0
+
+
+async def _run_or_park(lease_id: str, job_id: str, part: int, attempt: int, pipeline: dict[str, Any]) -> Any:
+    """``run_pipeline(**pipeline)`` on one deployment of the part, never waiting for its lock; its result.
 
     While another run holds the deployment, the part is parked (:func:`_park`) and :class:`Parked`
     raised. The part is recorded as parked before its second look at the lock, so a holder that
@@ -300,11 +333,11 @@ async def _run_or_park(lease_id: str, job_id: str, part: int, attempt: int, pipe
 
     try:
         try:
-            await run_pipeline(**pipeline, wait=False, on_start=on_start)
+            result = await run_pipeline(**pipeline, wait=False, on_start=on_start)
         except PipelineBusyError:
             await _park(lease_id, job_id, part, attempt, deployment_id)
             parked = True
-            await run_pipeline(**pipeline, wait=False, on_start=on_start)
+            result = await run_pipeline(**pipeline, wait=False, on_start=on_start)
     except PipelineBusyError:
         raise Parked(deployment_id) from None
     except Exception:
@@ -313,6 +346,7 @@ async def _run_or_park(lease_id: str, job_id: str, part: int, attempt: int, pipe
         raise
     if held:
         await _send_next(lease_id, job_id, deployment_id)
+    return result
 
 
 async def _park(lease_id: str, job_id: str, part: int, attempt: int, deployment_id: str) -> None:
@@ -594,14 +628,15 @@ async def _finalize_under_lock(lease_id: str, job_id: str) -> bool:
         if dispatch.get("kind") == "embed":
             await _finalize_embed(lease_id, job_id, dispatch, total)
         else:
-            await _finalize_annotate(job_id, dispatch, list(done.get("failed_media") or []))
+            await _finalize_annotate(job_id, dispatch, list(done.get("failed_media") or []), lease_id=lease_id)
         await object_store.put_object(finalized_key(lease_id, job_id), b"{}", "application/json")
         logger.info("batch_job_finalized", lease_id=lease_id, job_id=job_id, parts=total)
         return True
 
 
-async def _finalize_annotate(job_id: str, dispatch: dict, failed_media: list[str]) -> None:
-    """Notifications per deployment, then the clustering for the new crops as its own batch job."""
+async def _finalize_annotate(job_id: str, dispatch: dict, failed_media: list[str], lease_id: Optional[str] = None) -> None:
+    """Notifications per deployment, the clustering for the new crops as its own batch job, and a
+    Gemini follow-up for each deployment whose photos a part left unasked (:func:`_queue_gemini_followups`)."""
     from app.jobs.dispatch import enqueue_job
     from app.services.notifications_service import emit_detection_notifications
 
@@ -621,8 +656,38 @@ async def _finalize_annotate(job_id: str, dispatch: dict, failed_media: list[str
         )
         await enqueue_job("embed_deployments_job", embed_job, deployments)
         follow = f"; clustering follows in job {embed_job[:8]}"
+    if lease_id is not None:
+        follow += await _queue_gemini_followups(lease_id, job_id, dispatch, user_id)
     unread = f", {len(failed_media)} photo(s) could not be read" if failed_media else ""
     await update_job(job_id, status=JobStatus.COMPLETED, progress=1.0, message=f"AI analysis complete{unread}{follow}")
+
+
+async def _queue_gemini_followups(lease_id: str, job_id: str, dispatch: dict, user_id: Optional[str]) -> str:
+    """One ``gemini_followup_job`` a deployment whose photos a part left unasked (#721), with each such
+    part's photos of it; the words the job's message adds. Never fails the finalise: the photos keep
+    their place in the parts' ``.unasked`` markers and the log says why."""
+    from app.domain.gemini_followup import JOB_KIND, write_plan
+    from app.jobs.dispatch import enqueue_job
+
+    by_deployment: dict[str, list[list[str]]] = {}
+    try:
+        keys = sorted(k for k in await object_store.list_keys(results_prefix(lease_id, job_id)) if k.endswith(_UNASKED_SUFFIX))
+        for key in keys:
+            for deployment_id, media_ids in ((await _read_json(key) or {}).get("deployments") or {}).items():
+                by_deployment.setdefault(str(deployment_id), []).append([str(m) for m in media_ids])
+        pipeline = (dispatch.get("kwargs") or {}).get("pipeline")
+        for deployment_id, parts in by_deployment.items():
+            label = f"Gemini follow-up, deployment {deployment_id[:8]}"
+            follow_id = await create_job(user_id=user_id, kind=JOB_KIND, label=label, deployment_ids=[deployment_id])
+            await write_plan(follow_id, deployment_id, parts, pipeline)
+            await enqueue_job("gemini_followup_job", follow_id)
+            logger.info("gemini_followup_queued", job_id=job_id, follow_up=follow_id, deployment_id=deployment_id, parts=len(parts))
+    except Exception as exc:  # noqa: BLE001 - the analysis is written; only the follow-up is lost
+        logger.warning("gemini_followup_queue_failed", lease_id=lease_id, job_id=job_id, error=str(exc))
+        return ""
+    if not by_deployment:
+        return ""
+    return f"; Gemini asks again about photos of {len(by_deployment)} deployment(s) it left unasked"
 
 
 async def _finalize_embed(lease_id: str, job_id: str, dispatch: dict, total: int) -> None:

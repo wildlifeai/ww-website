@@ -51,7 +51,7 @@ The page starts in **Free run**: bursts of 10 pictures, one after another.
 | Stop | Lets the current burst finish and takes no more; nothing is saved to the card. Beside the buttons, **Stopping, 3 frames to go** counts the pictures still to come |
 | One image | Takes a single picture, after the current burst, counted down the same way |
 | Save frame | Downloads the last picture as the camera sent it; tick **with the grid** for a second copy with the grid and the wake verdict drawn on it |
-| Frame interval | Time between pictures, from the next one, 20 ms to 10 seconds. With the motion grid shown, the black and white camera (HM0360) follows the motion interval, 1 second when that is 0; the colour camera (RP3) takes one every 100 ms |
+| Frame interval | Time between pictures, from the next one, 20 ms to 10 seconds. The colour camera (RP3) takes one every 100 ms unless you set it. With the motion grid shown on the black and white camera (HM0360) the box is hidden: the pictures follow the MD interval, 1 second when that is 0 |
 | Show motion grid | Shows the grid, the WAKE lamp and the motion lines. Off, the picture is plain live video, every 20 ms on the HM0360. It changes nothing on the camera |
 | Actual size | Under the picture. Draws it at the camera's own size, one picture pixel to one screen pixel at any Windows display scaling, to judge focus and detail. The grid stays on it; scroll when the picture is wider than the column |
 | Keep awake | On by default. Untick it to test a wake: it stops Free run, whose pictures keep the camera awake, and the camera sleeps after a minute without commands. Each wake shows its own pictures and what woke it (motion, or its timer when the timelapse is set), then the camera sleeps again. With it ticked, a wake starts Free run again |
@@ -73,6 +73,8 @@ camera is switched off, or its cable is loose.
 - On the colour camera the grid comes from the separate motion sensor, with its own lens and
   position, so it is only a rough guide.
 - Asleep, the camera checks smaller pictures, so a real sleep test is still the final check.
+- If every cell shows motion on 5 pictures in a row, the page says the motion sensor may be
+  stuck. RESET does not clear it: remove all power, USB and batteries, then connect again.
 
 ## The motion settings
 
@@ -85,7 +87,7 @@ restarts, and the Device tab shows the card as **none, or unreadable**.
 |---|---|---|
 | Sensitivity (op 17) | How much a cell has to change to count as motion | Low, Medium, High |
 | Wake threshold (op 33) | Wake when **more** than this many cells show motion | 1 to 255, default 4 |
-| MD interval (op 11) | Time between motion checks while asleep; 0 turns motion detection off | 0 to 1997 ms |
+| MD interval (op 11) | Time between motion checks while asleep; 0 turns motion detection off. Under 250 ms the page could not show every picture the sensor compares | 0, or 250 to 1997 ms; the app uses 1000 |
 
 ## Console and Device
 
@@ -93,7 +95,8 @@ restarts, and the Device tab shows the card as **none, or unreadable**.
   press Enter; it is typed when the camera is between pictures. A command this camera does not
   have gets "Command not recognised" in the log (`vcm` is for the colour camera only). The quick
   commands are the same as `live_view.py`'s. The log shows the latest lines, each picture as one
-  line; **Save log** downloads the whole session with times.
+  line; **Save log** downloads the whole session with times, and each picture's line ends with
+  the raw motion bits (`md`) and the wake registers, as `live_view.py` logs them.
 - **Device**: the camera type, firmware build and branch, the slot it started from and what woke
   it last, the SD card and how full it is, and the op params the page reads. The build, branch
   and slot come from the boot banner, so reset the camera to see them.

@@ -32,7 +32,7 @@ function fakeDb(answer: (calls: Call[], n: number) => Answer) {
 const at = (min: number) => new Date(Date.parse('2026-11-26T10:00:00Z') + min * 60_000).toISOString()
 
 const parsed = (values: Partial<LogParsed> = {}): LogParsed => ({
-  kind: 'report', nn_detections: null, nn_total_count: null, nn_positive_count: null, battery_mv: null,
+  kind: 'report', nn_detections: null, nn_analyses: null, nn_total_count: null, nn_positive_count: null, battery_mv: null,
   battery_level: null, sd_free_pct: null, temperature_c: null, self_test_bits: null, reset_count: null,
   last_reset_reason: null, hours_since_reset: null, ai_failures: null, op_index: null, op_value: null,
   op_error: null, ...values,
@@ -68,6 +68,8 @@ describe('logMessageText', () => {
   it("uses the tab's words, and names a message with no decoded values", () => {
     expect(logMessageText(parsed())).toBe('Check-in')
     expect(logMessageText(parsed({ nn_detections: 2 }))).toBe('Detection +2')
+    expect(logMessageText(parsed({ nn_detections: 2, nn_analyses: 12 }))).toBe('Detection +2 of 12 analyses')
+    expect(logMessageText(parsed({ nn_analyses: 12 }))).toBe('Check-in, 12 analyses')
     expect(logMessageText(parsed({ kind: 'op_set', op_index: 32, op_value: 240 }))).toBe('Setting 32 set to 240')
     expect(logMessageText(undefined)).toBe('Empty message')
   })
@@ -116,13 +118,13 @@ describe('logRow and logCsv', () => {
   it('has a value for every header, the counters as sent', () => {
     const row = logRow(message('m1', 0, parsed({
       self_test_bits: 2, reset_count: 4, last_reset_reason: 6, hours_since_reset: 12, ai_failures: 3,
-      battery_mv: 3120, battery_level: 35, sd_free_pct: 41, temperature_c: 18, nn_detections: 1,
+      battery_mv: 3120, battery_level: 35, sd_free_pct: 41, temperature_c: 18, nn_detections: 1, nn_analyses: 9,
       nn_total_count: 40, nn_positive_count: 7,
     })), names)
     expect(row).toHaveLength(LOG_HEADERS.length)
     expect(row.slice(1, -7)).toEqual([
-      at(0), 'WILD-SIFK', 'Detection +1', 'AI processor not responding', 2, 4, 6, 12, 3, 3120, 35, 41, 18, 1, 40, 7,
-      null, null, null,
+      at(0), 'WILD-SIFK', 'Detection +1 of 9 analyses', 'AI processor not responding', 2, 4, 6, 12, 3, 3120, 35, 41, 18,
+      1, 9, 40, 7, null, null, null,
     ])
   })
 

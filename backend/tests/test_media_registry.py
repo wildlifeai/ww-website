@@ -5,8 +5,8 @@
 from io import BytesIO
 from unittest.mock import MagicMock
 
-import httpx
 import numpy as np
+import pytest
 from PIL import Image
 
 from app.domain import media_registry
@@ -19,7 +19,7 @@ from app.domain.media_resolver import MediaRef
 
 
 def _row(mid: str, ts):
-    return {"id": mid, "file_path": f"gdrive://{mid}", "timestamp": ts}
+    return {"id": mid, "file_path": f"s3://ww-test-media/{mid}", "timestamp": ts}
 
 
 def test_group_bursts_splits_on_time_gap():
@@ -60,8 +60,8 @@ async def test_generate_motion_roi_crops_writes_for_moving_frames(monkeypatch):
         {**_row("b", "2026-06-15T10:00:02Z"), "deployment_id": "dep1"},
     ]
     payloads = {
-        "gdrive://a": _frame_bytes(square=(120, 90, 160, 130)),
-        "gdrive://b": _frame_bytes(square=(150, 95, 190, 135)),
+        "s3://ww-test-media/a": _frame_bytes(square=(120, 90, 160, 130)),
+        "s3://ww-test-media/b": _frame_bytes(square=(150, 95, 190, 135)),
     }
     rows_read = []
 
@@ -83,7 +83,7 @@ async def test_generate_motion_roi_crops_writes_for_moving_frames(monkeypatch):
 
     created = await generate_motion_roi_crops("dep1", rows, burst_gap_seconds=10.0)
 
-    assert created == len(upserts) >= 1
+    assert len(created) == len(upserts) >= 1
     assert all(u["animal_crop_url"].startswith("cdn/crops/dep1/") for u in upserts)
     assert rows_read == [MediaRef("a", "dep1"), MediaRef("b", "dep1")]  # each frame read as part of its row
 
@@ -91,8 +91,8 @@ async def test_generate_motion_roi_crops_writes_for_moving_frames(monkeypatch):
 async def test_generate_motion_roi_crops_skips_existing_crops(monkeypatch):
     rows = [_row("a", "2026-06-15T10:00:00Z"), _row("b", "2026-06-15T10:00:02Z")]
     payloads = {
-        "gdrive://a": _frame_bytes(square=(120, 90, 160, 130)),
-        "gdrive://b": _frame_bytes(square=(150, 95, 190, 135)),
+        "s3://ww-test-media/a": _frame_bytes(square=(120, 90, 160, 130)),
+        "s3://ww-test-media/b": _frame_bytes(square=(150, 95, 190, 135)),
     }
 
     async def fake_resolve(file_path, size="full", media=None):
@@ -112,7 +112,7 @@ async def test_generate_motion_roi_crops_skips_existing_crops(monkeypatch):
 
     # Both frames already have a detection crop → nothing written.
     created = await generate_motion_roi_crops("dep1", rows, skip_media_ids={"a", "b"})
-    assert created == 0
+    assert created == []
     assert upserts == []
 
 
@@ -123,7 +123,7 @@ def test_generate_motion_roi_crops_singleton_burst_noops():
     # Exercised indirectly: with <2 frames the function returns 0 without any I/O.
     import asyncio
 
-    assert asyncio.run(generate_motion_roi_crops("dep1", rows)) == 0
+    assert asyncio.run(generate_motion_roi_crops("dep1", rows)) == []
 
 
 def _obs_svc(media_row, obs_rows, crop_updates):
@@ -160,7 +160,7 @@ def _obs_svc(media_row, obs_rows, crop_updates):
 
 async def test_generate_observation_crops_one_per_box(monkeypatch):
     """Every AI animal detection gets its own crop_url; hero = highest confidence."""
-    media_row = {"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"}
+    media_row = {"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"}
     obs_rows = [  # already confidence-desc ordered (mirrors the .order() query)
         {"id": "o-hi", "bbox_x": 0.5, "bbox_y": 0.5, "bbox_w": 0.2, "bbox_h": 0.2, "confidence": 0.9},
         {"id": "o-lo", "bbox_x": 0.1, "bbox_y": 0.1, "bbox_w": 0.2, "bbox_h": 0.2, "confidence": 0.4},
@@ -200,7 +200,7 @@ async def test_generate_observation_crops_one_per_box(monkeypatch):
 
 
 async def test_generate_observation_crops_no_detections_noops(monkeypatch):
-    media_row = {"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"}
+    media_row = {"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"}
     crop_updates: dict[str, str] = {}
     upserts: list[dict] = []
 
@@ -255,7 +255,7 @@ def _prep_fakes(monkeypatch, upload_results):
 async def test_prepare_retries_a_failed_upload(monkeypatch):
     calls, upserts = _prep_fakes(monkeypatch, [None, "ok"])
 
-    patch = await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"})
+    patch = await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"})
 
     assert calls["upload"] == 2
     assert patch["thumbnail_url"] == "cdn/thumbnails/dep1/m1.jpg"
@@ -267,7 +267,7 @@ async def test_prepare_gives_up_after_the_last_attempt(monkeypatch):
     calls, upserts = _prep_fakes(monkeypatch, [None, None, None])
 
     try:
-        await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"})
+        await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"})
         raise AssertionError("expected RenditionUploadError")
     except media_registry.RenditionUploadError:
         pass
@@ -279,60 +279,50 @@ async def test_prepare_does_not_retry_a_permission_error(monkeypatch):
     calls, _ = _prep_fakes(monkeypatch, [_Refused("permission denied for table media_assets")])
 
     try:
-        await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "gdrive://m1"})
+        await media_registry.prepare_media_assets_with_retry({"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"})
         raise AssertionError("expected the permission error")
     except _Refused:
         pass
     assert calls["upload"] == 1
 
 
-def _storage_client(monkeypatch, errors: list):
-    """The cached service client, kept until reset as the real one is; its upload raises the next of ``errors``."""
-    from app.services import storage
-
-    state: dict = {"client": None, "made": 0, "uploads": []}
-
-    def create():
-        if state["client"] is None:
-            client = MagicMock()
-            state["made"] += 1
-            n = state["made"]
-
-            def upload(path, content, file_options):
-                state["uploads"].append((n, path))
-                if errors:
-                    raise errors.pop(0)
-
-            client.storage.from_.return_value.upload.side_effect = upload
-            state["client"] = client
-        return state["client"]
-
-    monkeypatch.setattr(storage, "create_service_client", create)
-    monkeypatch.setattr(storage, "reset_service_client", lambda: state.update(client=None))
-    return state
+_ROW = {"id": "m1", "deployment_id": "dep1", "file_path": "s3://ww-test-media/m1"}
 
 
-async def test_a_rendition_upload_whose_connection_drops_is_sent_again_on_a_fresh_client(monkeypatch):
-    from app.services.storage import upload_rendition
+async def test_prepare_records_the_quality_of_the_original_it_has_in_memory(monkeypatch):
+    calls, _ = _prep_fakes(monkeypatch, [])
+    reports: dict = {}
 
-    state = _storage_client(monkeypatch, [httpx.RemoteProtocolError("Server disconnected")])
+    await media_registry.prepare_media_assets_with_retry(_ROW, reports=reports)
 
-    url = await upload_rendition("thumbnails/dep1/m1.jpg", b"jpeg")
-
-    assert url is not None and url.endswith("/thumbnails/dep1/m1.jpg")
-    assert state["uploads"] == [(1, "thumbnails/dep1/m1.jpg"), (2, "thumbnails/dep1/m1.jpg")]  # the second on client 2
+    assert reports["m1"].quality_class == "dark"  # the fake original is black
+    assert len(calls["rows"]) == 1  # one read for the renditions and the quality
 
 
-async def test_a_rendition_upload_is_sent_again_only_on_a_dropped_connection_and_only_once(monkeypatch):
-    from app.services.storage import upload_rendition
+async def test_prepare_records_a_frame_that_does_not_decode_as_corrupted(monkeypatch):
+    _prep_fakes(monkeypatch, [])
 
-    state = _storage_client(monkeypatch, [RuntimeError("Payload too large")])
-    assert await upload_rendition("thumbnails/dep1/m1.jpg", b"jpeg") is None
-    assert [n for n, _ in state["uploads"]] == [1]
+    async def broken(file_path, size="full", media=None):
+        return b"\xff\xd8 not a JPEG", "image/jpeg"
 
-    state = _storage_client(monkeypatch, [httpx.RemoteProtocolError("Server disconnected"), httpx.ReadError("reset")])
-    assert await upload_rendition("thumbnails/dep1/m1.jpg", b"jpeg") is None
-    assert [n for n, _ in state["uploads"]] == [1, 2]
+    monkeypatch.setattr("app.domain.media_resolver.resolve_media", broken)
+    reports: dict = {}
+
+    with pytest.raises(Exception):
+        await media_registry.prepare_media_assets(_ROW, reports)
+    assert reports["m1"].quality_class == "corrupted"
+
+
+async def test_measure_quality_reads_the_original(monkeypatch):
+    calls, _ = _prep_fakes(monkeypatch, [])
+    assert (await media_registry.measure_quality(_ROW)).quality_class == "dark"
+    assert calls["rows"] == [MediaRef("m1", "dep1")]
+
+    async def gone(file_path, size="full", media=None):
+        return None
+
+    monkeypatch.setattr("app.domain.media_resolver.resolve_media", gone)
+    assert await media_registry.measure_quality(_ROW) is None
 
 
 def test_is_permission_error():
@@ -358,9 +348,9 @@ def _media_svc(rows):
 
 async def test_backfill_pages_and_only_touches_missing_thumbnails(monkeypatch):
     rows = [
-        {"id": "a", "deployment_id": "dep1", "file_path": "gdrive://a", "media_assets": {"thumbnail_url": "cdn/a"}},
-        {"id": "b", "deployment_id": "dep1", "file_path": "gdrive://b", "media_assets": None},
-        {"id": "c", "deployment_id": "dep1", "file_path": "gdrive://c", "media_assets": []},
+        {"id": "a", "deployment_id": "dep1", "file_path": "s3://ww-test-media/a", "media_assets": {"thumbnail_url": "cdn/a"}},
+        {"id": "b", "deployment_id": "dep1", "file_path": "s3://ww-test-media/b", "media_assets": None},
+        {"id": "c", "deployment_id": "dep1", "file_path": "s3://ww-test-media/c", "media_assets": []},
     ]
     _, upserts = _prep_fakes(monkeypatch, [])
     monkeypatch.setattr("app.services.supabase_client.create_service_client", lambda: _media_svc(rows))
@@ -378,7 +368,7 @@ async def test_backfill_pages_and_only_touches_missing_thumbnails(monkeypatch):
 
 
 async def test_backfill_stops_on_a_permission_error(monkeypatch):
-    rows = [{"id": i, "deployment_id": "dep1", "file_path": f"gdrive://{i}", "media_assets": None} for i in ("a", "b", "c")]
+    rows = [{"id": i, "deployment_id": "dep1", "file_path": f"s3://ww-test-media/{i}", "media_assets": None} for i in ("a", "b", "c")]
     calls, _ = _prep_fakes(monkeypatch, [_Refused("permission denied")])
     monkeypatch.setattr("app.services.supabase_client.create_service_client", lambda: _media_svc(rows))
 

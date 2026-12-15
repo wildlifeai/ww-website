@@ -10,7 +10,8 @@ three service getters (``get_speciesnet_service``, ``get_bioclip_service``,
 unchanged and write the same rows the in-process path would.
 
 Keys: a SpeciesNet prediction by media id (the step names each temp file ``<media_id>.jpg``),
-a BioCLIP label by ``(media_id, bbox)`` (``bbox`` None for the whole frame) and a DINOv3 vector
+a BioCLIP label by ``(media_id, bbox)`` (``bbox`` None for the whole frame, or in an embed part
+the hero crop the lease marked ``classify``, ``domain/crop_recovery.py``) and a DINOv3 vector
 by media id (the hero crop the website stored). A miss is counted, never invented.
 
 No database, no torch: this module is imported by the API image and the GPU image alike.
@@ -183,7 +184,8 @@ class PrecomputedSpeciesNet:
         self.part = part
         self.version = SPECIESNET_VERSION
 
-    async def predict(self, image_paths: Sequence[str]) -> list[ImagePrediction]:
+    async def predict(self, image_paths: Sequence[str], locations: Any = None) -> list[ImagePrediction]:
+        """The cluster's predictions; ``locations`` is the in-process signature's, already applied there."""
         out: list[ImagePrediction] = []
         for path in image_paths:
             found = self.part.speciesnet.get(media_id_of(path))

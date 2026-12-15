@@ -13,10 +13,14 @@ describe('gridFilterPlan', () => {
     expect(gridFilterPlan(NO_FILTERS)).toEqual({ embeds: [], ops: [] })
   })
 
-  it('keeps photos with a row of a chosen species, through its own inner embed', () => {
+  it('keeps photos with a row of a chosen species, not their iNaturalist ID, through its own inner embed', () => {
     expect(gridFilterPlan(f({ species: ['Rattus rattus', 'Mus musculus'] }))).toEqual({
       embeds: ['f_species:observations!inner()'],
-      ops: [{ op: 'in', column: 'f_species.scientific_name', values: ['Rattus rattus', 'Mus musculus'] }],
+      ops: [
+        { op: 'in', column: 'f_species.scientific_name', values: ['Rattus rattus', 'Mus musculus'] },
+        // grid_facets counts no iNaturalist row (ww-backend#435), so the filter matches none (#123).
+        { op: 'or', filters: 'source_type.is.null,source_type.neq.inaturalist', referencedTable: 'f_species' },
+      ],
     })
   })
 

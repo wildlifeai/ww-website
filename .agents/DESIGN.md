@@ -171,7 +171,10 @@ site rendered in the system fallback.
   inside.
 - **Icons**: lucide-react, sized to the text they accompany.
 - **Maps & charts**: Leaflet for deployment locations, Vega-Lite for insight
-  charts. Charts inherit the green-first palette.
+  charts. Charts inherit the green-first palette. A small chart on a page that
+  does not load Vega otherwise, such as the Realtime page's camera history
+  (`components/data/CameraHistory.tsx`), is plain SVG in the CSS variables,
+  with a `<title>` on each mark for its hover.
 
 ## Imagery
 
@@ -187,6 +190,10 @@ site rendered in the system fallback.
   under 200 KB; row photos 4:3 at 800 and 400 px, under 80 KB), with EXIF
   orientation applied and every piece of metadata, GPS included, stripped.
   Public files are outside the `size-limit` budgets.
+- **Link previews**: `device-on-tree-og.jpg` is the hero photo cropped to
+  1200 by 630 from its original, a JPEG at quality 82 because not every
+  preview service reads WebP. `index.html` points `og:image` at it for every
+  page; a page does not set its own.
 - **Markup**: `<img>` with `srcSet` and `sizes`, explicit `width` and `height`
   so nothing shifts, alt text that says what is in the photo,
   `decoding="async"`, `loading="lazy"` below the fold (never the hero), and

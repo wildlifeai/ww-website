@@ -96,7 +96,7 @@ and leaves AI rows as the model wrote them (`lib/humanVerdict.ts`, decision 2 of
 [UI audit](../development%20reports/2026-10_ui-audit/README.md)); its toast offers Undo, and a
 refused write shows there too. *Create species ID model…* trains a Camera AI model (a Species Brain) from the selected labelled images through
 the Edge Impulse recipe (`TrainModelModal.tsx`, `POST /api/models/train`, behind
-`FF_MODEL_TRAINING_ENABLED`); camera-produced labels are never used as training data. See
+`FF_MODEL_TRAINING_ENABLED`); camera-produced labels and iNaturalist community IDs are never used as training data. See
 [species-brain-training-spec](../development%20reports/species-brain-training-spec.md).
 
 ## The full-screen labeling modal

@@ -21,6 +21,7 @@ from typing import Callable, Dict, List, Optional, TypeVar
 
 import structlog
 from postgrest import CountMethod, ReturnMethod
+from pydantic import ValidationError
 
 from app.schemas.job import (
     EventType,
@@ -254,6 +255,10 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
     stopped (#531): the job is kept while a part's ingest runs, waits or has tries left, and
     failed with its own message once a part is out of them. With every part in, it finalises an
     annotate job no finalise closed.
+
+    A job that queued its own next call, and recorded it (``update_job(next_call_queued=True)``),
+    is kept while that event may still wait for a ``cpu`` instance: :func:`next_call_reap_decision`
+    (#730).
     """
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)).isoformat()
     stalled_message = "❌ Failed: the job stalled and was cleaned up automatically."
@@ -274,6 +279,18 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
     async def _decide(row: dict, jd: dict, last: str) -> tuple[Optional[str], str, str]:
         """``(action, reason, message)``; a job waiting for, or leased to, the REANNZ batch has its own clock."""
         action, reason = await asyncio.to_thread(batch_reap_decision, row.get("status") or jd.get("status") or "", jd)
+        if action is None:
+            action = next_call_reap_decision(jd, last)
+        if action is None and jd.get("kind") == "gemini_followup":
+            # A call parked on its deployment is kept, and sent once no run holds it; a queued one is
+            # kept while its event may still wait for an instance (#721).
+            from app.jobs.gemini_followup import reap_decision  # noqa: PLC0415 - the job imports this module
+
+            try:
+                return await reap_decision(row["id"], jd, last), "", stalled_message
+            except Exception as exc:  # noqa: BLE001 - the 60-minute rule applies
+                logger.warning("gemini_followup_check_failed", job_id=row["id"], error=str(exc))
+                return None, "", stalled_message
         if action != "ingest":
             return action, reason, stalled_message
         from app.jobs.ingest import INGEST_FAILED_MESSAGE, released_lease_decision  # noqa: PLC0415 - ingest imports this module
@@ -356,6 +373,27 @@ async def delete_finished_jobs(older_than_days: int = FINISHED_JOB_RETENTION_DAY
     if deleted:
         logger.info("finished_jobs_deleted", count=deleted, older_than_days=older_than_days)
     return deleted
+
+
+def next_call_reap_decision(jd: dict, last: str, now: Optional[datetime] = None) -> Optional[str]:
+    """``keep`` while a job's own next call may still wait for a ``cpu`` instance, else None (the
+    60-minute rule).
+
+    ``rewrite_gps_job`` queues its next call at the end of one, and
+    the event can wait over an hour for an instance (6,141 s on dev, 1 Dec 2026), while nothing
+    writes to the job. The write before the queue records it, ``next_call_queued_at``, at its own
+    ``updated_at``. The job is kept while that is still its last write, so the call has not
+    started, and less than ``jobs/ingest.event_over_after`` ago, the age the queue keeps an event
+    plus the Timeout and the lock's TTL. Once the call writes, or its event is over, the 60-minute
+    rule applies; a job with no record (one queued before #730) meets it as before.
+    """
+    queued_at = jd.get("next_call_queued_at") or ""
+    if not queued_at or (last and queued_at < last):
+        return None
+    from app.jobs.ingest import event_over_after  # noqa: PLC0415 - ingest imports this module
+
+    now = now or datetime.now(timezone.utc)
+    return "keep" if queued_at >= (now - event_over_after()).isoformat() else None
 
 
 def batch_lease_name(lease_id: str) -> str:
@@ -793,8 +831,12 @@ async def get_job(job_id: str) -> Optional[JobInfo]:
     return _job_info(job_id, data)
 
 
-def _job_info(job_id: str, data: dict) -> JobInfo:
-    """The job as the API answers it: ``data`` with its newest events and the batch fields."""
+def _job_info(job_id: str, data: dict) -> Optional[JobInfo]:
+    """The job as the API answers it: ``data`` with its newest events and the batch fields.
+
+    None for a stored job that no longer reads as a ``JobInfo`` (a phase or event type since
+    renamed or removed), so one old row reads as not found instead of failing a read of many.
+    """
     event_key = f"job:{job_id}:events"
     mem_events = _memory_events.get(event_key, [])
     events = [json.loads(e) for e in mem_events[-MAX_EVENTS_RETURNED:]]
@@ -805,7 +847,11 @@ def _job_info(job_id: str, data: dict) -> JobInfo:
     data["gpu_batch"] = on_gpu_batch(data)
     data.pop("_next_seq", None)
 
-    return JobInfo(**data)
+    try:
+        return JobInfo(**data)
+    except ValidationError as exc:
+        logger.warning("job_unreadable", job_id=job_id, errors=exc.error_count(), first=str(exc.errors()[0].get("msg")))
+        return None
 
 
 # The most jobs one read answers: POST /api/jobs/status takes this many ids.
@@ -856,8 +902,8 @@ async def get_jobs(job_ids: list[str]) -> list[JobInfo]:
             _memory_events[f"job:{job_id}:events"] = [json.dumps(e) for e in events]
             raw = json.dumps(db_data)
             _memory_store[f"job:{job_id}"] = raw
-        if raw:
-            jobs.append(_job_info(job_id, json.loads(raw)))
+        if raw and (info := _job_info(job_id, json.loads(raw))) is not None:
+            jobs.append(info)
     return jobs
 
 
@@ -871,7 +917,11 @@ async def update_job(
     message: Optional[str] = None,
     current_phase: Optional[ProgressPhase] = None,
     result: Optional[dict] = None,
+    next_call_queued: bool = False,
 ) -> None:
+    """Write the given fields and refresh ``updated_at``. ``next_call_queued`` records, as
+    ``next_call_queued_at``, that the job queues its own next call right after this write, so the
+    reaper keeps it while that call waits for an instance (:func:`next_call_reap_decision`)."""
     raw = await _get_raw(job_id)
     if not raw:
         logger.warning("update_job_not_found", job_id=job_id)
@@ -894,6 +944,8 @@ async def update_job(
         data["result"] = result
 
     data["updated_at"] = datetime.now(timezone.utc).isoformat()
+    if next_call_queued:
+        data["next_call_queued_at"] = data["updated_at"]
     _memory_store[f"job:{job_id}"] = json.dumps(data)
 
     if data.get("status") in _TERMINAL_STATUSES:

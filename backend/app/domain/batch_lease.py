@@ -378,13 +378,10 @@ def _media_item(lease_id: str, media: dict, projects: dict[str, frozenset[str]])
 
 
 def _public_rendition(url: str) -> bool:
-    """True for a crop anyone can fetch: one served from ``RENDITIONS_BASE_URL`` (#688), or one
-    still in a public Supabase bucket until the rendition move rewrites it."""
+    """True for a crop anyone can fetch: one served from ``RENDITIONS_BASE_URL`` (#688)."""
     from app.services.storage import rendition_url, renditions_in_s3
 
-    if renditions_in_s3() and url.startswith(rendition_url("")):
-        return True
-    return url.startswith(f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/public/")
+    return renditions_in_s3() and url.startswith(rendition_url(""))
 
 
 def _crop_item(lease_id: str, crop: dict) -> dict:
@@ -393,6 +390,8 @@ def _crop_item(lease_id: str, crop: dict) -> dict:
         item["url"] = crop["crop_url"]
     else:
         item["path"] = f"/api/worker/lease/{lease_id}/media/{crop['id']}?crop=1"
+    if crop.get("classify"):
+        item["classify"] = True
     return item
 
 
@@ -503,19 +502,40 @@ async def _annotate_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> 
             fetch_pipeline_media, svc, dep, steps, only_unannotated=run.only_unannotated, force=force, media_ids=media_ids, sequence_tag=True
         )
         sources.extend(_burst_sources(media, gap, sources[-1]["burst"] + 1 if sources else 0))
-    return {"models": {"speciesnet": speciesnet, "bioclip": bioclip}, "config": _annotate_config(run), "sources": sources}
+    config = _annotate_config(run)
+    if speciesnet and sources and settings.FF_SPECIESNET_GEOFENCE_ENABLED:
+        # Each deployment's point, from which the cluster gives SpeciesNet the photo's country (#714).
+        # An image from before it ignores the field and runs without, as before: the contract stays 1.
+        from app.services.speciesnet_geofence import deployment_locations
+
+        config["locations"] = await asyncio.to_thread(deployment_locations, svc, {str(s.get("deployment_id") or "") for s in sources})
+    return {"models": {"speciesnet": speciesnet, "bioclip": bioclip}, "config": config, "sources": sources}
 
 
 async def _embed_work(dispatch: dict, skip: frozenset[str] = frozenset()) -> dict:
     """The hero crops (``sources``) of one embed job: DINOv3 embeds the same bytes the website stored.
-    The deployments in ``skip`` are left out."""
+    The deployments in ``skip`` are left out.
+
+    The grouping an annotate job queues (``embed_deployments_job``) also marks ``classify`` the
+    crops no classifier saw, those of the photos localisation recovery found
+    (``domain/crop_recovery.py``, #165), and asks for BioCLIP with the rank the finalise will
+    read them with; only with ``FF_BIOCLIP_ENABLED`` on."""
+    from app.domain.crop_recovery import recovered_media_ids
     from app.domain.wildlife_brain import _fetch_crops
 
     args = dispatch.get("args") or []
     model = (dispatch.get("kwargs") or {}).get("model_name") or (args[1] if len(args) > 1 else None) or settings.EMBEDDING_DEFAULT_MODEL
+    recover = settings.FF_BIOCLIP_ENABLED and dispatch.get("name") == "embed_deployments_job"
+    svc = create_service_client() if recover else None
     sources: list[dict] = []
     for dep in (d for d in _job_deployments(dispatch) if d not in skip):
-        sources.extend({"id": c["id"], "deployment_id": c.get("deployment_id"), "crop_url": c.get("crop_url")} for c in await _fetch_crops(dep))
+        recovered = await asyncio.to_thread(recovered_media_ids, svc, dep) if svc is not None else set()
+        for c in await _fetch_crops(dep):
+            source = {"id": c["id"], "deployment_id": c.get("deployment_id"), "crop_url": c.get("crop_url")}
+            sources.append({**source, "classify": True} if c["id"] in recovered else source)
+    if any(s.get("classify") for s in sources):
+        config = {"bioclip_rank": settings.BIOCLIP_RANK, "bioclip_labels": None}
+        return {"models": {"dinov3": model, "bioclip": True}, "config": config, "sources": sources}
     return {"models": {"dinov3": model}, "config": {}, "sources": sources}
 
 

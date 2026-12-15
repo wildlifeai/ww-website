@@ -44,13 +44,13 @@ changes `e2e/` or the workflow, and by hand with a base URL and a suite. Checked
   with the same commit's specs and report on that commit. It skips `main` (production),
   `dependabot/*` branches (see the seed password below) and a build its branch has moved past,
   and it only fires from its copy on `main`.
-- **Pull requests.** Cloudflare builds `dev` and `main` and no other branch, so no pull request
-  has a preview: the a11y and Lighthouse jobs never see a pull request's frontend, and the smoke
-  sees it only in E2E Full Stack, below, which builds it on the runner. A pull request that
-  changes `e2e/` or the workflow runs all three jobs against the dev preview, since the specs
-  are what changed. Turning on previews for other branches is a setting of the Pages project
-  ([deployment guide](../documentation/resources/deployment-guide.md#preview-deployments)); once
-  it is on, `e2e-preview.yml` starts a run for each push to a pull request's branch.
+- **Pull requests.** Since 6 Dec 2026 Cloudflare builds every branch of this repo but
+  `dependabot/*` ([deployment guide](../documentation/resources/deployment-guide.md#preview-deployments)),
+  so each push to a pull request's branch gets a preview, and `e2e-preview.yml` runs the three
+  jobs against it, reporting on that commit. A Dependabot pull request has no preview: its
+  frontend is tested only by E2E Full Stack, below, which builds it on the runner. A pull request
+  that changes `e2e/` or the workflow also runs all three jobs against the dev preview, since the
+  specs are what changed.
 
 The jobs:
 
@@ -78,11 +78,10 @@ The jobs:
   deployment a 240-minute ping and takes its camera's DevEUI for the run, and puts both back as it
   found them; a run that dies first leaves them changed until the next run or reset. The upload's media rows cannot carry a tag (the backend names them),
   so they are the rows created since the run started in a deployment whose id starts with one
-  of the fixture SD card's folder names; their observations and events go with them, and so do
-  their renditions in the `media-renditions` bucket. Renditions written since
-  [#688](https://github.com/wildlifeai/ww-website/issues/688) are under `renditions/` in S3 and
-  stay, keyed by media id, so they grow by one set per run (about 10 MB), a gap left open on
-  6 Dec 2026. The originals stay in S3 too: the `dev` environment holds no AWS credential. The archive
+  of the fixture SD card's folder names; their observations and events go with them. Their
+  renditions are under `renditions/` in S3
+  ([#688](https://github.com/wildlifeai/ww-website/issues/688)) and stay, keyed by media id, so
+  they grow by one set per run (about 10 MB), a gap left open on 6 Dec 2026. The originals stay in S3 too: the `dev` environment holds no AWS credential. The archive
   does not grow with the runs: an S3 original's key is the SHA-256 of its bytes and deployment id
   (`object_store.original_key`), so a run lands on the keys the last one wrote and
   `wildlifewatcher-dev-media` holds one copy of each fixture frame under `originals/` (the card

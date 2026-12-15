@@ -38,6 +38,14 @@ A correction fixes a GPS error. When the new point is more than 500 m from the s
 dialog warns you: if the camera was moved, end this deployment in the app and start a new one,
 so each site keeps its own photos. You can still save.
 
+## Photos' GPS
+
+If your project records GPS in its photos, each photo you upload carries the deployment's point in
+its GPS, and its altitude when the deployment has one. After a correction, made here or in the
+app, the photos already uploaded take the new point within about a quarter of an hour. A photo
+already within a metre of the point keeps the camera's GPS, and the camera's own values stay in
+the photo's details.
+
 ## Who changed it
 
 The correction applies to the whole deployment. The dialog shows who changed the location last

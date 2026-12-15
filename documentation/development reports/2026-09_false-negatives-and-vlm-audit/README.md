@@ -207,6 +207,7 @@ What is on this branch, how to run it, what it measured, what is still open. The
 | 2026-10-09 | Prompt v3: animals only, a person is never an animal (`has_person` on its own), answers short enough to cost about what v1 does |
 | 2026-11-27 | The step's `single` and `contact_sheet` calls run `GEMINI_PRESENCE_CONCURRENCY` at a time (default 4), each in its own thread with its own 429 and 5xx backoff, and their rows are written every 10 verdicts as they answer, so a run stopped part way (the AWS `cpu` function's 15-minute timeout) keeps what it paid for and its next try skips those photos ([#531](https://github.com/wildlifeai/ww-website/issues/531)). `batch` is unchanged |
 | 2026-12-01 | Under a deadline (an AWS `cpu` invocation's) the same calls stop `GEMINI_PRESENCE_RESERVE_SECONDS` (120) before it: no call or retry starts and a call in flight ends by then, and the photos left unasked are logged, so the steps after Gemini run and the results part is ingested. On dev that day ServerError waits made 12 of 27 part ingests run into the 15-minute limit ([#531](https://github.com/wildlifeai/ww-website/issues/531)). `batch` is unchanged |
+| 2026-12-06 | The photos a deadline left unasked are asked by a follow-up job once the job is finalised, and evidence fusion runs again on their part's photos when a verdict comes in. Under a deadline `batch` asks `single` instead: its Batch API job waits up to `gemini_batch_max_wait_seconds` whatever the invocation has left ([#721](https://github.com/wildlifeai/ww-website/issues/721)) |
 
 ### 6.2 Files
 

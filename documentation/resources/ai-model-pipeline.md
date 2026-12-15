@@ -309,7 +309,7 @@ MANIFEST/
 └── output.img          # Himax coprocessor firmware
 ```
 
-**Endpoint:** `POST /api/manifest/generate`
+**Endpoint:** `POST /api/manifest/generate`. Who may package which model: [API reference](api-reference.md#manifest-generation).
 
 ### Project-based Manifest
 

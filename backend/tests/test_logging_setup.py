@@ -74,6 +74,7 @@ def test_the_tick_metric_line_stays_bare_json_beside_json_logs(monkeypatch, caps
     monkeypatch.setattr("app.jobs.store.reap_stale_jobs", AsyncMock(return_value=0))
     monkeypatch.setattr("app.jobs.label_checks.maybe_queue_nightly", AsyncMock())
     monkeypatch.setattr("app.jobs.grouping_fill_in.maybe_queue_nightly", AsyncMock())
+    monkeypatch.setattr("app.jobs.gps_rewrite.maybe_queue", AsyncMock(return_value=[]))
     monkeypatch.setattr("app.domain.batch_lease.pending_summary", AsyncMock(return_value={"jobs": 3, "oldest_minutes": 42.5}))
     configure_logging()
     app = FastAPI()
