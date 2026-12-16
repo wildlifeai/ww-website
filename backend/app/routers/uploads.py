@@ -7,10 +7,14 @@ GET /api/uploads/config says how this server takes files: ``s3`` (presign, then 
 /api/uploads/presign returns one presigned POST per file under ``incoming/<user>/<upload>/``,
 refused by S3 above the purpose's size cap. ``services/incoming.py`` reads the keys back.
 Photos for an assigned deployment name it, and one in an archived project is refused (#657).
+
+POST /api/uploads/already-uploaded says, before an upload starts, which of the photos are already in
+their deployment (``domain/upload_precheck.py``, #749).
 """
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from typing import Literal
@@ -18,12 +22,14 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from app.authz import assert_access
+from app.authz import assert_access, classify_deployment_access
 from app.config import settings
 from app.dependencies import get_current_user, require_not_demo
+from app.domain import upload_precheck
 from app.domain.project_archive import refuse_if_archived
 from app.services import object_store
 from app.services.incoming import incoming_prefix
+from app.services.supabase_client import create_service_client
 
 router = APIRouter(prefix="/api/uploads", tags=["uploads"])
 
@@ -85,3 +91,33 @@ async def presign(body: PresignRequest, user=Depends(get_current_user)):
         post = object_store.presign_post(key, cap, PRESIGN_TTL_SECONDS, f.content_type)
         out.append({"key": key, "url": post["url"], "fields": post["fields"]})
     return {"upload_id": upload_id, "files": out}
+
+
+class PrecheckDeployment(BaseModel):
+    deployment_id: str = Field(..., min_length=36, max_length=36)
+    file_hashes: list[str] = Field(..., max_length=upload_precheck.MAX_HASHES)
+
+
+class PrecheckRequest(BaseModel):
+    deployments: list[PrecheckDeployment] = Field(..., min_length=1, max_length=100)
+
+
+@router.post("/already-uploaded")
+async def already_uploaded(body: PrecheckRequest, user=Depends(get_current_user)):
+    """The photos' hashes that already have a media row in their deployment, before the upload starts.
+
+    Each hash is ``media.file_hash``: the SHA-256 hex digest of the photo's bytes followed by its
+    deployment id. Deployments the caller cannot upload to are left out, as the upload would skip
+    them. ``413`` above ``MAX_HASHES`` hashes in one request."""
+    total = sum(len(d.file_hashes) for d in body.deployments)
+    if total > upload_precheck.MAX_HASHES:
+        raise HTTPException(status_code=413, detail=f"At most {upload_precheck.MAX_HASHES} hashes per request.")
+    by_deployment: dict[str, list[str]] = {}
+    for d in body.deployments:
+        by_deployment.setdefault(d.deployment_id.lower(), []).extend(d.file_hashes)
+    access = await classify_deployment_access(user.id, list(by_deployment))
+    writable = {dep: hashes for dep, hashes in by_deployment.items() if access.get(dep) == "valid"}
+    if not writable:
+        return {"already_uploaded": []}
+    found = await asyncio.to_thread(upload_precheck.already_uploaded, create_service_client(), writable)
+    return {"already_uploaded": sorted(found)}

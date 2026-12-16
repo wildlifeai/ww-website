@@ -249,6 +249,19 @@ where creating its deployment collided with the row the list was about to show.
    offered in triage and never sent. A line under the list names the signed-in account and the way
    out (`accessNote`, ww-website#621), and `/validate` logs the skipped photo counts
    (`upload_skipped_for_access`, see the [API reference](../resources/api-reference.md)).
+   **Already uploaded?** Once the EXIF read and the deployment list have landed, the page asks
+   which of the matched photos are already in their deployment (`lib/alreadyUploaded.ts`,
+   `useAlreadyUploaded`, ww-website#749). Each photo's key is the upload's own dedup key,
+   `media.file_hash` (SHA-256 of its bytes then its deployment id), computed in the browser.
+   It hashes a sample of 20 photos spread across the selection and sends those to
+   `POST /api/uploads/already-uploaded`; only when the sample finds some does it hash the rest and
+   ask about them, one request of at most 5,000 hashes at a time. The route reads 50 hashes per
+   query on `idx_media_file_hash`, scoped to the deployment (`domain/upload_precheck.py`), never a
+   whole deployment. Only when some are found does a notice appear ("N of M photos are already
+   uploaded", with **Skip them**, on by default, which leaves them out of `selectForUpload`);
+   otherwise the screen is unchanged. Raw BMP frames are not checked (the server re-encodes them),
+   a failed request finds nothing, and the check never holds the Upload button, so it can only
+   undercount: the upload job's dedup still runs.
 2. **Triage of unassigned photos** (`UnassignedTriage`). Files that resolve to no deployment are
    grouped into **capture sessions** — same EXIF id, else same card folder, gaps under 6 h
    (`unassignedSessions.ts`) — and shown with sample thumbnails, time-span stats and, when the

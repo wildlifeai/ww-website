@@ -1451,6 +1451,48 @@
         "title": "PipelineStepType",
         "type": "string"
       },
+      "PrecheckDeployment": {
+        "properties": {
+          "deployment_id": {
+            "maxLength": 36,
+            "minLength": 36,
+            "title": "Deployment Id",
+            "type": "string"
+          },
+          "file_hashes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "File Hashes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deployment_id",
+          "file_hashes"
+        ],
+        "title": "PrecheckDeployment",
+        "type": "object"
+      },
+      "PrecheckRequest": {
+        "properties": {
+          "deployments": {
+            "items": {
+              "$ref": "#/components/schemas/PrecheckDeployment"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Deployments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "deployments"
+        ],
+        "title": "PrecheckRequest",
+        "type": "object"
+      },
       "PresignFile": {
         "properties": {
           "content_type": {
@@ -5468,6 +5510,57 @@
         "summary": "Get Gbf Report",
         "tags": [
           "reports"
+        ]
+      }
+    },
+    "/api/uploads/already-uploaded": {
+      "post": {
+        "description": "The photos' hashes that already have a media row in their deployment, before the upload starts.\n\nEach hash is ``media.file_hash``: the SHA-256 hex digest of the photo's bytes followed by its\ndeployment id. Deployments the caller cannot upload to are left out, as the upload would skip\nthem. ``413`` above ``MAX_HASHES`` hashes in one request.",
+        "operationId": "already_uploaded_api_uploads_already_uploaded_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": true,
+            "schema": {
+              "title": "Authorization",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrecheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Already Uploaded",
+        "tags": [
+          "uploads"
         ]
       }
     },

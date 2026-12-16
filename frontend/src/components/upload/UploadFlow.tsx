@@ -27,13 +27,13 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, FolderDown, FolderOpen,
-  HardDrive, Images, MapPin, Package, RotateCcw, Upload, X,
+  HardDrive, Images, Info, MapPin, Package, RotateCcw, Upload, X,
 } from 'lucide-react'
 import { useDragAndDrop } from '../../hooks/useDragAndDrop'
 import { apiClient } from '../../lib/apiClient'
 import { UnassignedTriage } from './UnassignedTriage'
 import {
-  accessNote, BREAKDOWN_SHOWN, buildSessions, cardFolderOf, fileIndicesWithStatus, foldBreakdown, photoCountsByKey,
+  accessNote, BREAKDOWN_SHOWN, buildSessions, cardFolderOf, deploymentIdOf, fileIndicesWithStatus, foldBreakdown, photoCountsByKey,
   resolutionBreakdown, selectForUpload, unresolvedFileIndices, uploadButtonState, withoutTestPhotos,
 } from './unassignedSessions'
 import type { ClaimVerdict, ResolutionStatus } from './unassignedSessions'
@@ -45,6 +45,8 @@ import { useAuth } from '../../hooks/useAuth'
 import { useProjectSelection } from '../../hooks/useProjectSelection'
 import { PROJECT_ROLES_KEY, useProjectRoles } from '../../hooks/useProjectRoles'
 import { useCamtrapImport } from '../../hooks/useCamtrapImport'
+import { useAlreadyUploaded } from '../../hooks/useAlreadyUploaded'
+import type { PrecheckCandidate } from '../../lib/alreadyUploaded'
 import './upload.css'
 
 /** What happens to each line of the breakdown, in the user's terms. */
@@ -106,6 +108,8 @@ export function UploadFlow() {
   const [showTriage, setShowTriage] = useState(false)
   // Whether to run SpeciesNet + Wildlife Brain after upload (server default: on).
   const [runAi, setRunAi] = useState(true)
+  // Leave out the photos that are already uploaded (#749); the notice offering it shows only when some are.
+  const [skipUploaded, setSkipUploaded] = useState(true)
 
   // What /validate and the role check say about claims that matched no deployment the user can
   // upload to, keyed by the claim sent (full EXIF id or card-folder prefix).
@@ -183,6 +187,7 @@ export function UploadFlow() {
     setShowAllRows(false)
     camtrap.reset()
     setShowTriage(false)
+    setSkipUploaded(true)
   }
 
   // ── File processing (routing image vs ZIP) ─────────────────────────────────
@@ -311,6 +316,20 @@ export function UploadFlow() {
     return unresolvedFileIndices(files, filePaths, exifIds, deployments).filter((i) => !blocked.has(i))
   }, [files, filePaths, exifIds, deployments, uploadMode, blockedIndices])
 
+  // Ask, before the upload, which of the photos that matched a deployment are already in it (#749).
+  // Not raw BMP frames: the server re-encodes them, so their bytes are not the archived photo's.
+  const reading = exifRead !== null
+  const precheckCandidates = useMemo((): PrecheckCandidate[] | null => {
+    if (uploadMode !== 'images' || reading || !listSettled) return null
+    return fileIndicesWithStatus(files, filePaths, exifIds, breakdown, ['matched']).flatMap((i) => {
+      if (files[i].name.toLowerCase().endsWith('.bmp')) return []
+      const deploymentId = deploymentIdOf(files[i], filePaths[i], exifIds[i], deployments)
+      return deploymentId ? [{ index: i, file: files[i], deploymentId }] : []
+    })
+  }, [uploadMode, reading, listSettled, files, filePaths, exifIds, breakdown, deployments])
+  const alreadyUploaded = useAlreadyUploaded(precheckCandidates)
+  const skippedAsUploaded = skipUploaded ? alreadyUploaded.size : 0
+
   const triageSessions = useMemo(
     () => (unresolvedIndices.length ? buildSessions(files, filePaths, unresolvedIndices, exifIds) : []),
     [files, filePaths, unresolvedIndices, exifIds],
@@ -336,7 +355,10 @@ export function UploadFlow() {
     // unassigned, which the server would drop anyway, and not the photos the user skipped in
     // triage, even where the list has since resolved them.
     const assigned = new Set((sessionAssignments ?? []).flatMap((g) => g.indices))
-    const excluded = new Set([...blockedIndices, ...skippedIndices, ...unresolvedIndices.filter((i) => !assigned.has(i))])
+    const excluded = new Set([
+      ...blockedIndices, ...skippedIndices, ...unresolvedIndices.filter((i) => !assigned.has(i)),
+      ...(skipUploaded ? alreadyUploaded : []),
+    ])
     const send = selectForUpload(files, filePaths, excluded, sessionAssignments, captureTimesRef.current)
     if (send.files.length === 0) return
 
@@ -377,19 +399,8 @@ export function UploadFlow() {
 
   // Per-file deployment resolution, EXIF first (exact id), folder prefix second.
   // Returns undefined when neither names a deployment the user can see.
-  const resolveDeploymentId = (i: number): string | undefined => {
-    const exifId = exifIds[i]
-    if (exifId) {
-      const hit = deployments.find((d) => d.id.toLowerCase() === exifId)
-      if (hit) return hit.id
-    }
-    const pfx = cardFolderOf(filePaths[i] ?? files[i]?.name ?? '')
-    if (pfx) {
-      const hit = deployments.find((d) => d.id.toUpperCase().startsWith(pfx))
-      if (hit) return hit.id
-    }
-    return undefined
-  }
+  const resolveDeploymentId = (i: number): string | undefined =>
+    deploymentIdOf(files[i], filePaths[i], exifIds[i], deployments)
 
   // What the selection claims to belong to, for the summary tile and the assignment
   // panel's wording: every distinct EXIF id, plus the folder prefix of frames that carry none.
@@ -404,8 +415,7 @@ export function UploadFlow() {
   // startUpload refuses to start while a previous batch loop is still sending
   // (busyRef), so say so instead of letting the click do nothing.
   const sending = phase === 'uploading'
-  const reading = exifRead !== null
-  const sendable = files.length - blockedIndices.length
+  const sendable = files.length - blockedIndices.length - skippedAsUploaded
   const { disabled: uploadDisabled, label: uploadLabel } = uploadButtonState({ reading, listSettled, sending, sendable })
   const shownRows = showAllRows ? breakdown : foldBreakdown(breakdown)
   const signedInNote = accessNote(breakdown, user?.email)
@@ -545,6 +555,20 @@ export function UploadFlow() {
                 </button>
               )}
               {signedInNote && <p className="upload-breakdown-note">{signedInNote}</p>}
+            </div>
+          )}
+
+          {/* Only when some of the photos are already uploaded; otherwise nothing changes here (#749) */}
+          {alreadyUploaded.size > 0 && (
+            <div className="upload-already" role="status">
+              <div className="upload-already-title">
+                <Info size={14} aria-hidden="true" />
+                {alreadyUploaded.size.toLocaleString()} of {files.length.toLocaleString()} photos are already uploaded
+              </div>
+              <label className="upload-check">
+                <input type="checkbox" checked={skipUploaded} onChange={(e) => setSkipUploaded(e.target.checked)} />
+                <span>Skip them{!skipUploaded && <span className="upload-muted"> (they will be sent again, and left out on arrival)</span>}</span>
+              </label>
             </div>
           )}
 
