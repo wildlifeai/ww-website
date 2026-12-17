@@ -20,6 +20,10 @@ Before you upload, **Where these photos will go** lists each deployment the phot
 
 To upload photos that were left out, either **Log out** from the account menu and sign in with an account that is a member of the project, such as the one that deployed the camera, or ask an admin of the project to make you a member, then select the folder again.
 
+## Photos already uploaded
+
+When some of the photos you picked are already in your library, the summary says how many, for example "6,738 of 6,738 photos are already uploaded", with **Skip them** ticked, so only the new photos are sent. When none are, you see nothing extra. Untick it to send them all anyway; the ones already there are still not saved twice.
+
 ## Capture sessions
 
 Photos that match no deployment are grouped into capture sessions: the same camera id or card folder, with no gap over six hours. For each session, assign an existing deployment, create a new one from the photos (under the camera's id, so the phone app's copy lines up), or skip it. Skipped photos are not uploaded.

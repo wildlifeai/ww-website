@@ -102,7 +102,10 @@ Rules:
   goes in `requirements-lambda.txt`, which adds the CPU clustering stack (hdbscan, umap-learn,
   scikit-learn) to `requirements.txt`.
 * Status is mirrored to Supabase `api_jobs`, so `/api/jobs/{id}` polling works cross-process. Rely on
-  that rather than in-memory state.
+  that rather than in-memory state. A running job's row is written at most every
+  `SYNC_MIN_INTERVAL_SECONDS` (5 s) and keeps its newest `EVENTS_KEPT_IN_DB` events, because a write
+  per progress event used up production's disk IO budget (Dec 2026). So another process can see a
+  running job up to 5 s late; a terminal status and `flush_pending_syncs()` write at once.
 * `api_jobs` also holds the run-lock leases (`status = 'lock'`, `services/locks.py`). A new reader
   of `api_jobs` filters by status or `job_data->>kind`, never takes every row.
   The reaper deletes a finished job's row `FINISHED_JOB_RETENTION_DAYS` after its last update

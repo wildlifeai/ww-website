@@ -207,6 +207,28 @@ export interface ResolutionRow {
   status: ResolutionStatus
 }
 
+/**
+ * The deployment a frame goes to: the one its EXIF id names, else the one its card folder prefixes,
+ * else undefined when neither names a deployment in `deployments`.
+ */
+export function deploymentIdOf(
+  file: File | undefined,
+  path: string | undefined,
+  exifId: string | null | undefined,
+  deployments: { id: string }[],
+): string | undefined {
+  if (exifId) {
+    const hit = deployments.find((d) => d.id.toLowerCase() === exifId)
+    if (hit) return hit.id
+  }
+  const pfx = cardFolderOf(path ?? file?.name ?? '')
+  if (pfx) {
+    const hit = deployments.find((d) => d.id.toUpperCase().startsWith(pfx))
+    if (hit) return hit.id
+  }
+  return undefined
+}
+
 /** What a frame claims to belong to: its EXIF deployment id, else its card folder, else null. */
 export function fileClaim(file: File, path: string | undefined, exifId: string | null | undefined): string | null {
   return exifId ?? cardFolderOf(path ?? file.name) ?? null

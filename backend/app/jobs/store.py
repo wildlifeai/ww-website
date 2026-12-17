@@ -51,6 +51,12 @@ _summary_locks: Dict[str, asyncio.Lock] = {}
 # it; the Lambda middleware and the cpu-function dispatch drain all (flush_pending_syncs()).
 _pending_sync_tasks: dict[str, set[asyncio.Task]] = {}
 
+# The write throttle (SYNC_MIN_INTERVAL_SECONDS): when each job was last written (monotonic
+# seconds), the jobs whose scheduled write has not yet read the job, and the event that ends its wait.
+_last_sync_at: dict[str, float] = {}
+_sync_waiting: set[str] = set()
+_sync_wake: dict[str, asyncio.Event] = {}
+
 # Statuses after which no further work happens: their sync must be durable, and their rows are
 # deleted FINISHED_JOB_RETENTION_DAYS after their last update.
 _TERMINAL_STATUSES = (JobStatus.COMPLETED.value, JobStatus.COMPLETED_WITH_ERRORS.value, JobStatus.FAILED.value)
@@ -65,6 +71,17 @@ FINISHED_JOB_RETENTION_DAYS = 90
 _HEARTBEAT_INTERVAL_SECONDS = 60
 
 MAX_EVENTS_RETURNED = 50
+
+# A running job's api_jobs row is written at most this often. Each write is the whole row with
+# its event log, and a job emits many events, so one write per event used up the production
+# database's disk IO budget during a large upload (Dec 2026). A write waiting out the
+# interval carries every change made meanwhile, since it reads the job at write time. A terminal
+# status and flush_pending_syncs() write at once.
+SYNC_MIN_INTERVAL_SECONDS = 5.0
+
+# Events kept in api_jobs.job_data: the newest, as many as get_job returns and some to spare.
+# Each event carries its seq, so a reader that follows by seq loses nothing it was shown.
+EVENTS_KEPT_IN_DB = 2 * MAX_EVENTS_RETURNED
 
 T = TypeVar("T")
 
@@ -186,7 +203,7 @@ async def _sync_to_supabase(job_id: str, *, flush: bool = False) -> None:
         # ``list(...)`` is a single GIL-held copy (atomic); the Python-level
         # comprehension then iterates our private copy.
         events_raw = list(_memory_events.get(f"{key}:events", []))
-        data_json["events"] = [json.loads(e) for e in events_raw]
+        data_json["events"] = [json.loads(e) for e in events_raw[-EVENTS_KEPT_IN_DB:]]
         client = create_service_client()
         status_val = data_json.get("status", "queued")
         client.table("api_jobs").upsert({"id": job_id, "status": status_val, "job_data": data_json}).execute()
@@ -201,10 +218,30 @@ async def _sync_to_supabase(job_id: str, *, flush: bool = False) -> None:
             log("supabase_sync_skipped", job_id=job_id, error=str(e))
 
     if flush:
+        _last_sync_at[job_id] = asyncio.get_running_loop().time()
         await asyncio.to_thread(_run_sync)
         return
 
-    task = asyncio.create_task(asyncio.to_thread(_run_sync))
+    if job_id in _sync_waiting:
+        # A write is already waiting and has not read the job yet: it will carry this change.
+        return
+
+    async def _throttled() -> None:
+        loop = asyncio.get_running_loop()
+        wait = _last_sync_at.get(job_id, -math.inf) + SYNC_MIN_INTERVAL_SECONDS - loop.time()
+        if wait > 0 and not wake.is_set():
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(wake.wait(), wait)
+        # From here a new change needs a write of its own: this one may already have read the job.
+        _sync_waiting.discard(job_id)
+        if _sync_wake.get(job_id) is wake:
+            del _sync_wake[job_id]
+        _last_sync_at[job_id] = loop.time()
+        await asyncio.to_thread(_run_sync)
+
+    _sync_waiting.add(job_id)
+    wake = _sync_wake[job_id] = asyncio.Event()
+    task = asyncio.create_task(_throttled())
     _pending_sync_tasks.setdefault(job_id, set()).add(task)
 
     def _discard(t: asyncio.Task) -> None:
@@ -226,6 +263,10 @@ async def flush_pending_syncs(job_id: Optional[str] = None) -> None:
     the environment freezes, and the dispatch to the ``cpu`` function's, so the job's row is
     there when the function starts.
     """
+    # A write waiting out SYNC_MIN_INTERVAL_SECONDS goes now.
+    for waiting, wake in list(_sync_wake.items()):
+        if job_id is None or waiting == job_id:
+            wake.set()
     if job_id is not None:
         pending = [t for t in _pending_sync_tasks.get(job_id, set()) if not t.done()]
     else:
@@ -956,6 +997,7 @@ async def update_job(
         # the drain to THIS job so another job's slow sync can't stall completion.
         await flush_pending_syncs(job_id)
         await _sync_to_supabase(job_id, flush=True)
+        _last_sync_at.pop(job_id, None)
     else:
         await _sync_to_supabase(job_id)
 
