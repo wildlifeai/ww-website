@@ -88,6 +88,9 @@ class _Query:
     def gte(self, col, val):
         return self._add(lambda r: r.get(col) is not None and r.get(col) >= val)
 
+    def gt(self, col, val):
+        return self._add(lambda r: r.get(col) is not None and r.get(col) > val)
+
     def order(self, col, desc=False):
         self.orders.append((col, desc))
         return self
@@ -188,6 +191,42 @@ async def test_fetch_media_pages_past_1000_rows(monkeypatch):
 
     assert result.total_media == 1300
     assert calls == [(DEP, [f"m{i:04d}" for i in range(1200, 2500)])]
+
+
+async def test_photos_are_read_by_id_and_run_in_capture_order_with_no_timestamp_last(monkeypatch):
+    # Ids against capture order, a tie on the timestamp, a fraction of a second and a photo with none.
+    media = [
+        _media(1, ts=None),
+        _media(2, ts="2026-10-08T03:00:01+00:00"),
+        _media(3, ts="2026-10-08T03:00:00.5+00:00"),
+        _media(4, ts="2026-10-08T03:00:00+00:00"),
+        _media(5, ts="2026-10-08T03:00:01+00:00"),
+    ]
+    db = _Db(media)
+    calls: list = []
+    monkeypatch.setattr(pipeline, "create_service_client", lambda: db)
+    monkeypatch.setattr(pipeline, "get_step", lambda t: _RecordingStep(t, calls=calls))
+
+    await run_pipeline(DEP, [PipelineStepType.SPECIESNET])
+
+    assert calls == [(DEP, ["m0004", "m0003", "m0002", "m0005", "m0001"])]
+
+
+def test_a_page_asks_for_the_rows_after_the_last_id_never_an_offset():
+    from app.services.db_utils import read_all_by_key
+
+    db = _Db([_media(i) for i in range(2500)])
+    queries: list = []
+
+    def build():
+        queries.append(db.table("media").select("id").eq("deployment_id", DEP))
+        return queries[-1]
+
+    rows = read_all_by_key(build)
+
+    assert [r["id"] for r in rows] == [f"m{i:04d}" for i in range(2500)]
+    # Three pages of at most 1,000, each from the top of what is left.
+    assert [q.window for q in queries] == [(0, 999)] * 3
 
 
 # ── Part 2: human verdicts ───────────────────────────────────────────

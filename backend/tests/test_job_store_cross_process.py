@@ -279,7 +279,10 @@ class _ApiJobsQuery:
         for op, column, value in self.filters:
             if op == "in" and row[column] not in value:
                 return False
-            if op == "eq" and row[column] != value:
+            if op == "eq" and column == "job_data->>kind":
+                if (row.get("job_data") or {}).get("kind") != value:
+                    return False
+            elif op == "eq" and row[column] != value:
                 return False
             if op == "lt" and not datetime.fromisoformat(row[column]) < datetime.fromisoformat(value):
                 return False
@@ -327,6 +330,13 @@ def _every_status_rows() -> list[dict]:
     ]
 
 
+@pytest.fixture(autouse=True)
+def _cleanup_hour(monkeypatch):
+    """The reaper's daily delete is due: its hour is now, and this process has not run it today."""
+    monkeypatch.setattr(store, "FINISHED_JOB_CLEANUP_HOUR_UTC", datetime.now(timezone.utc).hour)
+    monkeypatch.setattr(store, "_cleanup_day", None)
+
+
 async def test_finished_jobs_past_90_days_are_deleted_and_newer_or_open_ones_kept(monkeypatch):
     db = _ApiJobs(_every_status_rows())
     monkeypatch.setattr(store, "create_service_client", lambda: db)
@@ -335,22 +345,63 @@ async def test_finished_jobs_past_90_days_are_deleted_and_newer_or_open_ones_kep
     assert db.ids() == {"done-new", "queued-old", "processing-old", "batch-waiting", "batch-leased", "lease-row"}
 
 
-async def test_the_delete_sent_to_postgrest_is_exactly_the_rule(monkeypatch):
+async def test_a_finished_upload_job_is_deleted_after_7_days_and_an_open_one_kept(monkeypatch):
+    db = _ApiJobs(
+        [
+            _row("upload-old", "completed", 8, kind="upload"),
+            _row("upload-failed-old", "failed", 8, kind="upload"),
+            _row("upload-new", "completed", 6, kind="upload"),
+            _row("upload-open", "processing", 8, kind="upload"),
+            _row("ai-old", "completed", 8, kind="ai_pipeline"),
+            _row("no-kind", "completed", 8),
+        ]
+    )
+    monkeypatch.setattr(store, "create_service_client", lambda: db)
+
+    assert await store.delete_finished_jobs() == 2
+    assert db.ids() == {"upload-new", "upload-open", "ai-old", "no-kind"}
+
+
+async def test_the_deletes_sent_to_postgrest_are_exactly_the_rule(monkeypatch):
     db = _ApiJobs(_every_status_rows())
     monkeypatch.setattr(store, "create_service_client", lambda: db)
 
     await store.delete_finished_jobs()
 
-    [(options, filters)] = db.deletes
-    # One statement, counted, with no rows sent back.
-    assert options == {"count": CountMethod.exact, "returning": ReturnMethod.minimal}
-    [status_filter, age_filter] = filters
-    assert status_filter == ("in", "status", ["completed", "completed_with_errors", "failed"])
-    assert age_filter[:2] == ("lt", "updated_at")
-    cutoff = datetime.fromisoformat(age_filter[2])
-    expected = datetime.now(timezone.utc) - timedelta(days=store.FINISHED_JOB_RETENTION_DAYS)
-    assert abs(cutoff - expected) < timedelta(minutes=1)
-    assert store.FINISHED_JOB_RETENTION_DAYS == 90
+    # Two statements, counted, with no rows sent back: the upload jobs, then every kind.
+    [(upload_options, upload_filters), (options, filters)] = db.deletes
+    assert upload_options == options == {"count": CountMethod.exact, "returning": ReturnMethod.minimal}
+    for found, days in ((upload_filters, store.FINISHED_UPLOAD_RETENTION_DAYS), (filters, store.FINISHED_JOB_RETENTION_DAYS)):
+        status_filter, age_filter = found[:2]
+        assert status_filter == ("in", "status", ["completed", "completed_with_errors", "failed"])
+        assert age_filter[:2] == ("lt", "updated_at")
+        cutoff = datetime.fromisoformat(age_filter[2])
+        assert abs(cutoff - (datetime.now(timezone.utc) - timedelta(days=days))) < timedelta(minutes=1)
+    assert upload_filters[2:] == [("eq", "job_data->>kind", "upload")] and filters[2:] == []
+    assert (store.FINISHED_UPLOAD_RETENTION_DAYS, store.FINISHED_JOB_RETENTION_DAYS) == (7, 90)
+
+
+def test_the_delete_is_due_once_a_day_in_its_hour():
+    hour = store.FINISHED_JOB_CLEANUP_HOUR_UTC
+    at = datetime(2026, 12, 18, hour, 20, tzinfo=timezone.utc)
+    assert store.cleanup_due(at, None)
+    assert store.cleanup_due(at, "2026-12-17")
+    assert not store.cleanup_due(at, "2026-12-18")
+    assert not store.cleanup_due(at.replace(hour=(hour + 1) % 24), None)
+
+
+async def test_the_reaper_sends_the_delete_once_a_day_not_on_every_run(monkeypatch):
+    db = _ApiJobs([_row("done-old", "completed", 91)])
+    monkeypatch.setattr(store, "create_service_client", lambda: db)
+
+    await store.reap_stale_jobs(max_age_minutes=60)
+    await store.reap_stale_jobs(max_age_minutes=60)
+    assert len(db.deletes) == 2  # the one run's two statements
+
+    monkeypatch.setattr(store, "FINISHED_JOB_CLEANUP_HOUR_UTC", (datetime.now(timezone.utc).hour + 1) % 24)
+    monkeypatch.setattr(store, "_cleanup_day", None)
+    await store.reap_stale_jobs(max_age_minutes=60)
+    assert len(db.deletes) == 2
 
 
 async def test_the_reaper_deletes_after_failing_and_keeps_what_it_just_failed(monkeypatch):

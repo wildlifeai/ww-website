@@ -3,7 +3,7 @@
 """Supabase query helpers: typed row access and pagination.
 
 fetch_all_rows() is a direct port of db_utils.py fetch_all_rows() for backend use; read_all()
-pages a filtered query.
+pages a filtered query, and read_all_by_key() pages a large one by its key.
 """
 
 from typing import Any, Callable, Dict, List, Optional, cast
@@ -45,6 +45,27 @@ def read_all(build_query: Callable[[], Any], page_size: int = 1000) -> List[Row]
     rows: List[Row] = []
     while True:
         page = rows_of(build_query().range(len(rows), len(rows) + page_size - 1).execute())
+        rows.extend(page)
+        if len(page) < page_size:
+            return rows
+
+
+def read_all_by_key(build_query: Callable[[], Any], key: str = "id", page_size: int = 1000) -> List[Row]:
+    """Every row of a filtered read of a large table, in ``key`` order, a page at a time after
+    the last ``key`` read.
+
+    ``build_query`` returns the query afresh, unordered, and selects ``key``, which is unique
+    among its rows. Unlike :func:`read_all`, whose page N makes the database read and drop the
+    pages before it, each page reads its own rows only, given an index on the filter's columns
+    and ``key`` (``media`` has one on ``deployment_id, id``). Sort the answer afterwards for any
+    other order.
+    """
+    rows: List[Row] = []
+    while True:
+        query = build_query()
+        if rows:
+            query = query.gt(key, rows[-1][key])
+        page = rows_of(query.order(key).limit(page_size).execute())
         rows.extend(page)
         if len(page) < page_size:
             return rows

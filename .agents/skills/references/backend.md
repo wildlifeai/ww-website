@@ -108,8 +108,12 @@ Rules:
   running job up to 5 s late; a terminal status and `flush_pending_syncs()` write at once.
 * `api_jobs` also holds the run-lock leases (`status = 'lock'`, `services/locks.py`). A new reader
   of `api_jobs` filters by status or `job_data->>kind`, never takes every row.
-  The reaper deletes a finished job's row `FINISHED_JOB_RETENTION_DAYS` after its last update
-  (`delete_finished_jobs`, #486), so nothing may count on an old job's row being there.
+  The reaper deletes a finished job's row `FINISHED_JOB_RETENTION_DAYS` after its last update,
+  and a finished upload job's after `FINISHED_UPLOAD_RETENTION_DAYS` (`delete_finished_jobs`,
+  #486), once a day, so nothing may count on an old job's row being there.
+* Read all of a deployment's `media` with `read_all_by_key` (`services/db_utils.py`), never
+  `read_all`: an offset page makes the database read every page before it, and `media` rows are
+  wide. Sort the answer in Python when the order matters, as `fetch_pipeline_media` does.
 * The AWS path was merged in #442; the code defaults run jobs in-process (`WORKER_BACKEND` is
   `local`) and `template.yaml` sets `lambda` on the AWS stacks. The cluster
   runs only the models; ingest writes the rows with the same pipeline code. Contracts and status:
