@@ -573,6 +573,11 @@ in the `cpu` function's ([Lambda logs](#lambda-logs)). The age-based reaper (`re
 `backend/app/jobs/store.py`), which the scheduled tick runs on AWS, fails a job that has stopped
 reporting.
 
+**Requests time out, sign-in answers 503, the staging backup fails**
+
+The production database has probably run out of its Disk IO budget: follow
+[database-disk-io.md](database-disk-io.md).
+
 **Model conversion fails: "Vela command not found"**
 
 The `ethos-u-vela` package needs to be installed in the container. Verify it's in `requirements.txt` and the Docker image was rebuilt.
