@@ -184,9 +184,12 @@ create_job() → queued → processing → completed
   tick on Lambda. A job waiting for the REANNZ batch keeps its own limits, and so does one whose own
   next call waits for a `cpu` instance (`next_call_reap_decision`,
   [#730](https://github.com/wildlifeai/ww-website/issues/730)). Nothing is failed at boot.
-- **Finished jobs**: the same run deletes a `completed`, `completed_with_errors` or `failed` job once
-  its `updated_at` is `FINISHED_JOB_RETENTION_DAYS` old (`delete_finished_jobs`, `jobs/store.py`), so
-  Processing history goes back that far. The retention is ww-backend's contract
+- **Finished jobs**: once a day, in the hour `FINISHED_JOB_CLEANUP_HOUR_UTC`, the same run deletes a
+  `completed`, `completed_with_errors` or `failed` job once its `updated_at` is
+  `FINISHED_JOB_RETENTION_DAYS` (90) old, and a finished upload job after
+  `FINISHED_UPLOAD_RETENTION_DAYS` (7), since an upload makes a job for every batch of photos
+  (`delete_finished_jobs`, `jobs/store.py`). So Processing history goes back 90 days, and 7 for
+  uploads. The retention is ww-backend's contract
   ([`DATABASE_REFERENCE.md`](https://github.com/wildlifeai/ww-backend/blob/dev/documentation/resources/DATABASE_REFERENCE.md),
   Other tables, `api_jobs`); open jobs and lock rows are never deleted.
 - **Frontend**: the upload dock reads every unfinished job of the upload with one

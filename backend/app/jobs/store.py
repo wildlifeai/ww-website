@@ -65,6 +65,17 @@ _TERMINAL_STATUSES = (JobStatus.COMPLETED.value, JobStatus.COMPLETED_WITH_ERRORS
 # (#486), so the database needs no pg_cron job for it (ww-backend#364). The contract is
 # ww-backend's documentation/resources/DATABASE_REFERENCE.md (Other tables, api_jobs).
 FINISHED_JOB_RETENTION_DAYS = 90
+# A finished upload job is kept this long instead. An upload makes one job for every batch of
+# photos, each with its event history, so they are most of the table after a large upload, and
+# nothing reads one once its upload is over: the photos are in media.
+FINISHED_UPLOAD_RETENTION_DAYS = 7
+# The UTC hour in which the reaper deletes finished jobs, once a day: 1 or 2 am in New Zealand,
+# before the nightly jobs (13 and 14) and ww-backend's backup (14:30). Every tick used to send the
+# delete, which timed out 354 times in a day when production's disk IO budget ran out (Dec 2026).
+FINISHED_JOB_CLEANUP_HOUR_UTC = 12
+# The UTC day this process last ran the delete on. A new Lambda environment starts without it,
+# so the delete can run a few times in its hour, never all day.
+_cleanup_day: Optional[str] = None
 
 # How often job_heartbeat() refreshes api_jobs.updated_at during a long pipeline step.
 # Must stay well under the stale-job reaper's 60-min window.
@@ -288,8 +299,8 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
     progress/status write (at minimum once per deployment for AI jobs), so anything silent
     for an hour is genuinely dead. Returns the number of jobs reaped.
 
-    Then it deletes the finished jobs past their retention (:func:`delete_finished_jobs`),
-    whether or not the first step worked.
+    Then, once a day (:func:`cleanup_due`), it deletes the finished jobs past their retention
+    (:func:`delete_finished_jobs`), whether or not the first step worked.
 
     A batch job whose lease the cluster released is asked about first by
     ``jobs/ingest.released_lease_decision``, which queues again each results part whose ingest
@@ -375,44 +386,60 @@ async def reap_stale_jobs(max_age_minutes: int = 60) -> int:
     except Exception as e:
         logger.warning("reap_stale_jobs_failed", error=str(e))
         reaped = 0
-    await delete_finished_jobs()
+    global _cleanup_day
+    now = datetime.now(timezone.utc)
+    if cleanup_due(now, _cleanup_day):
+        _cleanup_day = now.date().isoformat()
+        await delete_finished_jobs()
     return reaped
 
 
-async def delete_finished_jobs(older_than_days: int = FINISHED_JOB_RETENTION_DAYS) -> int:
-    """Delete the finished jobs whose ``updated_at`` is over ``older_than_days`` old; returns how many.
+def cleanup_due(now: datetime, last_day: Optional[str]) -> bool:
+    """Whether the reaper deletes finished jobs on this run: in the cleanup's hour, and not yet
+    on this UTC day in this process."""
+    return now.hour == FINISHED_JOB_CLEANUP_HOUR_UTC and last_day != now.date().isoformat()
 
-    The filter names the finished statuses only (``_TERMINAL_STATUSES``), so a queued or
+
+async def delete_finished_jobs(
+    older_than_days: int = FINISHED_JOB_RETENTION_DAYS, uploads_older_than_days: int = FINISHED_UPLOAD_RETENTION_DAYS
+) -> int:
+    """Delete the finished jobs whose ``updated_at`` is over ``older_than_days`` old, and the
+    finished upload jobs over ``uploads_older_than_days`` old; returns how many.
+
+    The filters name the finished statuses only (``_TERMINAL_STATUSES``), so a queued or
     processing job, one waiting for or leased to the REANNZ batch, and a lock row
     (``status = 'lock'``, ``services/locks.py``) are kept whatever their age. ``updated_at`` is
     the column, set to now() on insert and by ww-backend's trigger ``trg_api_jobs_updated_at``
     on every update.
 
-    One DELETE, with no rows sent back. The first run deletes every finished job already past
-    the retention, at most the whole table; each later run only those that crossed it since.
-    It runs from every API replica and from the Lambda tick: a second run finds nothing, and a
-    failed one is retried by the next.
+    Two DELETEs, with no rows sent back, each read from ww-backend's index on the finished jobs'
+    ``updated_at``. The first run deletes every finished job already past its retention, at
+    most the whole table; each later run only those that crossed it since. It runs from every
+    API replica and from the Lambda tick, in the cleanup's hour (:func:`cleanup_due`): a second
+    run finds nothing, and a failed one is retried by the next, or the next day.
     """
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=older_than_days)).isoformat()
+    now = datetime.now(timezone.utc)
 
-    def _run() -> int:
-        resp = (
+    def _run(days: int, kind: Optional[str]) -> int:
+        query = (
             create_service_client()
             .table("api_jobs")
             .delete(count=CountMethod.exact, returning=ReturnMethod.minimal)
             .in_("status", list(_TERMINAL_STATUSES))
-            .lt("updated_at", cutoff)
-            .execute()
+            .lt("updated_at", (now - timedelta(days=days)).isoformat())
         )
-        return resp.count or 0
+        if kind:
+            query = query.eq("job_data->>kind", kind)
+        return query.execute().count or 0
 
+    deleted = 0
     try:
-        deleted = await asyncio.to_thread(_run)
+        deleted += await asyncio.to_thread(_run, uploads_older_than_days, "upload")
+        deleted += await asyncio.to_thread(_run, older_than_days, None)
     except Exception as e:
         logger.warning("delete_finished_jobs_failed", error=str(e))
-        return 0
     if deleted:
-        logger.info("finished_jobs_deleted", count=deleted, older_than_days=older_than_days)
+        logger.info("finished_jobs_deleted", count=deleted, older_than_days=older_than_days, uploads_older_than_days=uploads_older_than_days)
     return deleted
 
 
