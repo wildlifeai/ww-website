@@ -33,7 +33,7 @@ from app.schemas.pipeline import (
 )
 from app.services import inference_cache
 from app.services.bioclip_service import BIOCLIP_VERSION
-from app.services.db_utils import read_all, rows_of
+from app.services.db_utils import read_all, read_all_by_key, rows_of
 from app.services.speciesnet_service import SPECIESNET_VERSION, taxon_name
 from app.services.supabase_client import create_service_client
 
@@ -1892,6 +1892,17 @@ def deployment_lock_name(deployment_id: str) -> str:
     return f"pipeline:deployment:{deployment_id}"
 
 
+def _capture_order(media: dict) -> tuple:
+    """Sort key for ``ORDER BY timestamp, id`` as Postgres gives it: a photo with no timestamp last."""
+    try:
+        taken = datetime.fromisoformat(media["timestamp"]) if media.get("timestamp") else None
+    except (TypeError, ValueError):
+        taken = None
+    if taken is not None and taken.tzinfo is None:
+        taken = taken.replace(tzinfo=timezone.utc)
+    return (taken is None, taken or datetime.min.replace(tzinfo=timezone.utc), str(media.get("id") or ""))
+
+
 def fetch_pipeline_media(
     svc,
     deployment_id: str,
@@ -1927,7 +1938,8 @@ def fetch_pipeline_media(
       BioCLIP, evidence fusion) its own rows on a photo, so the photos are finished and no row
       is written twice.
 
-    Every read pages past PostgREST's 1,000-row cap; id breaks ordering ties.
+    Every read pages past PostgREST's 1,000-row cap. The photos come back in capture order,
+    id breaking ties.
     """
     step_versions = {
         PipelineStepType.SPECIESNET: SPECIESNET_VERSION,
@@ -1949,9 +1961,12 @@ def fetch_pipeline_media(
         # image-backed rows, not the fileless CSV references that would choke media_prep).
         if media_ids:
             q = q.in_("id", media_ids)
-        return q.order("timestamp").order("id")
+        return q
 
-    rows = read_all(_media_query)
+    # By id, a page after the last one read, then put in capture order here: paging in capture
+    # order by offset read the deployment's photos again for every page, 26 times over for a
+    # deployment of 25,000, on each of the cluster's lease requests (Dec 2026).
+    rows = sorted(read_all_by_key(_media_query), key=_capture_order)
     if force or not rows:
         return rows
     if resume:
