@@ -24,6 +24,9 @@ Windows gotchas that silently rewrite a whole file to CRLF, avoid them:
   content change of a few lines that reports hundreds of changed lines is a line-ending rewrite, not your
   edit.
 
+In PowerShell, the execution policy blocks `npx` (its `npx.ps1`): run `npx.cmd` (for example
+`npx.cmd supabase login`) rather than changing the policy.
+
 Verify before committing:
 
 ```bash
@@ -78,6 +81,11 @@ How the accounts are laid out and how a person signs in:
 * This repository is public: account IDs, the access portal address and ARNs that carry an
   account ID stay out of it, and out of its Actions logs, which are public too: GitHub secrets
   (masked in logs, unlike variables) and `~/.aws/config` hold them.
+* When the production database runs out of Disk IO (timeouts, sign-in 503s, failed backups),
+  follow [database-disk-io.md](../../../documentation/resources/database-disk-io.md). Its first
+  step in AWS, disabling the `ApiFunctionTick` schedule in `ww-prod`, is the maintainer's to take:
+  it is under EventBridge **Scheduler**, not Rules. Do not add diagnostic queries to a struggling
+  database.
 * CI does not check `infra/aws/*.yaml`. After a change, run
   `sam validate --lint --template-file infra/aws/template.yaml --profile ww-dev --region ap-southeast-6`,
   and before adding a resource type, check Auckland offers it:

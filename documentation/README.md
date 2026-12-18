@@ -25,6 +25,7 @@ engineering hand-offs, whose status is on the [status board](development%20repor
 | [demo-account](resources/demo-account.md) | Read-only "Try the demo" account: access, 3-layer read-only enforcement, API usage, per-environment seeding |
 | [deployment-guide](resources/deployment-guide.md) | Dev/prod environments, AWS + Cloudflare, the settings each subsystem needs (the AWS and REANNZ ones included), CI/CD, vector store (pgvector in Supabase), security checklist |
 | [cloud-infrastructure](resources/cloud-infrastructure.md) | **Inventory + maintenance** of every AWS, REANNZ, Supabase, Cloudflare and Drive resource: what exists, what's essential vs sprawl, quarterly review checklist |
+| [database-disk-io](resources/database-disk-io.md) | Runbook for when the production database runs out of Disk IO: symptoms, where to check, pacing uploads, turning the 5-minute tick off and on, and the Dec 2026 fixes |
 | [ai-model-pipeline](resources/ai-model-pipeline.md) | Edge Impulse → Vela on-camera model conversion |
 | [embedded-model-lifecycle](resources/embedded-model-lifecycle.md) | End-to-end on-device model flow across website / backend / mobile / firmware |
 | [dual-ai-production-rollout](resources/dual-ai-production-rollout.md) | Runbook to promote dual-AI (Camera AI + Cloud AI / edge reflection) from dev → staging → production, incl. the firmware gating dependency and rollout checklist |
