@@ -58,6 +58,19 @@ describe('findAlreadyUploaded', () => {
     expect(post).toHaveBeenCalledTimes(2)
   })
 
+  it('tells the caller what it has found after each answer, growing to the whole set', async () => {
+    const all = candidates(100)
+    const uploaded = new Set(await Promise.all(all.slice(0, 60).map((c) => uploadHash(c.file, c.deploymentId))))
+    const post = vi.fn(async (b: PrecheckBody) => b.deployments.flatMap((d) => d.file_hashes.filter((h) => uploaded.has(h))))
+    const sizes: number[] = []
+    const found = await findAlreadyUploaded(all, post, () => false, (f) => sizes.push(f.size))
+    expect(sizes).toHaveLength(2)
+    expect(sizes[0]).toBeGreaterThan(0)
+    expect(sizes[0]).toBeLessThan(60)
+    expect(sizes[1]).toBe(60)
+    expect(found.size).toBe(60)
+  })
+
   it('finds nothing rather than failing when the server cannot answer', async () => {
     const post = vi.fn(async () => { throw new Error('down') })
     expect((await findAlreadyUploaded(candidates(30), post)).size).toBe(0)

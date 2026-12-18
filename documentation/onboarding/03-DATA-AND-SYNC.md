@@ -264,9 +264,12 @@ where creating its deployment collided with the row the list was about to show.
    query on `idx_media_file_hash`, scoped to the deployment (`domain/upload_precheck.py`), never a
    whole deployment. Only when some are found does a notice appear ("N of M photos are already
    uploaded", with **Skip them**, on by default, which leaves them out of `selectForUpload`);
-   otherwise the screen is unchanged. Raw BMP frames are not checked (the server re-encodes them),
-   a failed request finds nothing, and the check never holds the Upload button, so it can only
-   undercount: the upload job's dedup still runs.
+   otherwise the screen is unchanged. While the check runs, a line under the list says so, with the
+   count found so far, and the Upload button reads "Checking for photos already uploaded…" and waits
+   (`uploadButtonState`): a large card takes a minute or more on dev, and a screen with no notice
+   read as "none uploaded yet". Each request ends within the gateway's 30 s, so the wait always
+   ends. Raw BMP frames are not checked (the server re-encodes them), and a failed request finds
+   nothing, so the check can only undercount: the upload job's dedup still runs.
 2. **Triage of unassigned photos** (`UnassignedTriage`). Files that resolve to no deployment are
    grouped into **capture sessions** — same EXIF id, else same card folder, gaps under 6 h
    (`unassignedSessions.ts`) — and shown with sample thumbnails, time-span stats and, when the

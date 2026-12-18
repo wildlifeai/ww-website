@@ -97,8 +97,9 @@ async function ask(
   hashed: { c: PrecheckCandidate; hash: string }[],
   post: PrecheckPost,
   cancelled: () => boolean,
+  found: Set<number> = new Set(),
+  onFound?: (found: Set<number>) => void,
 ): Promise<Set<number>> {
-  const found = new Set<number>()
   const askOne = async (body: PrecheckBody) => {
     if (cancelled()) return
     let known: Set<string>
@@ -108,6 +109,7 @@ async function ask(
       return
     }
     for (const { c, hash } of hashed) if (known.has(hash)) found.add(c.index)
+    if (!cancelled()) onFound?.(new Set(found))
   }
   // One request at a time, on purpose: a large card never sends the database several at once.
   const bodies = precheckBodies(hashed.map(({ c, hash }) => ({ deploymentId: c.deploymentId, hash })))
@@ -117,19 +119,20 @@ async function ask(
 
 /**
  * The selection places of the candidates that are already uploaded. Empty when the sample finds
- * none, so the rest of the selection is never read for it.
+ * none, so the rest of the selection is never read for it. `onFound` hears the places found so
+ * far after each answer: a large card takes a minute or more, and the page shows them as they come.
  */
 export async function findAlreadyUploaded(
   candidates: PrecheckCandidate[],
   post: PrecheckPost,
   cancelled: () => boolean = () => false,
+  onFound?: (found: Set<number>) => void,
 ): Promise<Set<number>> {
   if (candidates.length === 0) return new Set()
   const picked = new Set(sampleIndices(candidates.length, SAMPLE_SIZE))
   const sample = candidates.filter((_, i) => picked.has(i))
-  const sampleFound = await ask(await hashAll(sample, cancelled), post, cancelled)
-  if (sampleFound.size === 0 || cancelled()) return sampleFound
+  const found = await ask(await hashAll(sample, cancelled), post, cancelled, new Set(), onFound)
+  if (found.size === 0 || cancelled()) return found
   const rest = candidates.filter((_, i) => !picked.has(i))
-  const restFound = await ask(await hashAll(rest, cancelled), post, cancelled)
-  return new Set([...sampleFound, ...restFound])
+  return ask(await hashAll(rest, cancelled), post, cancelled, found, onFound)
 }

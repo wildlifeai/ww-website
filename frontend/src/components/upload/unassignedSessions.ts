@@ -398,13 +398,17 @@ export function planBulkCreate(sessions: TriageSession[]): BulkCreatePlan[] {
  * loaded sent every photo to triage and then collided with its own deployment (409) when the
  * list arrived a moment later.
  */
-export function uploadButtonState(opts: { reading: boolean; listSettled: boolean; sending: boolean; sendable: number }): {
+export function uploadButtonState(opts: { reading: boolean; listSettled: boolean; sending: boolean; sendable: number; checking?: boolean }): {
   disabled: boolean
   label: string
 } {
   if (opts.reading) return { disabled: true, label: 'Reading photos…' }
   if (!opts.listSettled) return { disabled: true, label: 'Loading deployments…' }
   if (opts.sending) return { disabled: true, label: 'Previous upload still sending…' }
+  // The already-uploaded check (#749): a large card takes a minute or more, and an Upload pressed
+  // before it ends sends photos it is about to find. Each of its requests ends within the API
+  // gateway's 30 s, and a failed one finds nothing, so the wait always ends.
+  if (opts.checking) return { disabled: true, label: 'Checking for photos already uploaded…' }
   if (opts.sendable === 0) return { disabled: true, label: 'Nothing to upload' }
   return { disabled: false, label: `Upload ${opts.sendable} image${opts.sendable !== 1 ? 's' : ''}` }
 }
