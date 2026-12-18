@@ -313,12 +313,14 @@ export function FieldPage() {
             </p>
           )}
 
+          {/* Each sibling below needs its own key: with the same key, React keeps the old element on
+              every pick and the row shows again, once per click. */}
           {pickedCamera && !isDemo && !roles.loading && roles.canWrite(pickedCamera.project_id) && (
-            <EditLocationButton key={pickedCamera.id} deploymentId={pickedCamera.id} name={cameraName(pickedCamera)} onEdited={() => depQuery.refetch()} />
+            <EditLocationButton key={`location-${pickedCamera.id}`} deploymentId={pickedCamera.id} name={cameraName(pickedCamera)} onEdited={() => depQuery.refetch()} />
           )}
           {settable && (
             <CheckInPanel
-              key={settable.id}
+              key={`check-in-${settable.id}`}
               deploymentId={settable.id}
               name={cameraName(settable)}
               pingMinutes={settable.lorawan_ping_minutes}
@@ -326,7 +328,7 @@ export function FieldPage() {
           )}
           {pickedCamera && (
             <CameraHistory
-              key={pickedCamera.id}
+              key={`history-${pickedCamera.id}`}
               deploymentId={pickedCamera.id}
               name={cameraName(pickedCamera)}
               pingMinutes={pickedCamera.lorawan_ping_minutes}
