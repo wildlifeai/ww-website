@@ -412,6 +412,16 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
                 ],
                 lastUpdateTs: Date.now(),
               })),
+              // A dropped connection sends the batch again too, a few times, before it counts as
+              // failed: photos the server already took are skipped on the next try.
+              (seconds, attempt) => setPipelineState((prev) => ({
+                ...prev,
+                logs: [
+                  ...prev.logs,
+                  { ts: Date.now(), level: 'warning', message: `Batch ${batchNum}: the connection dropped, sending it again in ${seconds} s (try ${attempt}).` },
+                ],
+                lastUpdateTs: Date.now(),
+              })),
             )
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const data: any = response.data ?? {}

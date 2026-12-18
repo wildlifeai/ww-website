@@ -258,7 +258,9 @@ where creating its deployment collided with the row the list was about to show.
    `media.file_hash` (SHA-256 of its bytes then its deployment id), computed in the browser.
    It hashes a sample of 20 photos spread across the selection and sends those to
    `POST /api/uploads/already-uploaded`; only when the sample finds some does it hash the rest and
-   ask about them, one request of at most 5,000 hashes at a time. The route reads 50 hashes per
+   ask about them, one request of at most 500 hashes at a time (the route takes 5,000, but on dev,
+   whose database is far from the API, 5,000 outlasted the gateway's 30 s and the whole answer was
+   lost, so a card already in its deployment read as 85 of 5,085). The route reads 50 hashes per
    query on `idx_media_file_hash`, scoped to the deployment (`domain/upload_precheck.py`), never a
    whole deployment. Only when some are found does a notice appear ("N of M photos are already
    uploaded", with **Skip them**, on by default, which leaves them out of `selectForUpload`);
@@ -296,7 +298,13 @@ where creating its deployment collided with the row the list was about to show.
    post-upload redirect filter like folder-resolved ones. The redirect carries every deployment
    the upload touched (`?deployment=a,b,c`), so the deployment pill reads "N deployments" rather
    than focusing the first.
-4. Each batch → `POST /api/exif/parse`; job polling and the dock live in `UploadContext`. The
+4. Each batch → `POST /api/exif/parse`; job polling and the dock live in `UploadContext`. A batch
+   the API refuses for its rate limit waits and goes again (`lib/rateLimited.ts`), and so does one
+   whose connection drops, on the way to the bucket or to the route: no readable answer, or a
+   gateway 502 to 504, sends it again after 5, 15 and 45 s before it counts as failed
+   (`lib/droppedRequest.ts`). The route skips photos it already registered, so a batch the server
+   took before the answer was lost costs nothing the second time. A CamtrapDP import or a model
+   conversion is never sent twice. The
    dock folds to its pill once every batch is sent and opens again on the result, with one next
    step: the results on Insights, or the failed job's row in Processing history
    (`/processing?job=<id>`).
