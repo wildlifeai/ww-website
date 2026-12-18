@@ -43,6 +43,10 @@ export function useAlreadyUploaded(candidates: PrecheckCandidate[] | null): Alre
       if (!cancelled) setResult({ key, found, done: false })
     }).then((found) => {
       if (!cancelled) setResult({ key, found, done: true })
+    }, () => {
+      // It catches its own failures; should one escape, the check ends with nothing found
+      // rather than holding the Upload button for good.
+      if (!cancelled) setResult({ key, found: EMPTY, done: true })
     })
     return () => { cancelled = true }
     // `candidates` is read through `key`, which changes whenever they do.
