@@ -11,8 +11,13 @@
 
 /** Photos hashed and asked about first. */
 export const SAMPLE_SIZE = 20
-/** Hashes per request: the route's cap (backend `domain/upload_precheck.MAX_HASHES`). */
-export const REQUEST_SIZE = 5000
+/**
+ * Hashes per request. The route takes up to 5,000 (backend `domain/upload_precheck.MAX_HASHES`),
+ * but it looks them up 50 at a time, one database call each: 5,000 took longer than the API
+ * gateway's 30 s on dev, whose database is far from the API, and the whole answer was lost. 500
+ * is ten calls, a few seconds.
+ */
+export const REQUEST_SIZE = 500
 /** Files read and hashed at the same time. */
 const HASH_CONCURRENCY = 4
 
