@@ -19,28 +19,38 @@ const fileId = (f: Blob): number => {
   return id
 }
 
+/** What the check has found so far, and whether it is still asking. */
+export interface AlreadyUploaded {
+  found: Set<number>
+  checking: boolean
+}
+
 /**
  * The selection places of the staged photos that are already uploaded (lib/alreadyUploaded).
- * `candidates` is null until the selection is ready to be checked. Empty while the check runs,
- * when it fails, and when nothing is uploaded yet, so the page shows nothing in those cases.
+ * `candidates` is null until the selection is ready to be checked. `found` grows as the answers
+ * come in, and is empty when the check fails or nothing is uploaded yet; `checking` is true from
+ * the start of a check to its last answer, so the page can say it is still looking.
  */
-export function useAlreadyUploaded(candidates: PrecheckCandidate[] | null): Set<number> {
+export function useAlreadyUploaded(candidates: PrecheckCandidate[] | null): AlreadyUploaded {
   // The same photos in the same deployments are not checked twice when the page re-derives them.
   const key = useMemo(() => candidates?.map((c) => `${c.index}:${fileId(c.file)}:${c.deploymentId}`).join(',') ?? null, [candidates])
-  const [result, setResult] = useState<{ key: string; found: Set<number> } | null>(null)
+  const [result, setResult] = useState<{ key: string; found: Set<number>; done: boolean } | null>(null)
 
   useEffect(() => {
     if (!key || !candidates) return
     let cancelled = false
-    void findAlreadyUploaded(candidates, post, () => cancelled).then((found) => {
-      if (!cancelled) setResult({ key, found })
+    void findAlreadyUploaded(candidates, post, () => cancelled, (found) => {
+      if (!cancelled) setResult({ key, found, done: false })
+    }).then((found) => {
+      if (!cancelled) setResult({ key, found, done: true })
     })
     return () => { cancelled = true }
     // `candidates` is read through `key`, which changes whenever they do.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 
-  return result && result.key === key ? result.found : EMPTY
+  const mine = result && result.key === key ? result : null
+  return { found: mine?.found ?? EMPTY, checking: !!key && !mine?.done }
 }
 
 const EMPTY = new Set<number>()

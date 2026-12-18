@@ -327,7 +327,7 @@ export function UploadFlow() {
       return deploymentId ? [{ index: i, file: files[i], deploymentId }] : []
     })
   }, [uploadMode, reading, listSettled, files, filePaths, exifIds, breakdown, deployments])
-  const alreadyUploaded = useAlreadyUploaded(precheckCandidates)
+  const { found: alreadyUploaded, checking: checkingUploaded } = useAlreadyUploaded(precheckCandidates)
   const skippedAsUploaded = skipUploaded ? alreadyUploaded.size : 0
 
   const triageSessions = useMemo(
@@ -416,7 +416,7 @@ export function UploadFlow() {
   // (busyRef), so say so instead of letting the click do nothing.
   const sending = phase === 'uploading'
   const sendable = files.length - blockedIndices.length - skippedAsUploaded
-  const { disabled: uploadDisabled, label: uploadLabel } = uploadButtonState({ reading, listSettled, sending, sendable })
+  const { disabled: uploadDisabled, label: uploadLabel } = uploadButtonState({ reading, listSettled, sending, sendable, checking: checkingUploaded })
   const shownRows = showAllRows ? breakdown : foldBreakdown(breakdown)
   const signedInNote = accessNote(breakdown, user?.email)
 
@@ -556,6 +556,14 @@ export function UploadFlow() {
               )}
               {signedInNote && <p className="upload-breakdown-note">{signedInNote}</p>}
             </div>
+          )}
+
+          {/* While the check runs, say so: a large card takes a minute or more, and a screen with no
+              notice read as "none uploaded yet" (#749). Upload waits for it (uploadButtonState). */}
+          {checkingUploaded && (
+            <p className="upload-muted" role="status">
+              Checking which photos are already uploaded{alreadyUploaded.size > 0 ? `, ${alreadyUploaded.size.toLocaleString()} found so far` : ''}…
+            </p>
           )}
 
           {/* Only when some of the photos are already uploaded; otherwise nothing changes here (#749) */}
