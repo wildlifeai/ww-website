@@ -1,5 +1,6 @@
 import { supabase } from '../config/supabase'
-import { postFileToS3, prepareUpload } from './objectStoreUpload'
+import { postFileToS3, prepareUpload, uploadPurpose } from './objectStoreUpload'
+import { resendWhileDropped } from './droppedRequest'
 import { resendWhileRateLimited } from './rateLimited'
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
@@ -120,17 +121,27 @@ export const apiClient = {
    * A multipart upload; on an S3-backed server the files go to the bucket first (objectStoreUpload).
    * A rate-limit refusal is sent again after the API's `retry_after`, with `onRateLimited` told
    * first (lib/rateLimited.ts): the same body, so files already in the bucket are not sent twice.
+   * A dropped connection on the way to the bucket sends the files again after a short wait, and so
+   * does one on the photo upload itself, with `onDropped` told first (lib/droppedRequest.ts).
    */
-  upload: async (path: string, formData: FormData, onRateLimited?: (seconds: number) => void) => {
-    const body = await prepareUpload(path, formData, {
+  upload: async (
+    path: string,
+    formData: FormData,
+    onRateLimited?: (seconds: number) => void,
+    onDropped?: (seconds: number, attempt: number) => void,
+  ) => {
+    const body = await resendWhileDropped(() => prepareUpload(path, formData, {
       getConfig: () => request('/api/uploads/config'),
       presign: (purpose, files, deploymentId) => request('/api/uploads/presign', {
         method: 'POST',
         body: JSON.stringify({ purpose, files, ...(deploymentId ? { deployment_id: deploymentId } : {}) }),
       }),
       postFile: postFileToS3,
-    })
-    return resendWhileRateLimited(() => request(path, { method: 'POST', body }), onRateLimited)
+    }), onDropped)
+    const send = () => resendWhileRateLimited(() => request(path, { method: 'POST', body }), onRateLimited)
+    // Only the photo upload skips what it already registered; a CamtrapDP import or a model
+    // conversion sent twice could start two jobs, so those throw the drop as before.
+    return uploadPurpose(path) === 'photos' ? resendWhileDropped(send, onDropped) : send()
   },
   del: (path: string, data?: any) =>
     request(path, { method: 'DELETE', body: data ? JSON.stringify(data) : undefined }),

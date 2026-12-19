@@ -489,6 +489,13 @@ describe('uploadButtonState', () => {
     expect(uploadButtonState({ ...live, sendable: 1 }).label).toBe('Upload 1 image')
   })
 
+  it('waits for the already-uploaded check, after a previous send and before nothing to send', () => {
+    expect(uploadButtonState({ ...live, checking: true })).toEqual({ disabled: true, label: 'Checking for photos already uploaded…' })
+    expect(uploadButtonState({ ...live, sending: true, checking: true }).label).toBe('Previous upload still sending…')
+    expect(uploadButtonState({ ...live, sendable: 0, checking: true }).label).toBe('Checking for photos already uploaded…')
+    expect(uploadButtonState({ ...live, checking: false }).disabled).toBe(false)
+  })
+
   it('waits for the deployment list before anything can be decided', () => {
     expect(uploadButtonState({ ...live, listSettled: false })).toEqual({ disabled: true, label: 'Loading deployments…' })
   })
