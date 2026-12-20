@@ -1,7 +1,7 @@
 import { useRef, useState, useEffect } from 'react'
 import { CircleCheck, Info, TriangleAlert } from 'lucide-react'
 import type { BatchWait, ProgressPhase, ProgressSummary } from '../../types/job'
-import { aiAnalysisStatus, aiBatchWait, cardSafeText, deriveAiStep, notSentText, photosNotSent, uploadsStored } from './pipelineProgress'
+import { aiAnalysisStatus, aiBatchWait, cardSafeText, deriveAiStep, headlineProgress, notSentText, photosNotSent, photosStored, uploadsStored } from './pipelineProgress'
 
 export type LogEntry = {
   ts: number
@@ -135,10 +135,10 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
     },
     { uploaded: 0, skipped: 0, failed: 0 },
   )
-  const archiveFiles = archiveJobs.reduce((s, j) => s + j.fileCount, 0)
-  const archiveProg = archiveFiles > 0
-    ? archiveJobs.reduce((s, j) => s + Math.max(0, Math.min(1, j.progress || 0)) * j.fileCount, 0) / archiveFiles
-    : 0
+  // Against the whole upload, as the Uploaded step counts: the jobs' own progress covers only the
+  // photos sent so far, so it read 94% with 330 of 3580 saved.
+  const stored = photosStored(state)
+  const archiveProg = total > 0 ? Math.min(1, stored / total) : 0
   // An upload job can fail (crash / network) *before* it writes a summary, so archived.failed stays 0:
   // fall back to the job status so a hard failure still shows as an error, not "done".
   const archiveFailed = archiveJobs.some((j) => j.status === 'failed')
@@ -150,11 +150,10 @@ function deriveSteps(state: PipelineState, phase: string): StepsResult {
   else archiveStatus = 'active'
   const archiveDetail =
     archiveStatus === 'pending' ? 'Waiting for upload'
-    : archived.failed > 0 ? `${archived.uploaded} saved · ${archived.failed} failed`
+    : archived.failed > 0 ? `${stored} of ${total} photos · ${archived.failed} failed`
     : archiveFailed ? 'Saving to storage failed'
-    : archived.skipped > 0 ? `${archived.uploaded} saved · ${archived.skipped} skipped`
-    : archiveStatus === 'active' ? `${archived.uploaded} saved so far…`
-    : `${archived.uploaded} saved`
+    : archived.skipped > 0 ? `${stored} of ${total} photos · ${archived.skipped} already in your library`
+    : `${stored} of ${total} photos`
   const archiveStep: StepView = {
     key: 'archive', label: 'Saved to storage', detail: archiveDetail,
     status: archiveStatus, progress: archiveStatus === 'active' ? archiveProg : null,
@@ -244,7 +243,7 @@ function StepRow({ step, last }: { step: StepView; last: boolean }) {
  */
 function deriveSectionTitle(state: PipelineState, phase: string): string {
   if (phase === 'uploading') {
-    return `Uploading & analysing images… (${state.uploadedFiles}/${state.totalFiles})`
+    return `Saving your photos: ${photosStored(state)} of ${state.totalFiles} on the server`
   }
   if (phase === 'completed') {
     const hasErrors = state.jobs.some(j => j.status === 'completed_with_errors')
@@ -273,7 +272,7 @@ function deriveSectionTitle(state: PipelineState, phase: string): string {
   // Processing — phase 2: if the offloaded AI-analysis job is running, surface ITS
   // progress (it long outlives the upload, so this is what the user is waiting on).
   const ai = aiAnalysisStatus(state)
-  if (ai?.active) {
+  if (ai?.active && uploadsStored(state)) {
     return aiBatchWait(state) ? 'AI analysis queued' : `Analysing images… ${Math.round(ai.progress * 100)}%`
   }
 
@@ -361,25 +360,14 @@ export function PipelineStatusBox({ state, phase }: { state: PipelineState; phas
     prevLogCountRef.current = state.logs.length
   }, [state.logs.length])
 
-  const uploadProgress = state.totalFiles > 0 ? (state.uploadedFiles / state.totalFiles) : 0
-  const totalFilesInJobs = state.jobs.reduce((sum, j) => sum + j.fileCount, 0)
-
-  // Weight by fileCount, not raw job count. AI-analysis children have fileCount 0 and
-  // drive the separate phase below, so they don't dilute the upload progress here.
-  const jobProgress = totalFilesInJobs > 0
-      ? state.jobs.reduce((sum, j) => sum + Math.max(0, Math.min(1, j.progress || 0)) * j.fileCount, 0) / totalFilesInJobs
-      : 0
-
-  const uploadPhasePct = state.jobs.some(j => j.fileCount > 0) ? (uploadProgress * 0.3 + jobProgress * 0.7) : uploadProgress
-
-  // Two-phase bar: while the offloaded AI job runs, the bar tracks ITS progress instead of
-  // pinning at 100% (the upload is already done). Reset the monotonic floor when crossing
-  // into the AI phase so the analysis bar fills from 0 rather than the upload's ~100%.
-  const aiStatus = aiAnalysisStatus(state)
-  const inAiPhase = !!aiStatus?.active
+  // Two-phase bar: the share of all photos stored until every one is, then the AI job's progress
+  // (headlineProgress). The AI job is followed from the start, so it used to take the bar while
+  // photos were still being sent and show 0%. Reset the monotonic floor when crossing into the AI
+  // phase so the analysis bar fills from 0 rather than the upload's 100%.
+  const headline = headlineProgress(state)
+  const inAiPhase = uploadsStored(state) && !!aiAnalysisStatus(state)?.active
   const phaseKey: 'upload' | 'ai' = inAiPhase ? 'ai' : 'upload'
-  const rawPercent = inAiPhase && aiStatus ? aiStatus.progress : uploadPhasePct
-  const calculatedPct = Math.round(rawPercent * 100)
+  const calculatedPct = Math.round((headline ?? 0) * 100)
 
   // Track the monotonic max per phase in state (not a ref). Adjusting state *during* render is
   // the React-supported way to remember a value derived from props — and unlike mutating a ref
@@ -430,7 +418,8 @@ export function PipelineStatusBox({ state, phase }: { state: PipelineState; phas
               {eta && <span style={{ marginLeft: '0.5rem' }}>• {eta} remaining</span>}
             </span>
           )}
-          <span>{percent}%</span>
+          {/* No figure while the AI waits for the GPU run: 0% would read as stuck. */}
+          {headline != null && <span>{percent}%</span>}
         </span>
       </div>
 

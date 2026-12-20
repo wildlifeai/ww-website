@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PipelineJob, PipelineState } from './PipelineStatusBox'
-import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAiStep, dockLabel, dockNextStep, jobChanged, notSentText, photosNotSent, serverDone, uploadsStored } from './pipelineProgress'
+import { aiBatchWait, aiNotRun, aiNotRunReason, aiQueued, cardSafeText, deriveAiStep, dockLabel, dockNextStep, headlineProgress, jobChanged, notSentText, photosNotSent, photosStored, serverDone, uploadsStored } from './pipelineProgress'
 
 const WAIT = { queued_at: '2026-11-22T01:00:00+00:00', usual_wait_minutes: 300 }
 
@@ -227,5 +227,33 @@ describe('a partial upload (#647)', () => {
     expect(dockLabel('failed', partial)).toBe('1100 photos not sent')
     expect(dockLabel('failed', { ...partial, uploadedFiles: 6301, failedFiles: 1 })).toBe('1 photo not sent')
     expect(dockLabel('failed', nothing)).toBe('Upload failed')
+  })
+})
+
+describe('the headline counts against the whole upload', () => {
+  // The case reported: 350 of 3580 sent, 330 of them saved, the AI job already waiting.
+  const sending = (summary: { uploaded: number; skipped: number }): PipelineState => ({
+    totalFiles: 3580, uploadedFiles: 350, logs: [], lastUpdateTs: 0,
+    jobs: [
+      { id: 'u1', status: 'processing', progress: 0.94, fileCount: 350, summary: { ...summary, failed: 0, total: 350, downloaded: 350 } as PipelineJob['summary'] },
+      ai('queued', WAIT),
+    ],
+  })
+
+  it('counts saved and skipped photos as stored', () => {
+    expect(photosStored(sending({ uploaded: 300, skipped: 30 }))).toBe(330)
+  })
+
+  it('is the share of all photos stored while photos are still being sent, not the AI job', () => {
+    expect(headlineProgress(sending({ uploaded: 330, skipped: 0 }))).toBeCloseTo(330 / 3580)
+  })
+
+  it('follows the AI only once every photo is stored, and shows none while it waits for the GPU run', () => {
+    const stored = (aiJob: PipelineJob): PipelineState => ({
+      ...state([{ ...upload('completed'), summary: { uploaded: 10, skipped: 0, failed: 0, total: 10, downloaded: 10 } as PipelineJob['summary'] }, aiJob]),
+    })
+    expect(headlineProgress(stored(ai('queued', WAIT)))).toBeNull()
+    expect(headlineProgress(stored({ ...ai('processing'), progress: 0.4 }))).toBe(0.4)
+    expect(headlineProgress(stored(ai('completed')))).toBe(1)
   })
 })
