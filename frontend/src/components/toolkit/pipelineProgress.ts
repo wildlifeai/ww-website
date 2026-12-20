@@ -179,6 +179,33 @@ export function uploadsStored(state: PipelineState): boolean {
 }
 
 /**
+ * Photos of this upload on the server for good: saved to storage, or skipped as already in the
+ * library. The panel counts both its steps and its headline against the upload's whole total, so
+ * "Saved to storage" can't read 94% while 330 of 3580 photos are saved: a job's own progress only
+ * covers the photos sent so far.
+ */
+export function photosStored(state: PipelineState): number {
+  return state.jobs
+    .filter((j) => j.fileCount > 0)
+    .reduce((n, j) => n + (j.summary?.uploaded ?? 0) + (j.summary?.skipped ?? 0), 0)
+}
+
+/**
+ * The panel's headline fraction, 0 to 1, or null when it shows none. Until every photo is stored it
+ * is the share of the whole upload on the server, the number the user waits on before the SD card
+ * can come out. Only then does it follow the AI job, and not while that waits for the GPU run,
+ * where 0% would read as stuck. Before, a followed AI job took the headline from the start, so it
+ * sat at 0% while photos were still being sent.
+ */
+export function headlineProgress(state: PipelineState): number | null {
+  const total = state.totalFiles
+  if (!uploadsStored(state)) return total > 0 ? Math.min(1, photosStored(state) / total) : 0
+  const ai = aiAnalysisStatus(state)
+  if (!ai?.active) return 1
+  return aiBatchWait(state) ? null : ai.progress
+}
+
+/**
  * The dock's line once `uploadsStored`: every photo is on the server, so the SD card can come out.
  * Until then it may hold the only copy: a photo uploaded but not yet saved is not retried if its
  * save fails (the uploading-photos guide says so). Photos already in the library count as stored.

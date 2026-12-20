@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  accessNote, BREAKDOWN_SHOWN, buildSessions, defaultDeploymentName, fileIndicesWithStatus, foldBreakdown, liveSessions,
+  accessNote, BREAKDOWN_SHOWN, buildSessions, canSkipRow, captureRange, defaultDeploymentName, fileIndicesWithKeys,
+  fileIndicesWithStatus, foldBreakdown, liveSessions, rowKey,
   photoCountsByKey, planBulkCreate, resolutionBreakdown, selectForUpload, SESSION_GAP_MS, unresolvedFileIndices,
   uploadButtonState, withoutTestPhotos,
 } from './unassignedSessions'
@@ -542,5 +543,48 @@ describe('liveSessions', () => {
   it('returns the same session object when nothing changed', () => {
     const a = session('a', [0])
     expect(liveSessions([a], [0]).sessions[0]).toBe(a)
+  })
+})
+
+describe('leaving breakdown lines out by hand', () => {
+  const A = 'aabbccdd-0000-4000-8000-000000000001'
+  const deployments = [{ id: A, project_id: 'p1', location_name: null, name: 'Automated Deployment' }]
+
+  it('picks the frames of the chosen lines, the line with no claim included', () => {
+    const { files, paths } = fixture([
+      { path: 'MEDIA/AABBCCDD/A0001.JPG', ms: T0 },
+      { path: 'MEDIA/AABBCCDD/A0002.BMP', ms: T0 + 1 },
+      { path: 'MEDIA/142A984F/B0001.JPG', ms: T0 },
+      { path: 'IMG_0001.JPG', ms: T0 },
+    ])
+    const ids = [A, null, '142a984f-0000-4000-8000-000000000009', null]
+    const rows = resolutionBreakdown(files, paths, ids, deployments, { '142a984f-0000-4000-8000-000000000009': 'not_found' })
+    const keyOf = (label: string) => rowKey(rows.find((r) => r.label.includes(label))!)
+    expect(fileIndicesWithKeys(files, paths, ids, new Set([keyOf('Automated')]))).toEqual([0, 1])
+    expect(fileIndicesWithKeys(files, paths, ids, new Set([keyOf('142A984F')]))).toEqual([2])
+    expect(fileIndicesWithKeys(files, paths, ids, new Set([keyOf('no deployment info')]))).toEqual([3])
+    expect(fileIndicesWithKeys(files, paths, ids, new Set())).toEqual([])
+  })
+
+  it('lets the user skip matched and undecided lines, not the ones left out for access', () => {
+    const row = (status: ResolutionRow['status']): ResolutionRow => ({ claim: 'AABBCCDD', deploymentId: null, label: 'x', count: 1, status })
+    expect(canSkipRow(row('matched'))).toBe(true)
+    expect(canSkipRow(row('not_found'))).toBe(true)
+    expect(canSkipRow(row('unknown'))).toBe(true)
+    expect(canSkipRow(row('read_only'))).toBe(false)
+    expect(canSkipRow(row('no_access'))).toBe(false)
+  })
+})
+
+describe('captureRange', () => {
+  const times = ['2026-12-07T08:15:02', null, '2026-12-09T17:40:59', '2026-12-08T00:00:00']
+
+  it('gives the first and last capture time of the frames, in the camera clock', () => {
+    expect(captureRange([0, 1, 2, 3], times)).toBe('2026-12-07 08:15 to 2026-12-09 17:40')
+  })
+
+  it('gives one time when the frames share the minute, and null when none has one', () => {
+    expect(captureRange([0], times)).toBe('2026-12-07 08:15')
+    expect(captureRange([1], times)).toBeNull()
   })
 })
