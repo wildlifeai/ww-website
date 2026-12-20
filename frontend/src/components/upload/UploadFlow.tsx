@@ -33,10 +33,11 @@ import { useDragAndDrop } from '../../hooks/useDragAndDrop'
 import { apiClient } from '../../lib/apiClient'
 import { UnassignedTriage } from './UnassignedTriage'
 import {
-  accessNote, BREAKDOWN_SHOWN, buildSessions, cardFolderOf, deploymentIdOf, fileIndicesWithStatus, foldBreakdown, photoCountsByKey,
-  resolutionBreakdown, selectForUpload, unresolvedFileIndices, uploadButtonState, withoutTestPhotos,
+  accessNote, BREAKDOWN_SHOWN, buildSessions, canSkipRow, captureRange, cardFolderOf, deploymentIdOf, fileIndicesWithKeys,
+  fileIndicesWithStatus, foldBreakdown, photoCountsByKey, resolutionBreakdown, rowKey, selectForUpload, unresolvedFileIndices,
+  uploadButtonState, withoutTestPhotos,
 } from './unassignedSessions'
-import type { ClaimVerdict, ResolutionStatus } from './unassignedSessions'
+import type { ClaimVerdict, ResolutionRow, ResolutionStatus } from './unassignedSessions'
 import { readCameraExif } from '../../lib/exifDeploymentId'
 import { supabase } from '../../config/supabase'
 import { fetchDeploymentsInProjects } from '../../lib/uploadTargets'
@@ -76,6 +77,49 @@ function isUploadableImage(f: File): boolean {
   )
 }
 
+/** The facts under a breakdown line, so the user can tell which deployment it is before deciding. */
+function RowDetails({ id, row, deployment, projectName, taken }: {
+  id: string
+  row: ResolutionRow
+  deployment: UploadDeployment | undefined
+  projectName: (projectId: string) => string | null
+  taken: string | null
+}) {
+  const facts: [string, string][] = []
+  if (deployment) {
+    const project = projectName(deployment.project_id)
+    if (project) facts.push(['Project', project])
+    if (deployment.name) facts.push(['Deployment', deployment.name])
+    if (deployment.location_name) facts.push(['Location', deployment.location_name])
+    if (deployment.deployment_start) facts.push(['Started', deployment.deployment_start.slice(0, 10)])
+    facts.push(['Deployment id', deployment.id])
+  } else if (row.claim) {
+    facts.push([row.claim.length > 8 ? 'Deployment id on the camera' : 'Card folder', row.claim])
+  }
+  if (taken) facts.push(['Photos taken', taken])
+  return (
+    <div id={id} className="upload-breakdown-details">
+      {facts.length > 0 ? (
+        <dl>
+          {facts.map(([k, v]) => (
+            <div key={k}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="upload-muted">Nothing is known about these photos yet.</p>
+      )}
+      {deployment && (
+        <Link to={`/annotations?deployment=${deployment.id}`} target="_blank" rel="noreferrer">
+          See this deployment&apos;s photos in Media <ArrowRight size={12} aria-hidden="true" />
+        </Link>
+      )}
+    </div>
+  )
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Component
 // ─────────────────────────────────────────────────────────────────────────────
@@ -93,9 +137,9 @@ export function UploadFlow() {
   // Authoritative over the card folder, which only holds a prefix and can lag the
   // configured id (ww-website#140). Filled asynchronously after selection.
   const [exifIds, setExifIds] = useState<(string | null)[]>([])
-  // Each frame's capture time (EXIF, else its hex name), aligned to `files`: the send order (#620).
-  // Read only when the upload starts, so a ref, not state.
-  const captureTimesRef = useRef<(string | null)[]>([])
+  // Each frame's capture time (EXIF, else its hex name), aligned to `files`: the send order (#620),
+  // and the dates a breakdown line's details show.
+  const [captureTimes, setCaptureTimes] = useState<(string | null)[]>([])
   // Progress of that read, or null once it has landed (or nothing is staged).
   const [exifRead, setExifRead] = useState<{ done: number; total: number } | null>(null)
   // WW500 test photos (no deployment set on the camera) dropped from the selection (#287).
@@ -115,6 +159,9 @@ export function UploadFlow() {
   // upload to, keyed by the claim sent (full EXIF id or card-folder prefix).
   const [claimVerdicts, setClaimVerdicts] = useState<Record<string, ClaimVerdict>>({})
   const [showAllRows, setShowAllRows] = useState(false)
+  // Breakdown lines (by rowKey) the user chose not to upload, and the line whose details are open.
+  const [skippedRows, setSkippedRows] = useState<ReadonlySet<string>>(() => new Set())
+  const [openRow, setOpenRow] = useState<string | null>(null)
 
   // Projects the user can upload to: the triage offers their deployments, and files new ones
   // under them. Viewers are read-only (UI audit decision 1).
@@ -178,13 +225,15 @@ export function UploadFlow() {
     setFiles([])
     setFilePaths([])
     setExifIds([])
-    captureTimesRef.current = []
+    setCaptureTimes([])
     setExifRead(null)
     setTestPhotosSkipped(0)
     setZipFile(null)
     setSelectionError(null)
     setClaimVerdicts({})
     setShowAllRows(false)
+    setSkippedRows(new Set())
+    setOpenRow(null)
     camtrap.reset()
     setShowTriage(false)
     setSkipUploaded(true)
@@ -230,7 +279,7 @@ export function UploadFlow() {
     setFilePaths(keptPaths)
     setTestPhotosSkipped(skipped)
     setExifIds(ids)
-    captureTimesRef.current = times
+    setCaptureTimes(times)
     setExifRead(null)
 
     // Validate what the files claim: full EXIF ids and card-folder prefixes that
@@ -297,7 +346,22 @@ export function UploadFlow() {
     () => (uploadMode === 'images' ? resolutionBreakdown(files, filePaths, exifIds, deployments, claimVerdicts) : []),
     [uploadMode, files, filePaths, exifIds, deployments, claimVerdicts],
   )
-  const matchedRows = breakdown.filter((r) => r.status === 'matched').map((r) => ({ label: r.label, count: r.count }))
+  const matchedRows = breakdown.flatMap((r) =>
+    r.status === 'matched' && !skippedRows.has(rowKey(r)) ? [{ label: r.label, count: r.count }] : [])
+
+  // Frames on the lines the user chose not to upload: never sent, never offered in triage.
+  const userSkippedIndices = useMemo(
+    () => fileIndicesWithKeys(files, filePaths, exifIds, skippedRows),
+    [files, filePaths, exifIds, skippedRows],
+  )
+  const toggleRowSkipped = (key: string) => {
+    setSkippedRows((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
   // Frames whose deployment is in a project the user cannot upload to (one they
   // only view, or one they are not in): named in the breakdown as skipped, never
@@ -312,9 +376,9 @@ export function UploadFlow() {
   // deployment_id -> not stored -> no media row), so they go through triage.
   const unresolvedIndices = useMemo(() => {
     if (uploadMode !== 'images') return []
-    const blocked = new Set(blockedIndices)
-    return unresolvedFileIndices(files, filePaths, exifIds, deployments).filter((i) => !blocked.has(i))
-  }, [files, filePaths, exifIds, deployments, uploadMode, blockedIndices])
+    const left = new Set([...blockedIndices, ...userSkippedIndices])
+    return unresolvedFileIndices(files, filePaths, exifIds, deployments).filter((i) => !left.has(i))
+  }, [files, filePaths, exifIds, deployments, uploadMode, blockedIndices, userSkippedIndices])
 
   // Ask, before the upload, which of the photos that matched a deployment are already in it (#749).
   // Not raw BMP frames: the server re-encodes them, so their bytes are not the archived photo's.
@@ -328,7 +392,8 @@ export function UploadFlow() {
     })
   }, [uploadMode, reading, listSettled, files, filePaths, exifIds, breakdown, deployments])
   const { found: alreadyUploaded, checking: checkingUploaded } = useAlreadyUploaded(precheckCandidates)
-  const skippedAsUploaded = skipUploaded ? alreadyUploaded.size : 0
+  const userSkippedSet = useMemo(() => new Set(userSkippedIndices), [userSkippedIndices])
+  const skippedAsUploaded = skipUploaded ? [...alreadyUploaded].filter((i) => !userSkippedSet.has(i)).length : 0
 
   const triageSessions = useMemo(
     () => (unresolvedIndices.length ? buildSessions(files, filePaths, unresolvedIndices, exifIds) : []),
@@ -356,10 +421,10 @@ export function UploadFlow() {
     // triage, even where the list has since resolved them.
     const assigned = new Set((sessionAssignments ?? []).flatMap((g) => g.indices))
     const excluded = new Set([
-      ...blockedIndices, ...skippedIndices, ...unresolvedIndices.filter((i) => !assigned.has(i)),
+      ...blockedIndices, ...userSkippedIndices, ...skippedIndices, ...unresolvedIndices.filter((i) => !assigned.has(i)),
       ...(skipUploaded ? alreadyUploaded : []),
     ])
-    const send = selectForUpload(files, filePaths, excluded, sessionAssignments, captureTimesRef.current)
+    const send = selectForUpload(files, filePaths, excluded, sessionAssignments, captureTimes)
     if (send.files.length === 0) return
 
     // Resolve which deployment each file belongs to: its triage session, else the
@@ -415,7 +480,7 @@ export function UploadFlow() {
   // startUpload refuses to start while a previous batch loop is still sending
   // (busyRef), so say so instead of letting the click do nothing.
   const sending = phase === 'uploading'
-  const sendable = files.length - blockedIndices.length - skippedAsUploaded
+  const sendable = files.length - blockedIndices.length - userSkippedIndices.length - skippedAsUploaded
   const { disabled: uploadDisabled, label: uploadLabel } = uploadButtonState({ reading, listSettled, sending, sendable, checking: checkingUploaded })
   const shownRows = showAllRows ? breakdown : foldBreakdown(breakdown)
   const signedInNote = accessNote(breakdown, user?.email)
@@ -541,14 +606,54 @@ export function UploadFlow() {
             <div className="upload-breakdown">
               <div className="upload-breakdown-title">Where these photos will go</div>
               <ul>
-                {shownRows.map((row) => (
-                  <li key={row.claim ?? 'none'} className={`is-${row.status}`}>
-                    <span className="upload-breakdown-count">{row.count}</span>
-                    <span className="upload-breakdown-label" title={row.claim ?? undefined}>{row.label}</span>
-                    <span className="upload-breakdown-status">{STATUS_TEXT[row.status]}</span>
-                  </li>
-                ))}
+                {shownRows.map((row) => {
+                  const key = rowKey(row)
+                  const skippable = canSkipRow(row)
+                  const skipped = skippable && skippedRows.has(key)
+                  const open = openRow === key
+                  const detailsId = `upload-row-details-${key || 'none'}`
+                  return (
+                    <li key={key || 'none'} className={`is-${skipped ? 'skipped' : row.status}`}>
+                      <span className="upload-breakdown-pick">
+                        {skippable && (
+                          <input
+                            type="checkbox"
+                            checked={!skipped}
+                            onChange={() => toggleRowSkipped(key)}
+                            aria-label={`Upload the ${row.count} photos for ${row.label}`}
+                          />
+                        )}
+                      </span>
+                      <span className="upload-breakdown-count">{row.count}</span>
+                      <span className="upload-breakdown-label" title={row.claim ?? undefined}>{row.label}</span>
+                      <span className="upload-breakdown-status">{skipped ? 'not uploaded, your choice' : STATUS_TEXT[row.status]}</span>
+                      <button
+                        type="button"
+                        className="upload-breakdown-toggle"
+                        aria-expanded={open}
+                        aria-controls={detailsId}
+                        onClick={() => setOpenRow(open ? null : key)}
+                      >
+                        Details {open ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+                      </button>
+                      {open && (
+                        <RowDetails
+                          id={detailsId}
+                          row={row}
+                          deployment={row.deploymentId ? deployments.find((d) => d.id === row.deploymentId) : undefined}
+                          projectName={(id) => projects.find((p) => p.id === id)?.name ?? null}
+                          taken={captureRange(fileIndicesWithKeys(files, filePaths, exifIds, new Set([key])), captureTimes)}
+                        />
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
+              {skippedRows.size > 0 && (
+                <p className="upload-breakdown-note">
+                  Unticked lines are left out of this upload. Their photos stay on the card, so you can upload them later.
+                </p>
+              )}
               {breakdown.length > BREAKDOWN_SHOWN && (
                 <button type="button" className="upload-breakdown-more" onClick={() => setShowAllRows((v) => !v)}>
                   {showAllRows ? 'Show fewer' : `Show all ${breakdown.length}`}

@@ -18,6 +18,8 @@ Before you upload, **Where these photos will go** lists each deployment the phot
 - **not in the database** or **no deployment info**: you choose where the photos go.
 - **in a project you cannot access** or **can't upload to**: these photos are left out, because the account you are signed in with, named under the list, is not a member or admin of that project.
 
+Each line has a tick box and **Details**. Untick a line to leave its photos out of this upload, for example a test deployment or one you will upload later; they stay on the card. **Details** shows what is known about that deployment: its project, name, location, start date and id, when the photos on the card were taken, and a link that opens the deployment's photos already in Media in a new tab, which helps when two lines have the same name.
+
 To upload photos that were left out, either **Log out** from the account menu and sign in with an account that is a member of the project, such as the one that deployed the camera, or ask an admin of the project to make you a member, then select the folder again.
 
 ## Photos already uploaded
