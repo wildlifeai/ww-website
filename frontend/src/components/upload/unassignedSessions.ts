@@ -329,6 +329,52 @@ export function fileIndicesWithStatus(
   return out
 }
 
+/** Breakdown lines the user can leave out by hand: not the ones already left out for access. */
+export function canSkipRow(row: ResolutionRow): boolean {
+  return row.status === 'matched' || row.status === 'not_found' || row.status === 'unknown'
+}
+
+/** A breakdown line's key, the claim's 8-hex prefix, or '' for the line of photos with no claim. */
+export function rowKey(row: ResolutionRow): string {
+  return claimKey(row.claim)
+}
+
+/**
+ * Indices of the frames on the breakdown lines whose `rowKey` is in `keys`, for example the lines the
+ * user chose not to upload. Unlike `fileIndicesWithStatus`, this covers the line with no claim ('').
+ */
+export function fileIndicesWithKeys(
+  files: File[],
+  filePaths: string[],
+  exifIds: (string | null)[],
+  keys: ReadonlySet<string>,
+): number[] {
+  if (keys.size === 0) return []
+  const out: number[] = []
+  files.forEach((f, i) => {
+    if (keys.has(claimKey(fileClaim(f, filePaths[i], exifIds[i])))) out.push(i)
+  })
+  return out
+}
+
+/**
+ * When the photos at `indices` were taken, as "YYYY-MM-DD HH:MM" in the camera's own clock (EXIF
+ * carries no zone), or null when none has a capture time. One value when first and last agree.
+ */
+export function captureRange(indices: number[], captureTimes: readonly (string | null)[]): string | null {
+  let first: string | null = null
+  let last: string | null = null
+  for (const i of indices) {
+    const t = captureTimes[i]
+    if (!t) continue
+    if (first === null || t < first) first = t
+    if (last === null || t > last) last = t
+  }
+  if (first === null || last === null) return null
+  const show = (t: string) => t.slice(0, 16).replace('T', ' ')
+  return show(first) === show(last) ? show(first) : `${show(first)} to ${show(last)}`
+}
+
 /**
  * The line under the breakdown when photos are left out because the signed-in account cannot
  * upload to their project (`read_only` or `no_access`), else null: which account, and the way out
