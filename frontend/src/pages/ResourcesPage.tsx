@@ -245,9 +245,9 @@ function QuickStartSection({ scrollTo }: { scrollTo: (id: string) => void }) {
         To start monitoring with the Wildlife Watcher you need to complete five steps:
       </p>
       <Step n="1">Create a free Wildlife Watcher account and a project. <Link to={{ hash: 'before-you-start' }} onClick={() => scrollTo('before-you-start')} style={link}>Before you start</Link></Step>
-      <Step n="2">Put the batteries and an SD card in the camera, and take a test picture. <Link to={{ hash: 'setup' }} onClick={() => scrollTo('setup')} style={link}>Set up and test</Link></Step>
+      <Step n="2">Put the batteries and a memory card in the camera, and take a test picture. <Link to={{ hash: 'setup' }} onClick={() => scrollTo('setup')} style={link}>Set up and test</Link></Step>
       <Step n="3">Put the camera in place and start monitoring from the app. <Link to={{ hash: 'deployment' }} onClick={() => scrollTo('deployment')} style={link}>Deploy in the field</Link></Step>
-      <Step n="4">Come back, stop monitoring and take out the SD card. <Link to={{ hash: 'collect' }} onClick={() => scrollTo('collect')} style={link}>Stop and collect</Link></Step>
+      <Step n="4">Come back, stop monitoring and take out the memory card. <Link to={{ hash: 'collect' }} onClick={() => scrollTo('collect')} style={link}>Stop and collect</Link></Step>
       <Step n="5">Upload the photos to this website and check the AI's labels. <Link to={{ hash: 'upload-review' }} onClick={() => scrollTo('upload-review')} style={link}>Upload and review</Link></Step>
     </Section>
   )
@@ -264,12 +264,12 @@ function BeforeYouStartSection({ scrollTo }: { scrollTo: (id: string) => void })
       </p>
       <Checklist>
         <Tick>4 AA batteries. Non-rechargeable premium alkaline or lithium are recommended; rechargeables are untested.</Tick>
-        <Tick>A microSD card, 32 to 64 GB, Class 10 or higher, formatted FAT32. If the camera does not detect it, see <Link to={{ hash: 'maintenance' }} onClick={() => scrollTo('maintenance')} style={link}>SD card not detected</Link>.</Tick>
-        <Tick>A computer that can read the microSD card, to upload the photos afterwards. Use a card reader or adapter if it has no slot.</Tick>
+        <Tick>A memory card: a microSD card, 32 to 64 GB, Class 10 or higher, formatted FAT32. If the camera does not detect it, see <Link to={{ hash: 'maintenance' }} onClick={() => scrollTo('maintenance')} style={link}>Memory card not detected</Link>.</Tick>
+        <Tick>A computer that can read the memory card, to upload the photos afterwards. Use a card reader or adapter if it has no slot.</Tick>
         <Tick>A phone with Bluetooth.</Tick>
         <Tick>Something to mount the camera with: straps or screws for a tree or post, or a stand or bracket to hold it facing the ground.</Tick>
       </Checklist>
-      <Figure shows="Everything on the list laid out on a table: the camera, 4 AA batteries, a microSD card with its reader, a phone, and straps or a stand." />
+      <Figure shows="Everything on the list laid out on a table: the camera, 4 AA batteries, a memory card with its reader, a phone, and straps or a stand." />
 
       <H3>Create your account and your project</H3>
       <Step n="1.1">
@@ -311,9 +311,9 @@ function SetupSection({ scrollTo }: { scrollTo: (id: string) => void }) {
         <Figure shows="The cap open, with the four batteries in place and their + and − ends marked." />
       </Step>
       <Step n="2.2">
-        Insert the microSD card in its slot, next to the batteries, with its contacts facing away
+        Insert the memory card in its slot, next to the batteries, with its contacts facing away
         from them. Close the cap securely.
-        <Figure shows="The microSD card half inserted, with an arrow showing which way the contacts face." />
+        <Figure shows="The memory card half inserted, with an arrow showing which way the contacts face." />
       </Step>
       <Step n="2.3">
         In the app, tap <strong>Search for devices</strong>, then give the button on the bottom of the
@@ -342,7 +342,7 @@ function SetupSection({ scrollTo }: { scrollTo: (id: string) => void }) {
         <Tick>You have created your project.</Tick>
         <Tick>The camera software is up to date and the test picture worked.</Tick>
         <Tick>Fresh batteries are in the camera.</Tick>
-        <Tick>The SD card is in the camera, with room for photos.</Tick>
+        <Tick>The memory card is in the camera, with room for photos.</Tick>
         <Tick>Your phone is charged, and you have opened the app while online and signed in, so your project is on the phone. The app works without internet in the field.</Tick>
         <Tick>Your straps, screws or stand are packed.</Tick>
       </Checklist>
@@ -357,7 +357,7 @@ function DeploySection({ scrollTo }: { scrollTo: (id: string) => void }) {
       <Where>In the field, with the camera, your phone and your mounting gear</Where>
       <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
         A monitoring session links the camera to your project and to one place. Every photo is
-        saved to the SD card.
+        saved to the memory card.
       </p>
       <Step n="3.1">
         Mount the camera, level and stable, in one of these two ways. Keep moving grass, leaves
@@ -393,7 +393,7 @@ function DeploySection({ scrollTo }: { scrollTo: (id: string) => void }) {
           <><strong>Test Motion Detection</strong>, in motion projects, shows what wakes the camera. See <Link to="/guides/tuning-motion-detection" style={link}>Tuning motion detection</Link>.</>,
           <><strong>Site Photo</strong> keeps your phone's pictures of the camera in place, so it is easy to find again.</>,
           <><strong>LoRaWAN Signal</strong>, in projects that use LoRaWAN (a long-range radio link for short check-ins), checks that a gateway hears the camera. See the <Link to="/guides/lorawan-in-new-zealand" style={link}>LoRaWAN in New Zealand guide</Link>.</>,
-          <><strong>Advanced settings</strong> holds the Site Name, the Camera Height, and battery and SD card checks.</>,
+          <><strong>Advanced settings</strong> holds the Site Name, the Camera Height, and battery and memory card checks.</>,
         ]} />
       </Optional>
       <Optional title="Optional: using a platform for animals to visit?">
@@ -416,7 +416,7 @@ function CollectSection({ scrollTo }: { scrollTo: (id: string) => void }) {
         Tap <strong>Stop Monitoring</strong>, add any final notes, then tap <strong>Confirm Stop</strong>.
         <Figure shows="App screenshot of the screen that follows Confirm Stop." />
       </Step>
-      <Step n="4.3">Take out the SD card. The session's details are already on the website, but the photos are only on the card until you upload them.</Step>
+      <Step n="4.3">Take out the memory card. The session's details are already on the website, but the photos are only on the card until you upload them.</Step>
       <Note>
         Before the next session, put in fresh batteries and an empty card, or format this one once
         its photos are uploaded.
@@ -429,8 +429,8 @@ function CollectSection({ scrollTo }: { scrollTo: (id: string) => void }) {
 function UploadReviewSection({ scrollTo }: { scrollTo: (id: string) => void }) {
   return (
     <Section id="upload-review" title="5. Upload and review" icon={Microscope}>
-      <Where>At your computer, with the SD card</Where>
-      <Step n="5.1">Copy the <strong>MEDIA</strong> folder from the SD card to your computer.</Step>
+      <Where>At your computer, with the memory card</Where>
+      <Step n="5.1">Copy the <strong>MEDIA</strong> folder from the memory card to your computer.</Step>
       <Step n="5.2">
         Open <Link to="/upload-data" style={link}>Upload</Link> and drop in the whole folder. The
         website reads which session each photo came from.
@@ -479,8 +479,8 @@ function HelpSection() {
             fix: 'Clean the lens with a soft, dry cloth. Ensure the camera is mounted securely without vibration. Check that no branches or vegetation are in the field of view.',
           },
           {
-            issue: 'SD card not detected',
-            fix: 'Remove and reinsert the microSD card. Ensure it is formatted as FAT32 and its contacts face away from the batteries. Try formatting it from the Engineer Console, in the app\'s side menu, then restart the camera. Formatting erases the card, so upload its photos first if you can.',
+            issue: 'Memory card not detected',
+            fix: 'Remove and reinsert the memory card. Ensure it is formatted as FAT32 and its contacts face away from the batteries. Try formatting it from the Engineer Console, in the app\'s side menu, then restart the camera. Formatting erases the card, so upload its photos first if you can.',
           },
         ].map(({ issue, fix }) => (
           <div key={issue} style={{ padding: '1rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
@@ -496,7 +496,7 @@ function HelpSection() {
       <Ul items={[
         'Clean the lens with a soft, dry cloth.',
         'Update the camera software at your desk, before you head into the field.',
-        'Format the SD card from the Engineer Console, in the app\'s side menu. Formatting erases the card, so upload its photos first.',
+        'Format the memory card from the Engineer Console, in the app\'s side menu. Formatting erases the card, so upload its photos first.',
         'Check your straps or mounts for wear after long outdoor use.',
         'Only ever give the button a short press. Holding it 10 seconds or more puts the camera into recovery mode.',
       ]} />
