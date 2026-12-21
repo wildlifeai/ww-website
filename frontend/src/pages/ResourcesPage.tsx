@@ -186,9 +186,9 @@ function OverviewSection() {
   return (
     <Section id="overview" title="Overview" icon={Compass}>
       <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-        Wildlife Watcher is a small AI camera for the animals ordinary camera traps miss: insects,
-        skinks, frogs and other small, cold-blooded animals. It is made by Wildlife.ai, a New Zealand
-        charity, and is open source from the hardware to this website. It has three parts:
+        Wildlife Watcher is a camera-based monitoring solution for animals often missed by camera
+        traps, such as small mammals, reptiles, amphibians and insects. It is made by Wildlife.ai, a
+        New Zealand charity. It has three parts:
       </p>
       <Ul items={[
         <><strong>The camera</strong> takes photos when it sees motion, or at set intervals, and saves them to a microSD card. It runs for about a month on 4 AA batteries.</>,
@@ -541,11 +541,6 @@ export function ResourcesPage() {
           <BookOpen size={32} color="var(--primary)" aria-hidden="true" />
           Get started with your Wildlife Watcher
         </h1>
-        <p style={{ color: 'var(--text-muted)', maxWidth: '640px', lineHeight: 1.6 }}>
-          The big picture first, then a five-stage quick start, then each stage step by step. Quick
-          answers are in the <Link to="/faq" style={link}>FAQ</Link>; going further than the
-          defaults is in the <Link to="/guides" style={link}>guides</Link>.
-        </p>
       </div>
 
       {/* Two columns on a desktop, the contents list above the text on a phone:
