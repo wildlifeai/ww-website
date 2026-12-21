@@ -9,8 +9,11 @@
 // and analyses from the cameras' own LoRaWAN counts (lib/realtimeReads.ts); each camera's state is
 // lib/cameraState.ts. The Messages tab is lib/lorawanFeed.ts, live updates hooks/useFieldLive.ts.
 // A project admin who picks an open camera can read or change its check-in period over LoRaWAN
-// (components/data/CheckInPanel.tsx, #521). Any role that picks a camera sees its last 7 or 30
-// days (components/data/CameraHistory.tsx, #580). Photos stay on the camera's SD card while it is out.
+// (components/data/CheckInPanel.tsx, #521). Any role that picks a camera sees its deployment: the
+// notes written at setup and collection, its photos and detections since deployed, its newest
+// messages and, once photos are uploaded, their species (components/data/DeploymentDetails.tsx),
+// then its last 7 or 30 days (components/data/CameraHistory.tsx, #580). Photos stay on the
+// camera's SD card while it is out.
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -35,6 +38,7 @@ import { DeploymentMap } from '../components/data/DeploymentMap'
 import { LorawanMessages } from '../components/data/LorawanMessages'
 import { CheckInPanel } from '../components/data/CheckInPanel'
 import { CameraHistory } from '../components/data/CameraHistory'
+import { DeploymentDetails } from '../components/data/DeploymentDetails'
 import { EditLocationButton } from '../components/data/EditLocationDialog'
 import { NoProjectSelected } from '../components/common/NoProjectSelected'
 
@@ -324,6 +328,15 @@ export function FieldPage() {
               deploymentId={settable.id}
               name={cameraName(settable)}
               pingMinutes={settable.lorawan_ping_minutes}
+            />
+          )}
+          {pickedCamera && (
+            <DeploymentDetails
+              key={`details-${pickedCamera.id}`}
+              deploymentId={pickedCamera.id}
+              projectId={pickedCamera.project_id}
+              name={cameraName(pickedCamera)}
+              deploymentStart={pickedCamera.deployment_start}
             />
           )}
           {pickedCamera && (
