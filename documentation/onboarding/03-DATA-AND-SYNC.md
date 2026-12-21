@@ -253,6 +253,10 @@ where creating its deployment collided with the row the list was about to show.
    offered in triage and never sent. A line under the list names the signed-in account and the way
    out (`accessNote`, ww-website#621), and `/validate` logs the skipped photo counts
    (`upload_skipped_for_access`, see the [API reference](../resources/api-reference.md)).
+   Every other line has a tick box and **Details**: an unticked line's frames are left out of
+   the upload and out of triage (`fileIndicesWithKeys`), and the details show the deployment's
+   project, name, location, start and id, the card's capture times (`captureRange`) and a link to
+   its photos in Media.
    **Already uploaded?** Once the EXIF read and the deployment list have landed, the page asks
    which of the matched photos are already in their deployment (`lib/alreadyUploaded.ts`,
    `useAlreadyUploaded`, ww-website#749). Each photo's key is the upload's own dedup key,
