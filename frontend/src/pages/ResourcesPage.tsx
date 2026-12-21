@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { BookOpen, Camera, Lightbulb, Microscope, Package, Rocket, Smartphone, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
+import { BookOpen, Camera, CircleStop, Compass, GraduationCap, Lightbulb, ListChecks, Microscope, Package, Rocket, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
+import { guidesByCategory } from '../lib/guides'
 import { usePageMeta } from '../lib/pageMeta'
 
 const sections: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: 'whats-in-box',   label: "What's in the Box", icon: Package },
-  { id: 'camera-setup',   label: 'Camera Setup',      icon: Camera },
-  { id: 'mobile-app',     label: 'Mobile App',        icon: Smartphone },
-  { id: 'deployment',     label: 'Start Monitoring',  icon: Rocket },
-  { id: 'image-analysis', label: 'Image Annotation',  icon: Microscope },
-  { id: 'maintenance',    label: 'Maintenance',       icon: Wrench },
+  { id: 'overview',         label: 'Overview',            icon: Compass },
+  { id: 'quick-start',      label: 'Quick start',         icon: ListChecks },
+  { id: 'before-you-start', label: 'Before you start',    icon: Package },
+  { id: 'setup',            label: 'Set up and test',     icon: Camera },
+  { id: 'deployment',       label: 'Deploy in the field', icon: Rocket },
+  { id: 'collect',          label: 'Stop and collect',    icon: CircleStop },
+  { id: 'upload-review',    label: 'Upload and review',   icon: Microscope },
+  { id: 'maintenance',      label: 'Troubleshooting',     icon: Wrench },
+  { id: 'go-further',       label: 'Go further',          icon: GraduationCap },
 ]
 
 function SidebarLink({ label, icon: Icon, active, onClick }: { id: string; label: string; icon: LucideIcon; active: boolean; onClick: () => void }) {
@@ -83,15 +87,16 @@ function Ul({ items }: { items: React.ReactNode[] }) {
     </ul>
   )
 }
+const link = { color: 'var(--primary)' }
 
 export function ResourcesPage() {
-  usePageMeta({ title: 'Get started', description: 'Set up your Wildlife Watcher camera: what is in the box, batteries and SD card, mounting, the mobile app, your first monitoring session, image annotation, maintenance and troubleshooting.' })
+  usePageMeta({ title: 'Get started', description: 'What Wildlife Watcher is and how to get going as a beta tester: a six-step quick start, then account and project, setting up and testing the camera, deploying it, collecting and uploading the photos, and troubleshooting.' })
   const { hash } = useLocation()
   const hashId = hash.slice(1)
-  const [active, setActive] = useState(() => (sections.some(s => s.id === hashId) ? hashId : 'whats-in-box'))
+  const [active, setActive] = useState(() => (sections.some(s => s.id === hashId) ? hashId : 'overview'))
 
   // React Router does not scroll to a hash, and the FAQ links here by
-  // section (/resources#maintenance, /resources#deployment).
+  // section (/resources#before-you-start, /resources#deployment, /resources#maintenance).
   useEffect(() => {
     if (!hashId) return
     document.getElementById(hashId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -110,10 +115,9 @@ export function ResourcesPage() {
           Get started with your Wildlife Watcher
         </h1>
         <p style={{ color: 'var(--text-muted)', maxWidth: '640px', lineHeight: 1.6 }}>
-          From the box to your first results, in order: what you need, setting up the camera,
-          the mobile app, your first monitoring session, reviewing the photos, and keeping the
-          camera going. Quick answers are in the <Link to="/faq" style={{ color: 'var(--primary)' }}>FAQ</Link>;
-          going further than the defaults is in the <Link to="/guides" style={{ color: 'var(--primary)' }}>guides</Link>.
+          The big picture first, then a six-step quick start, then each step in detail. Quick
+          answers are in the <Link to="/faq" style={link}>FAQ</Link>; going further than the
+          defaults is in the <Link to="/guides" style={link}>guides</Link>.
         </p>
       </div>
 
@@ -135,38 +139,99 @@ export function ResourcesPage() {
         {/* Content */}
         <div style={{ minWidth: 0 }}>
 
-          <Section id="whats-in-box" title="What's in the Box" icon={Package}>
+          <Section id="overview" title="Overview" icon={Compass}>
             <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-              The box holds the camera. You bring the batteries, the microSD card and what you mount it with.
+              Wildlife Watcher is a small AI camera for the animals ordinary camera traps miss: insects,
+              skinks, frogs and other small, cold-blooded animals. It is made by Wildlife.ai, a New Zealand
+              charity, and is open source from the hardware to this website. It has three parts:
             </p>
-            <H3>Included in the box</H3>
-            <Ul items={['Wildlife Watcher Smart AI camera unit']} />
-            <H3>What you will need</H3>
             <Ul items={[
-              '4x high-quality AA batteries (non-rechargeable premium alkaline or lithium are recommended).',
-              'A FAT32-formatted microSD card, 32–64 GB (Class 10 or higher).',
-              'Something to mount it with: straps or screws for a tree or post, or a stand or bracket to hold it facing the ground (see Mounting the camera).',
+              <><strong>The camera</strong> takes photos when it sees motion, or at set intervals, and saves them to a microSD card. It runs for about a month on 4 AA batteries.</>,
+              <><strong>The mobile app</strong>, for iOS and Android, connects to the camera over Bluetooth to start and stop monitoring.</>,
+              <><strong>This website</strong> is where you upload the photos, check the AI's labels, see charts and maps, and export your data.</>,
             ]} />
+            <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
+              Photos stay on the SD card until you upload them. Nothing is sent from the field unless
+              your project uses LoRaWAN, and even then only short check-ins, never photos.
+            </p>
+            <Note>
+              You are a beta tester. The camera is a prototype, so expect rough edges, and tell us what goes
+              wrong at <a href="mailto:contact@wildlife.ai" style={link}>contact@wildlife.ai</a>. Your feedback shapes the next version.
+            </Note>
           </Section>
 
-          <Section id="camera-setup" title="Camera Setup" icon={Camera}>
-            <H3>1. Powering the camera</H3>
+          <Section id="quick-start" title="Quick start" icon={ListChecks}>
+            <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>Your first deployment, start to finish. Each step has its detail below.</p>
+            <Step n={1}>Create an account in the app, then create a project on this website. <Link to={{ hash: 'before-you-start' }} onClick={() => scrollTo('before-you-start')} style={link}>Before you start</Link></Step>
+            <Step n={2}>Put in batteries and an SD card, update the camera software and take a test picture. <Link to={{ hash: 'setup' }} onClick={() => scrollTo('setup')} style={link}>Set up and test</Link></Step>
+            <Step n={3}>Mount the camera, connect with the app and tap Start Monitoring. <Link to={{ hash: 'deployment' }} onClick={() => scrollTo('deployment')} style={link}>Deploy in the field</Link></Step>
+            <Step n={4}>Come back, connect and tap Stop Monitoring. <Link to={{ hash: 'collect' }} onClick={() => scrollTo('collect')} style={link}>Stop and collect</Link></Step>
+            <Step n={5}>Upload the SD card's MEDIA folder on the Upload page. <Link to={{ hash: 'upload-review' }} onClick={() => scrollTo('upload-review')} style={link}>Upload and review</Link></Step>
+            <Step n={6}>Check the AI's labels, then explore Insights or export your data. <Link to={{ hash: 'upload-review' }} onClick={() => scrollTo('upload-review')} style={link}>Upload and review</Link></Step>
+          </Section>
+
+          <Section id="before-you-start" title="Before you start" icon={Package}>
+            <H3>What you need</H3>
+            <p style={{ lineHeight: 1.7, marginBottom: '0.5rem' }}>
+              The box holds the camera. You bring the rest:
+            </p>
+            <Ul items={[
+              '4 AA batteries. Non-rechargeable premium alkaline or lithium are recommended; rechargeables are untested.',
+              'A microSD card, 32 to 64 GB, Class 10 or higher, formatted FAT32.',
+              'Something to mount it with: straps or screws for a tree or post, or a stand or bracket to hold it facing the ground.',
+              'A phone with Bluetooth, and a computer for uploading the photos.',
+            ]} />
+
+            <H3>1. Create your account</H3>
+            <Step n={1}>Install <strong>Wildlife Watcher</strong> from the App Store (iOS) or Google Play (Android).</Step>
+            <Step n={2}>Open it, tap <strong>Create Account</strong>, and enter your email and a strong password.</Step>
+            <Step n={3}>The same email and password sign you in to this website.</Step>
+
+            <H3>2. Create your project</H3>
             <p style={{ lineHeight: 1.7, marginBottom: '0.75rem' }}>
-              The Wildlife Watcher currently only supports AA battery power. We have not extensively tested rechargeable batteries, though they should work. In the future, we plan to add solar panels and a proprietary battery pack, but currently, only standard AA batteries are supported.
+              Every monitoring session and every upload belongs to a project, so you need one before you
+              start. On this website, open <Link to="/settings" style={link}>Settings</Link> and
+              click <strong>New project</strong>. Its defaults, such as motion or timelapse photos,
+              are the settings your camera takes when you start monitoring.
+            </p>
+            <Note>
+              Working with colleagues? Each of them signs up first, then you add them on the project's
+              Members tab. There is no email invite yet. See{' '}
+              <Link to="/guides/project-settings" style={link}>Project settings and roles</Link>.
+            </Note>
+          </Section>
+
+          <Section id="setup" title="Set up and test" icon={Camera}>
+            <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
+              Do this at your desk. Always test the camera before heading into the field to avoid wasted trips.
+            </p>
+            <Step n={1}>Open the cap at the bottom and put in the batteries.</Step>
+            <Step n={2}>The microSD slot is in the same place, on the top part of the enclosure. Insert the card with its contacts facing away from the batteries, then close the cap securely.</Step>
+            <Step n={3}>
+              Put the latest camera software on the card with{' '}
+              <Link to="/manifest" style={link}>Prepare SD card</Link>. It is much faster than updating
+              over Bluetooth: see <Link to="/guides/preparing-an-sd-card" style={link}>Preparing an SD card</Link>.
+            </Step>
+            <Step n={4}>In the app, tap <strong>Search for devices</strong>, then press the button on the bottom of the camera. The blue light flashes while the camera is ready to connect.</Step>
+            <Step n={5}>Take a <strong>Camera View</strong> picture to see what the camera sees. If Advanced settings offers <strong>Update software</strong>, do it now, not in the field.</Step>
+            <Step n={6}>
+              Monitoring a platform 30 to 50 cm away? Turn the lens to refocus at that distance, taking
+              another Camera View picture after each turn. See{' '}
+              <Link to="/guides/focusing-the-camera" style={link}>Focusing the camera</Link>.
+            </Step>
+          </Section>
+
+          <Section id="deployment" title="Deploy in the field" icon={Rocket}>
+            <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
+              A monitoring session links the camera to your project and to one place. Every photo is
+              saved to the SD card.
             </p>
 
-            <H3>2. Inserting the SD card</H3>
-            <Step n={1}>Open the cap at the bottom where the batteries are located.</Step>
-            <Step n={2}>The microSD slot is in the same place, located on the top part of the enclosure.</Step>
-            <Step n={3}>Insert the microSD card with the contacts facing opposite from the batteries.</Step>
-            <Step n={4}>Close the cap securely.</Step>
-
-            <H3>3. Mounting the camera</H3>
-            <p style={{ lineHeight: 1.7, marginBottom: '0.75rem' }}>Choose your mounting strategy based on the target species and terrain:</p>
+            <H3>1. Mount the camera</H3>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', marginBottom: '1rem' }}>
               {[
-                { title: 'Ground-facing (downward view)', steps: ['Hold the camera facing the ground with a stand or bracket of your own', 'Adjust the angle to cover the desired field of view', 'If you use a platform for animals to visit (not supplied), place it in the camera view; at 30 to 50 cm, refocus the lens (Focusing the camera, below)', 'Set up any bait or attractants'] },
-                { title: 'Tree / post mount', steps: ['Attach the camera to a tree trunk or post with straps of your own', 'Or screw it in place through its mounting holes (screws not supplied)', 'Adjust the angle to capture the target zone', 'Ensure the camera is level and stable'] },
+                { title: 'Ground-facing (downward view)', steps: ['Hold the camera facing the ground with a stand or bracket of your own', 'Adjust the angle to cover the area you want', 'If you use a platform for animals to visit (not supplied), place it in view and refocus the lens for its distance', 'Set up any bait or attractants'] },
+                { title: 'Tree / post mount', steps: ['Attach the camera to a tree trunk or post with straps of your own', 'Or screw it in place through its mounting holes (screws not supplied)', 'Adjust the angle to capture the target zone', 'Make sure the camera is level and stable'] },
               ].map(m => (
                 <div key={m.title} style={{ padding: '1rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
                   <strong style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>{m.title}</strong>
@@ -176,122 +241,66 @@ export function ResourcesPage() {
                 </div>
               ))}
             </div>
-          </Section>
+            <Note>
+              Keep moving grass, leaves and shadows out of view: they wake the camera for nothing and
+              fill the card. See <Link to="/guides/tuning-motion-detection" style={link}>Tuning motion detection</Link>.
+            </Note>
 
-          <Section id="mobile-app" title="Mobile App" icon={Smartphone}>
-            <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-              The Wildlife Watcher companion app, for iOS and Android, connects to the camera over Bluetooth
-              to start and stop monitoring. To install camera software or an AI model, Prepare SD card on the
-              website is faster than Bluetooth: see{' '}
-              <Link to="/guides/preparing-an-sd-card" style={{ color: 'var(--primary)' }}>Preparing an SD card</Link>.
-            </p>
-
-            <H3>Installing the app</H3>
-            <Step n={1}>Open the App Store (iOS) or Google Play (Android) on your phone.</Step>
-            <Step n={2}>Search for <strong>Wildlife Watcher</strong> and install the app.</Step>
-            <Step n={3}>Open the app and create an account or log in.</Step>
-
-            <H3>Creating an account</H3>
-            <Ul items={[
-              'Tap "Create Account" on the login screen.',
-              'Enter your email address and choose a strong password.',
-              'Submit — you will be automatically logged in and taken to the app\'s home screen with instructions on how to use it.',
-            ]} />
-
-            <H3>Before your first monitoring session</H3>
-            <Ul items={[
-              'Check the batteries — ensure fresh premium alkaline or lithium AA batteries are installed.',
-              'Check the microSD card has space (the card itself: see What you will need, above).',
-              <>
-                Put the latest camera software and your project's AI model on the card with Prepare SD
-                card on the website. It is faster than Bluetooth: see{' '}
-                <Link to="/guides/preparing-an-sd-card" style={{ color: 'var(--primary)' }}>Preparing an SD card</Link>.
-              </>,
-              'Connect with the app and check what the camera sees with Camera View.',
-              <>
-                Monitoring a platform 30 to 50 cm away? Turn the lens to refocus at that distance, taking
-                another Camera View picture after each turn. See{' '}
-                <Link to="/guides/focusing-the-camera" style={{ color: 'var(--primary)' }}>Focusing the camera</Link>.
-              </>,
-            ]} />
-            <Note>Always test the camera before heading into the field to avoid wasted trips.</Note>
-          </Section>
-
-          <Section id="deployment" title="Start Monitoring" icon={Rocket}>
-            <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-              Monitoring is a camera recording session linked to a specific project and location.
-              Every photo is saved to the camera's SD card. You see them after you upload the card's MEDIA
-              folder to the website (Image Annotation, below).
-            </p>
-
-            <H3>Starting monitoring</H3>
-            <Step n={1}>
-              <strong>Preparation:</strong> Ensure the camera has batteries and a microSD card installed. Mount the camera in the field.
-            </Step>
-            <Step n={2}>
-              <strong>Connect:</strong> Open the Mobile App. Tap "Search for devices" in the mobile app and physically press the button at the bottom of the device to connect to it.
-            </Step>
+            <H3>2. Start monitoring</H3>
+            <Step n={1}>In the app, tap <strong>Search for devices</strong> and press the button on the bottom of the camera.</Step>
+            <Step n={2}>The app opens the Start Monitoring screen. Choose your <strong>Project</strong>. Notes are optional.</Step>
             <Step n={3}>
-              <strong>Configure:</strong> The app opens the Start Monitoring screen. Choose the Project (required). Notes are optional.
+              Optional checks:
+              <Ul items={[
+                <><strong>Camera View</strong> takes a picture so you can frame the shot.</>,
+                <><strong>Test Motion Detection</strong>, in motion projects, shows what wakes the camera.</>,
+                <><strong>Site Photo</strong> keeps your phone's pictures of the camera in place, so it is easy to find again.</>,
+                <><strong>LoRaWAN Signal</strong>, in LoRaWAN projects, checks that a gateway hears the camera. See the <Link to="/guides/lorawan-in-new-zealand" style={link}>LoRaWAN in New Zealand guide</Link>.</>,
+                <><strong>Advanced settings</strong> holds the Site Name, the Camera Height, and battery and SD card checks.</>,
+              ]} />
             </Step>
+            <Step n={4}>Tap <strong>Start Monitoring</strong>. The live view shows motion detections and how long the camera has been running.</Step>
+            <Step n={5}>Close the app whenever you like: the camera keeps monitoring on its own.</Step>
+          </Section>
+
+          <Section id="collect" title="Stop and collect" icon={CircleStop}>
+            <Step n={1}>In the app, tap <strong>Search for devices</strong> and press the camera's button. The app goes straight to the live view.</Step>
+            <Step n={2}>Tap <strong>Stop Monitoring</strong>, add any final notes, then tap <strong>Confirm Stop</strong>.</Step>
+            <Step n={3}>Take out the SD card. The session's details are already on the website, but the photos are only on the card until you upload them.</Step>
+            <Step n={4}>Before the next session, put in fresh batteries and an empty card, or format this one once its photos are uploaded.</Step>
+          </Section>
+
+          <Section id="upload-review" title="Upload and review" icon={Microscope}>
+            <Step n={1}>Copy the <strong>MEDIA</strong> folder from the SD card to your computer.</Step>
+            <Step n={2}>
+              Open <Link to="/upload-data" style={link}>Upload</Link> and drop in the whole folder. The
+              website reads which session each photo came from. See{' '}
+              <Link to="/guides/uploading-photos" style={link}>Uploading photos</Link>.
+            </Step>
+            <Step n={3}>The Cloud AI runs twice a day, so its labels usually appear within a day.</Step>
             <Step n={4}>
-              <strong>Check (optional):</strong> Camera View takes a picture so you see what the camera sees.
-              Motion projects add Test Motion Detection, which shows what wakes the camera. Projects that use
-              LoRaWAN add LoRaWAN Signal, which checks that a gateway hears the camera (see the{' '}
-              <Link to="/guides/lorawan-in-new-zealand" style={{ color: 'var(--primary)' }}>LoRaWAN in New Zealand guide</Link>).
-              Site Photo keeps your phone's pictures of the camera in place, so it is easy to find again.
-              Advanced settings, at the bottom, holds the Site Name, the Camera Height, battery and SD card
-              checks, and Update software when the camera needs it. Update before you head into the field.
+              In <Link to="/annotations" style={link}>Media</Link>, check each label and correct it. A green
+              tick means a person has confirmed it; until then the AI's label is a suggestion. See{' '}
+              <Link to="/guides/camera-ai-and-cloud-ai" style={link}>How the AIs work together</Link>.
             </Step>
             <Step n={5}>
-              <strong>Start:</strong> Click Start Monitoring.
+              Explore charts, maps and tables in <Link to="/insights" style={link}>Insights</Link>, and
+              export a CamtrapDP package for R or GBIF from the <Link to="/toolkit" style={link}>Toolkit</Link>.
             </Step>
-            <Step n={6}>
-              <strong>Visualize:</strong> The app transitions to a Live Stream of the active monitoring. The display indicates motion detections and shows how long the camera has been running for.
-            </Step>
-            <Step n={7}>
-              <strong>Disconnect:</strong> You may disconnect the app; the camera will continue monitoring independently.
-            </Step>
-
-            <H3>Ending monitoring</H3>
-            <Step n={1}>
-              <strong>Connect:</strong> Tap "Search for devices" in the mobile app and physically press the button at the bottom of the device to connect to it. The app connects and goes directly to the live stream view.
-            </Step>
-            <Step n={2}>
-              <strong>Select Stop:</strong> Once connected, you can stop the monitoring. Below the live stream, tap the Stop Monitoring button.
-            </Step>
-            <Step n={3}>
-              <strong>Confirm:</strong> Add any final notes regarding the monitoring session, then click Confirm Stop.
-            </Step>
-            <Step n={4}>
-              <strong>Data:</strong> All information is stored securely on both the centralized database and the local device.
-            </Step>
-          </Section>
-
-          <Section id="image-analysis" title="Wildlife Watcher Image Annotation" icon={Microscope}>
-            <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-              Instead of external software, users analyze images directly through the Wildlife Watcher Website.
-            </p>
-
-            <H3>Step-by-step workflow</H3>
-            <Step n={1}>Copy the media folder from the SD card to your computer.</Step>
-            <Step n={2}>Log in to the Wildlife Watcher web toolkit.</Step>
-            <Step n={3}>Drag and drop the entire media folder into the interface. The website automatically understands which photos they are and their source monitoring session.</Step>
-            <Step n={4}>The user reviews and annotates the images.</Step>
-            <Step n={5}>Once completed, you can visualize all animal observations and data distributions directly on the platform.</Step>
-
             <Note>
-              Images recorded by Wildlife Watchers are standard JPEG files with the deployment, time and location written into each one, so other camera trap software can open them. To share a labelled dataset, download a CamtrapDP package from the Toolkit.
+              Photos are standard JPEG files with the deployment, time and location written into each one,
+              so other camera trap software can open them too.
             </Note>
           </Section>
 
-          <Section id="maintenance" title="Maintenance & Troubleshooting" icon={Wrench}>
-            <H3>Regular maintenance</H3>
+          <Section id="maintenance" title="Troubleshooting and help" icon={Wrench}>
+            <H3>Looking after the camera</H3>
             <Ul items={[
-              'Clean the lens and sensor area regularly with a soft, dry cloth.',
-              'Once your photos are on the website, format the SD card before the next session.',
-              'Firmware updates should be performed before you head into the field.',
-              'Inspect your straps or mounts for wear after extended outdoor use.',
+              'Clean the lens with a soft, dry cloth.',
+              'Update the camera software at your desk, before you head into the field.',
+              'Format the SD card from the Engineer Console, in the app\'s side menu. Formatting erases the card, so upload its photos first.',
+              'Check your straps or mounts for wear after long outdoor use.',
+              'The button on the bottom: a short press turns on Bluetooth so the app can connect. Holding it 10 seconds or more puts the camera into recovery mode, so avoid long presses.',
             ]} />
 
             <H3>Troubleshooting common issues</H3>
@@ -323,13 +332,27 @@ export function ResourcesPage() {
               ))}
             </div>
 
-            <H3>Still need help?</H3>
+            <H3>Still need help, or have feedback?</H3>
             <p style={{ lineHeight: 1.7 }}>
-              Check the <Link to="/faq" style={{ color: 'var(--primary)' }}>FAQ</Link> for quick answers,
-              the <Link to="/guides" style={{ color: 'var(--primary)' }}>guides</Link> for going further,
-              or contact us at <a href="mailto:contact@wildlife.ai" style={{ color: 'var(--primary)' }}>contact@wildlife.ai</a>.
-              Our support team is available Monday to Friday, New Zealand time (UTC+12, UTC+13 in summer).
+              Check the <Link to="/faq" style={link}>FAQ</Link> for quick answers, or email{' '}
+              <a href="mailto:contact@wildlife.ai" style={link}>contact@wildlife.ai</a>. For a problem, tell us
+              which camera, what you did and what happened, with a screenshot if you can. We are available
+              Monday to Friday, New Zealand time (UTC+12, UTC+13 in summer).
             </p>
+          </Section>
+
+          <Section id="go-further" title="Go further" icon={GraduationCap}>
+            <p style={{ lineHeight: 1.7, marginBottom: '0.5rem' }}>
+              When you are ready for more than the defaults, the <Link to="/guides" style={link}>guides</Link> go deeper:
+            </p>
+            {[...guidesByCategory()].map(([category, list]) => (
+              <div key={category}>
+                <H3>{category}</H3>
+                <Ul items={list.map(g => (
+                  <><Link to={`/guides/${g.slug}`} style={link}>{g.title}</Link>: {g.description}</>
+                ))} />
+              </div>
+            ))}
           </Section>
 
         </div>
