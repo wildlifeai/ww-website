@@ -218,18 +218,18 @@ function OverviewSection() {
         </Part>
         <Connection icon={ArrowLeftRight} label="Bluetooth" />
         <Part icon={Camera} title="The camera">
-          Takes photos when it sees motion, or at set intervals, and saves them to a microSD card.
-          Runs for about a month on 4 AA batteries.
+          Takes photos when it sees motion, identifies the species of interest, and saves the
+          photos to a memory card.
         </Part>
-        <Connection icon={ArrowRight} label="microSD card" />
+        <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '1rem', flexShrink: 0 }}>
+          <Connection icon={ArrowRight} label="Memory card" />
+          <Connection icon={ArrowLeftRight} label="LoRaWAN" />
+        </div>
         <Part icon={Monitor} title="This website">
-          Where you upload the photos, check the AI's labels, see charts and maps, and export your data.
+          Where you upload photos, label them with the help of AI and citizen scientists, and
+          report, graph and map your data.
         </Part>
       </div>
-      <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-        Photos stay on the SD card until you upload them. Nothing is sent from the field unless
-        your project uses LoRaWAN, and even then only short check-ins, never photos.
-      </p>
       <Note>
         You are a beta tester. The camera is a prototype, so expect rough edges, and tell us what goes
         wrong at <a href="mailto:contact@wildlife.ai" style={link}>contact@wildlife.ai</a>. Your feedback shapes the next version.
