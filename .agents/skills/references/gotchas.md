@@ -185,6 +185,16 @@ image for that reason until #142.
 
 ---
 
+## Siblings keyed by the same id
+
+Give each sibling its own key, even when they all show the same record. On the Realtime page
+`EditLocationButton` and `CameraHistory` both took the picked deployment's id as their `key`, side
+by side in one parent. With duplicate sibling keys React's reconciliation is undefined, and here it
+kept the old Edit location row on every pick, so each click on a camera added another copy (#756).
+Prefix the key with what the element is (`location-${id}`, `history-${id}`).
+
+---
+
 ## "Closes #N" on a PR to `dev` does not close the issue
 
 GitHub auto-closes only on merge to the default branch. PRs here target `dev`, so the issue
