@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowLeftRight, ArrowRight, BookOpen, Camera, CircleStop, Compass, Eye, GraduationCap, ImagePlus, Lightbulb, ListChecks, MapPin, Microscope, Monitor, Package, Rocket, Smartphone, Square, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BookOpen, Camera, CircleStop, Compass, Eye, GraduationCap, ImagePlus, Lightbulb, ListChecks, MapPin, Microscope, Monitor, Package, Radio, Rocket, Smartphone, Square, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
 import { StoreBadges } from '../components/common/StoreBadges'
 import { guidesByCategory } from '../lib/guides'
 import { usePageMeta } from '../lib/pageMeta'
 
-// The five steps carry their number in the title, and the actions inside each
+// The six steps carry their number in the title, and the actions inside each
 // are numbered within it (2.3 is the third action of step 2), so a tester can say exactly
 // where they are stuck. The ids are linked from the FAQ: do not rename them.
 const sections: { id: string; label: string; icon: LucideIcon }[] = [
@@ -14,8 +14,9 @@ const sections: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'before-you-start', label: '1. Before you start',    icon: Package },
   { id: 'setup',            label: '2. Set up and test',     icon: Camera },
   { id: 'deployment',       label: '3. Deploy in the field', icon: Rocket },
-  { id: 'collect',          label: '4. Stop and collect',    icon: CircleStop },
-  { id: 'upload-review',    label: '5. Upload and review',   icon: Microscope },
+  { id: 'realtime',         label: '4. Real-time updates',   icon: Radio },
+  { id: 'collect',          label: '5. Stop and collect',    icon: CircleStop },
+  { id: 'upload-review',    label: '6. Upload and review',   icon: Microscope },
   { id: 'maintenance',      label: 'Troubleshooting',        icon: Wrench },
   { id: 'go-further',       label: 'Go further',             icon: GraduationCap },
 ]
@@ -242,13 +243,14 @@ function QuickStartSection({ scrollTo }: { scrollTo: (id: string) => void }) {
   return (
     <Section id="quick-start" title="Quick start" icon={ListChecks}>
       <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-        To start monitoring with the Wildlife Watcher you need to complete five steps:
+        To monitor animals with the Wildlife Watcher, follow these steps:
       </p>
       <Step n="1">Create a free Wildlife Watcher account and a project. <Link to={{ hash: 'before-you-start' }} onClick={() => scrollTo('before-you-start')} style={link}>Before you start</Link></Step>
-      <Step n="2">Put the batteries and a memory card in the camera, and take a test picture. <Link to={{ hash: 'setup' }} onClick={() => scrollTo('setup')} style={link}>Set up and test</Link></Step>
-      <Step n="3">Put the camera in place and start monitoring from the app. <Link to={{ hash: 'deployment' }} onClick={() => scrollTo('deployment')} style={link}>Deploy in the field</Link></Step>
-      <Step n="4">Come back, stop monitoring and take out the memory card. <Link to={{ hash: 'collect' }} onClick={() => scrollTo('collect')} style={link}>Stop and collect</Link></Step>
-      <Step n="5">Upload the photos to this website and check the AI's labels. <Link to={{ hash: 'upload-review' }} onClick={() => scrollTo('upload-review')} style={link}>Upload and review</Link></Step>
+      <Step n="2">Put the batteries and a memory card in the camera. <Link to={{ hash: 'setup' }} onClick={() => scrollTo('setup')} style={link}>Set up and test</Link></Step>
+      <Step n="3">Put the camera in place and use the mobile app to start monitoring. <Link to={{ hash: 'deployment' }} onClick={() => scrollTo('deployment')} style={link}>Deploy in the field</Link></Step>
+      <Step n="4">Get LoRaWAN messages from the camera, to follow its monitoring on this website in real time. <Link to={{ hash: 'realtime' }} onClick={() => scrollTo('realtime')} style={link}>Real-time updates</Link></Step>
+      <Step n="5">Stop monitoring and take out the memory card. <Link to={{ hash: 'collect' }} onClick={() => scrollTo('collect')} style={link}>Stop and collect</Link></Step>
+      <Step n="6">Upload photos to this site, label them and report the data. <Link to={{ hash: 'upload-review' }} onClick={() => scrollTo('upload-review')} style={link}>Upload and review</Link></Step>
     </Section>
   )
 }
@@ -405,18 +407,57 @@ function DeploySection({ scrollTo }: { scrollTo: (id: string) => void }) {
   )
 }
 
-function CollectSection({ scrollTo }: { scrollTo: (id: string) => void }) {
+function RealtimeSection({ scrollTo }: { scrollTo: (id: string) => void }) {
   return (
-    <Section id="collect" title="4. Stop and collect" icon={CircleStop}>
-      <Where>In the field, with your phone</Where>
-      <Step n="4.1">In the app, tap <strong>Search for devices</strong> and give the camera's button one short press.
-        <Seen>the app going straight to the live view.</Seen>
+    <Section id="realtime" title="4. Real-time updates" icon={Radio}>
+      <Where>On this website, while the camera is out. Needs LoRaWAN coverage at your site</Where>
+      <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
+        LoRaWAN is a long-range radio link. Where a gateway is in range, the camera uses it to send
+        short messages to this website while it monitors: detection counts, battery, memory card
+        space and health. It never sends photos. LoRaWAN is rolling out in early access, and you can
+        skip this step if your site has no coverage.
+      </p>
+      <Step n="4.1">
+        Before you deploy, turn on LoRaWAN for your project. On this website, open{' '}
+        <Link to="/settings" style={link}>Settings</Link> from your avatar menu, click the project's
+        row, open <strong>Defaults</strong> and set <strong>LoRaWAN</strong> to <strong>On</strong>.
+        <Figure shows="Screenshot of the project's Defaults with LoRaWAN set to On." />
       </Step>
       <Step n="4.2">
+        When you start monitoring, in step 3, run the <strong>LoRaWAN Signal</strong> check in the
+        app. It confirms that a gateway hears the camera.
+      </Step>
+      <Step n="4.3">
+        On this website, open <Link to="/field" style={link}>Realtime</Link> and select your project.
+        <Seen>the camera's last check-in, its battery, its health and its detection counts.</Seen>
+        <Figure shows="Screenshot of the Realtime page with one camera's last check-in, battery, health and detection counts." />
+      </Step>
+      <Note>
+        The camera checks in as often as your project's check-in period, which starts at 4 hours,
+        and sends a short message at once when its AI detects something or its health changes. The
+        website shows these messages but does not send you a notification.
+      </Note>
+      <Optional title="Optional: finding coverage or setting up a gateway">
+        Every step, from coverage and a gateway to your first check-in, is in the{' '}
+        <Link to="/guides/lorawan-in-new-zealand" style={link}>LoRaWAN in New Zealand guide</Link>.
+      </Optional>
+      <Stuck onHelp={() => scrollTo('maintenance')} />
+    </Section>
+  )
+}
+
+function CollectSection({ scrollTo }: { scrollTo: (id: string) => void }) {
+  return (
+    <Section id="collect" title="5. Stop and collect" icon={CircleStop}>
+      <Where>In the field, with your phone</Where>
+      <Step n="5.1">In the app, tap <strong>Search for devices</strong> and give the camera's button one short press.
+        <Seen>the app going straight to the live view.</Seen>
+      </Step>
+      <Step n="5.2">
         Tap <strong>Stop Monitoring</strong>, add any final notes, then tap <strong>Confirm Stop</strong>.
         <Figure shows="App screenshot of the screen that follows Confirm Stop." />
       </Step>
-      <Step n="4.3">Take out the memory card. The session's details are already on the website, but the photos are only on the card until you upload them.</Step>
+      <Step n="5.3">Take out the memory card. The session's details are already on the website, but the photos are only on the card until you upload them.</Step>
       <Note>
         Before the next session, put in fresh batteries and an empty card, or format this one once
         its photos are uploaded.
@@ -428,10 +469,10 @@ function CollectSection({ scrollTo }: { scrollTo: (id: string) => void }) {
 
 function UploadReviewSection({ scrollTo }: { scrollTo: (id: string) => void }) {
   return (
-    <Section id="upload-review" title="5. Upload and review" icon={Microscope}>
+    <Section id="upload-review" title="6. Upload and review" icon={Microscope}>
       <Where>At your computer, with the memory card</Where>
-      <Step n="5.1">Copy the <strong>MEDIA</strong> folder from the memory card to your computer.</Step>
-      <Step n="5.2">
+      <Step n="6.1">Copy the <strong>MEDIA</strong> folder from the memory card to your computer.</Step>
+      <Step n="6.2">
         Open <Link to="/upload-data" style={link}>Upload</Link> and drop in the whole folder. The
         website reads which session each photo came from.
         <Seen>
@@ -441,8 +482,8 @@ function UploadReviewSection({ scrollTo }: { scrollTo: (id: string) => void }) {
         </Seen>
         <Figure shows="Screenshot of the Upload page with the folder dropped in and the progress panel in the corner." />
       </Step>
-      <Step n="5.3">Wait for the labels. The Cloud AI runs twice a day, so they usually appear within a day.</Step>
-      <Step n="5.4">
+      <Step n="6.3">Wait for the labels. The Cloud AI runs twice a day, so they usually appear within a day.</Step>
+      <Step n="6.4">
         In <Link to="/annotations" style={link}>Media</Link>, check each label and correct it. A green
         tick means a person has confirmed it; until then the AI's label is a suggestion.
         <Figure shows="Screenshot of Media with one AI label and one confirmed label, the green tick circled." />
@@ -534,7 +575,7 @@ function GoFurtherSection() {
 }
 
 export function ResourcesPage() {
-  usePageMeta({ title: 'Get started', description: 'What Wildlife Watcher is and how to get going as a beta tester: a five-step quick start, then account and project, setting up and testing the camera, deploying it, collecting and uploading the photos, and troubleshooting.' })
+  usePageMeta({ title: 'Get started', description: 'What Wildlife Watcher is and how to get going as a beta tester: a quick start, then account and project, setting up and testing the camera, deploying it, collecting and uploading the photos, and troubleshooting.' })
   const { hash } = useLocation()
   const hashId = hash.slice(1)
   const [active, setActive] = useState(() => (sections.some(s => s.id === hashId) ? hashId : 'overview'))
@@ -587,6 +628,8 @@ export function ResourcesPage() {
           <SetupSection scrollTo={scrollTo} />
 
           <DeploySection scrollTo={scrollTo} />
+
+          <RealtimeSection scrollTo={scrollTo} />
 
           <CollectSection scrollTo={scrollTo} />
 
