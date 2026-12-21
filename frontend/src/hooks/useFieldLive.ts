@@ -10,6 +10,8 @@
 // - lorawan_parsed_messages INSERT: lorawan-ingest stores the decoded values a moment after the
 //   message, so a re-read on the message alone could miss them. The decoded row reads its message
 //   (one request) for the Messages tab and the camera's values and counts (two) for the Cameras table.
+//   The picked camera's deployment panel (components/data/DeploymentDetails.tsx) reads its counts
+//   since deployed and newest messages again; only the open panel's read is active.
 // - lorawan_downlinks, any change: a settings request moved on (queued, sent, answered, failed,
 //   expired, #521). The picked camera's panel (components/data/CheckInPanel.tsx) reads its request
 //   and reply again; so does a settings reply, which can come from a request sent elsewhere.
@@ -53,6 +55,7 @@ export function useFieldLive(deployments: FieldDeployment[]): boolean {
     // Only the open panel's read is active, so this reads nothing for any other camera.
     const readCheckIn = (id: string) => { void queryClient.invalidateQueries({ queryKey: realtimeKeys.checkIn(id) }) }
     const readHistory = (id: string) => { void queryClient.invalidateQueries({ queryKey: realtimeKeys.history(id) }) }
+    const readRecent = (id: string) => { void queryClient.invalidateQueries({ queryKey: realtimeKeys.recent(id) }) }
 
     const refreshCamera = async (id: string) => {
       const { telemetry, counts } = await fetchDeploymentUpdate(supabase, id)
@@ -69,6 +72,7 @@ export function useFieldLive(deployments: FieldDeployment[]): boolean {
         queryClient.setQueryData<FeedState>(realtimeKeys.feed(ids), s => s && withLiveRow(s, message))
         if (isSettingsReply(message)) readCheckIn(message.deploymentId)
         readHistory(message.deploymentId)
+        readRecent(message.deploymentId)
         await refreshCamera(message.deploymentId)
       } catch {
         // Read everything again, which shows the error if the database still refuses.

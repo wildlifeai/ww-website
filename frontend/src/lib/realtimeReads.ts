@@ -94,6 +94,10 @@ export const realtimeKeys = {
   /** A picked camera's last 7 or 30 days (lib/cameraHistory.ts); without `days`, both. */
   history: (deploymentId: string, days?: number) =>
     (days == null ? ['realtime', 'history', deploymentId] : ['realtime', 'history', deploymentId, days]) as readonly unknown[],
+  /** A picked camera's deployment notes, AI model and labelled photos (lib/deploymentDetails.ts). */
+  details: (deploymentId: string) => ['realtime', 'details', deploymentId] as const,
+  /** A picked camera's counts since it was deployed, and its newest messages (lib/deploymentDetails.ts). */
+  recent: (deploymentId: string) => ['realtime', 'recent', deploymentId] as const,
 }
 
 type DeploymentRow = Omit<FieldDeployment, 'project_name' | 'device_name' | 'no_dev_eui' | 'ble_firmware' | 'himax_firmware'> & {
@@ -275,7 +279,13 @@ export function sumCounts(rows: CountMessageRow[]): Record<string, NnCounts> {
 export async function fetchLorawanCounts(
   db: SupabaseClient, deploymentIds: string[], now = Date.now(),
 ): Promise<Record<string, NnCounts>> {
-  const since = new Date(now - DETECTION_HOURS * 3_600_000).toISOString()
+  return fetchLorawanCountsSince(db, deploymentIds, new Date(now - DETECTION_HOURS * 3_600_000).toISOString())
+}
+
+/** As `fetchLorawanCounts`, over the messages received at `since` or later. */
+export async function fetchLorawanCountsSince(
+  db: SupabaseClient, deploymentIds: string[], since: string,
+): Promise<Record<string, NnCounts>> {
   const reads = await Promise.all(chunk(deploymentIds, ID_CHUNK).map(ids => readAllPages((from, to) => db
     .from('lorawan_messages')
     .select('id, deployment_id, lorawan_parsed_messages!inner(nn_detections, nn_analyses)')
