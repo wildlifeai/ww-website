@@ -5,8 +5,8 @@ import { StoreBadges } from '../components/common/StoreBadges'
 import { guidesByCategory } from '../lib/guides'
 import { usePageMeta } from '../lib/pageMeta'
 
-// The five stages carry their number in the title, and their steps are numbered
-// within them (2.3 is the third step of stage 2), so a tester can say exactly
+// The five steps carry their number in the title, and the actions inside each
+// are numbered within it (2.3 is the third action of step 2), so a tester can say exactly
 // where they are stuck. The ids are linked from the FAQ: do not rename them.
 const sections: { id: string; label: string; icon: LucideIcon }[] = [
   { id: 'overview',         label: 'Overview',               icon: Compass },
@@ -85,7 +85,7 @@ const link = { color: 'var(--primary)' }
 // for the body of the email the feedback link starts.
 const FEEDBACK_QUESTIONS = [
   'Which camera? (its name in the app, if you can see it)',
-  'Which step were you on? (for example 2.5)',
+  'Which step were you on? (for example 2.3)',
   'What did you do?',
   'What did you expect to happen?',
   'What happened instead?',
@@ -175,7 +175,7 @@ function Tick({ children }: { children: React.ReactNode }) {
 function Stuck({ onHelp }: { onHelp: () => void }) {
   return (
     <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginTop: '1rem' }}>
-      Stuck on this stage? See <Link to={{ hash: 'maintenance' }} onClick={onHelp} style={link}>Troubleshooting</Link> or
+      Stuck on this step? See <Link to={{ hash: 'maintenance' }} onClick={onHelp} style={link}>Troubleshooting</Link> or
       email <a href="mailto:contact@wildlife.ai" style={link}>contact@wildlife.ai</a> with the step number.
     </p>
   )
@@ -211,14 +211,13 @@ function QuickStartSection({ scrollTo }: { scrollTo: (id: string) => void }) {
   return (
     <Section id="quick-start" title="Quick start" icon={ListChecks}>
       <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-        Your first deployment in five stages. Each stage below has the same number, and its
-        steps are numbered inside it, so step 2.3 is the third step of stage 2.
+        To start monitoring with the Wildlife Watcher you need to complete five steps:
       </p>
-      <Step n="1">Create an account in the app, then a project on this website. <em>At your desk.</em> <Link to={{ hash: 'before-you-start' }} onClick={() => scrollTo('before-you-start')} style={link}>Before you start</Link></Step>
-      <Step n="2">Put the camera software on the SD card, put in the batteries and the card, and take a test picture. <em>At your desk.</em> <Link to={{ hash: 'setup' }} onClick={() => scrollTo('setup')} style={link}>Set up and test</Link></Step>
-      <Step n="3">Mount the camera, connect with the app and tap Start Monitoring. <em>In the field.</em> <Link to={{ hash: 'deployment' }} onClick={() => scrollTo('deployment')} style={link}>Deploy in the field</Link></Step>
-      <Step n="4">Come back, connect, tap Stop Monitoring and take out the card. <em>In the field.</em> <Link to={{ hash: 'collect' }} onClick={() => scrollTo('collect')} style={link}>Stop and collect</Link></Step>
-      <Step n="5">Upload the card's MEDIA folder and check the AI's labels. <em>At your computer.</em> <Link to={{ hash: 'upload-review' }} onClick={() => scrollTo('upload-review')} style={link}>Upload and review</Link></Step>
+      <Step n="1">Create a free Wildlife Watcher account and a project. <Link to={{ hash: 'before-you-start' }} onClick={() => scrollTo('before-you-start')} style={link}>Before you start</Link></Step>
+      <Step n="2">Put the batteries and an SD card in the camera, and take a test picture. <Link to={{ hash: 'setup' }} onClick={() => scrollTo('setup')} style={link}>Set up and test</Link></Step>
+      <Step n="3">Put the camera in place and start monitoring from the app. <Link to={{ hash: 'deployment' }} onClick={() => scrollTo('deployment')} style={link}>Deploy in the field</Link></Step>
+      <Step n="4">Come back, stop monitoring and take out the SD card. <Link to={{ hash: 'collect' }} onClick={() => scrollTo('collect')} style={link}>Stop and collect</Link></Step>
+      <Step n="5">Upload the photos to this website and check the AI's labels. <Link to={{ hash: 'upload-review' }} onClick={() => scrollTo('upload-review')} style={link}>Upload and review</Link></Step>
     </Section>
   )
 }
@@ -226,7 +225,7 @@ function QuickStartSection({ scrollTo }: { scrollTo: (id: string) => void }) {
 function BeforeYouStartSection({ scrollTo }: { scrollTo: (id: string) => void }) {
   return (
     <Section id="before-you-start" title="1. Before you start" icon={Package}>
-      <Where>At your desk, with your phone and a computer</Where>
+      <Where>At your desk, with your phone</Where>
 
       <H3>What you need</H3>
       <p style={{ lineHeight: 1.7, marginBottom: '0.5rem' }}>
@@ -235,7 +234,7 @@ function BeforeYouStartSection({ scrollTo }: { scrollTo: (id: string) => void })
       <Checklist>
         <Tick>4 AA batteries. Non-rechargeable premium alkaline or lithium are recommended; rechargeables are untested.</Tick>
         <Tick>A microSD card, 32 to 64 GB, Class 10 or higher, formatted FAT32. If the camera does not detect it, see <Link to={{ hash: 'maintenance' }} onClick={() => scrollTo('maintenance')} style={link}>SD card not detected</Link>.</Tick>
-        <Tick>A computer that can read the microSD card, with a card reader or adapter if it has no slot.</Tick>
+        <Tick>A computer that can read the microSD card, to upload the photos afterwards. Use a card reader or adapter if it has no slot.</Tick>
         <Tick>A phone with Bluetooth.</Tick>
         <Tick>Something to mount the camera with: straps or screws for a tree or post, or a stand or bracket to hold it facing the ground.</Tick>
       </Checklist>
@@ -246,14 +245,17 @@ function BeforeYouStartSection({ scrollTo }: { scrollTo: (id: string) => void })
         On your phone, install <strong>Wildlife Watcher</strong> from the App Store (iOS) or Google Play (Android).
         <StoreBadges height={36} style={{ justifyContent: 'flex-start', marginTop: '0.6rem' }} />
       </Step>
-      <Step n="1.2">Open the app, tap <strong>Create Account</strong>, and enter your email and a strong password.</Step>
-      <Step n="1.3">On your computer, sign in to this website with the same email and password.</Step>
-      <Step n="1.4">
-        Open <Link to="/settings" style={link}>Settings</Link> from your avatar menu and
+      <Step n="1.2">
+        Open the app, tap <strong>Create Account</strong>, and enter your email and a strong password.
+        The account is free, and the same email and password sign you in to this website.
+      </Step>
+      <Step n="1.3">
+        Create a project, in the app or on this website. On the website, open{' '}
+        <Link to="/settings" style={link}>Settings</Link> from your avatar menu and
         click <strong>New project</strong>. Every monitoring session and every upload belongs to a
         project. Its defaults, such as motion or timelapse photos, are the settings your camera
         takes when you start monitoring.
-        <Figure shows="Screenshot of the Settings page with the New project button circled." />
+        <Figure shows="App screenshot of creating a project, and a screenshot of the website's Settings page with the New project button circled." />
       </Step>
       <Optional title="Optional: working with colleagues">
         Each of them signs up first, then you add them on the project's Members tab. There is no
@@ -268,53 +270,37 @@ function BeforeYouStartSection({ scrollTo }: { scrollTo: (id: string) => void })
 function SetupSection({ scrollTo }: { scrollTo: (id: string) => void }) {
   return (
     <Section id="setup" title="2. Set up and test" icon={Camera}>
-      <Where>At your desk, with the camera, your phone and your computer</Where>
+      <Where>At your desk, with the camera and your phone</Where>
       <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
         Always test the camera before heading into the field, to avoid a wasted trip.
       </p>
       <Figure shows="The camera as it comes out of the box, with the lens, the cap, the button and the blue light labelled." />
       <Step n="2.1">
-        Put the microSD card in your computer. On this website, open{' '}
-        <Link to="/manifest" style={link}>Prepare SD card</Link>, choose your project and download
-        the setup folder. It holds the latest camera software.
-        <Figure shows="Screenshot of the Prepare SD card page with the project chosen and the download button circled." />
-      </Step>
-      <Step n="2.2">
-        Unzip the download and copy the <strong>MANIFEST</strong> folder, as it is, to the top level
-        of the card. Then eject the card.
-        <Figure shows="Screenshot of the card open in a file window, with the MANIFEST folder at the top level." />
-      </Step>
-      <Step n="2.3">
         Open the cap at the bottom of the camera and put in the 4 batteries.
         <Figure shows="The cap open, with the four batteries in place and their + and − ends marked." />
       </Step>
-      <Step n="2.4">
-        Insert the card in its slot, next to the batteries, with its contacts facing away from them.
-        Close the cap securely. The camera installs the software from the card when it starts.
+      <Step n="2.2">
+        Insert the microSD card in its slot, next to the batteries, with its contacts facing away
+        from them. Close the cap securely.
         <Figure shows="The microSD card half inserted, with an arrow showing which way the contacts face." />
       </Step>
-      <Step n="2.5">
+      <Step n="2.3">
         In the app, tap <strong>Search for devices</strong>, then give the button on the bottom of the
         camera one short press. Do not hold it: 10 seconds or more puts the camera into recovery mode.
         <Seen>the blue light flashing, then the app opening the Start Monitoring screen.</Seen>
         <Figure shows="The underside of the camera with the button and the blue light circled, captioned 'short press only'." />
         <Figure shows="App screenshot of the Start Monitoring screen just after the camera connects." />
       </Step>
-      <Step n="2.6">
+      <Step n="2.4">
         Tap <strong>Camera View</strong> to take a test picture.
         <Seen>a picture of what the camera sees.</Seen>
         <Figure shows="App screenshot of a Camera View picture." />
       </Step>
-      <Step n="2.7">
-        Open <strong>Advanced settings</strong>. The card normally brings the camera up to date, but
-        if you still see <strong>Update software</strong>, run it now. It goes over Bluetooth and is
-        slow, so do it here, not in the field.
+      <Step n="2.5">
+        Open <strong>Advanced settings</strong>. If it offers <strong>Update software</strong>, tap
+        it: the app sends the latest camera software to the camera. Do it here, not in the field.
+        <Figure shows="App screenshot of Advanced settings with Update software circled." />
       </Step>
-      <Optional title="Optional: no card reader, or want to know more about the setup folder?">
-        The app can also update the camera over Bluetooth, from Advanced settings, but it takes much
-        longer. What the setup folder holds is in{' '}
-        <Link to="/guides/preparing-an-sd-card" style={link}>Preparing an SD card</Link>.
-      </Optional>
       <Optional title="Optional: monitoring a platform 30 to 50 cm away?">
         Turn the lens to refocus at that distance, taking another Camera View picture after each
         turn. See <Link to="/guides/focusing-the-camera" style={link}>Focusing the camera</Link>.
@@ -322,7 +308,7 @@ function SetupSection({ scrollTo }: { scrollTo: (id: string) => void }) {
 
       <H3>Before you leave for the field</H3>
       <Checklist>
-        <Tick>Your project exists on the website.</Tick>
+        <Tick>You have created your project.</Tick>
         <Tick>The camera software is up to date and the test picture worked.</Tick>
         <Tick>Fresh batteries are in the camera.</Tick>
         <Tick>The SD card is in the camera, with room for photos.</Tick>
@@ -517,7 +503,7 @@ function GoFurtherSection() {
 }
 
 export function ResourcesPage() {
-  usePageMeta({ title: 'Get started', description: 'What Wildlife Watcher is and how to get going as a beta tester: a five-stage quick start, then account and project, setting up and testing the camera, deploying it, collecting and uploading the photos, and troubleshooting.' })
+  usePageMeta({ title: 'Get started', description: 'What Wildlife Watcher is and how to get going as a beta tester: a five-step quick start, then account and project, setting up and testing the camera, deploying it, collecting and uploading the photos, and troubleshooting.' })
   const { hash } = useLocation()
   const hashId = hash.slice(1)
   const [active, setActive] = useState(() => (sections.some(s => s.id === hashId) ? hashId : 'overview'))
