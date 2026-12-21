@@ -40,9 +40,11 @@ function SidebarLink({ label, icon: Icon, active, onClick }: { id: string; label
   )
 }
 
+// scrollMarginTop keeps a section's heading clear of the 56px sticky site header
+// when a contents link or a #hash scrolls to it.
 function Section({ id, title, icon: Icon, children }: { id: string; title: string; icon: LucideIcon; children: React.ReactNode }) {
   return (
-    <section id={id} style={{ marginBottom: '3rem' }}>
+    <section id={id} style={{ marginBottom: '3rem', scrollMarginTop: '72px' }}>
       <h2 style={{ fontSize: '1.5rem', marginBottom: '1.25rem', paddingBottom: '0.5rem', borderBottom: '2px solid var(--primary)', display: 'flex', alignItems: 'center', gap: '0.625rem' }}>
         <Icon size={24} color="var(--primary)" aria-hidden="true" />
         {title}

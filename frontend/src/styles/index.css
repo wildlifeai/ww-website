@@ -272,7 +272,8 @@ body {
 }
 .resources-toc {
   position: sticky;
-  top: 1rem;
+  /* Below the 56px sticky site header; sections use the same 72px as scroll-margin-top. */
+  top: 72px;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
