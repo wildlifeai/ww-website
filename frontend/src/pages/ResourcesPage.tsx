@@ -123,7 +123,9 @@ function Seen({ children }: { children: React.ReactNode }) {
  */
 function Figure({ src, shows }: { src?: string; shows: string }) {
   if (src) {
-    return <img src={src} alt={shows} loading="lazy" style={{ display: 'block', maxWidth: '100%', height: 'auto', borderRadius: 'var(--radius)', border: '1px solid var(--border)', margin: '0.6rem 0' }} />
+    // App screenshots are tall phone screens, so they stay narrow; device photos get more room.
+    const width = src.includes('/app-') ? '280px' : '480px'
+    return <img src={src} alt={shows} loading="lazy" style={{ display: 'block', width, maxWidth: '100%', height: 'auto', borderRadius: 'var(--radius)', border: '1px solid var(--border)', margin: '0.6rem 0' }} />
   }
   return (
     <div style={{
@@ -234,7 +236,7 @@ function BeforeYouStartSection() {
         <Tick>A computer that can read the memory card.</Tick>
         <Tick>Straps, screws or a stand to hold the camera in place.</Tick>
       </Checklist>
-      <Figure shows="Everything on the list laid out on a table: the camera, 4 AA batteries, a memory card, a phone, and straps or a stand." />
+      <Figure src="/guides/img/get-started/device-kit.jpg" shows="The camera seen from the front, with four AA batteries and a memory card below it." />
 
       <H3>Create your account and your project</H3>
       <Step n="1.1">
@@ -245,13 +247,13 @@ function BeforeYouStartSection() {
         Open the app and tap <strong>Register</strong>. Sign up with your name, email and a
         password, then click the link in the confirmation email. Or tap{' '}
         <strong>Continue with Google</strong>.
-        <Figure shows="App screenshot of the Register screen." />
+        <Figure src="/guides/img/get-started/app-sign-in.jpg" shows="The app's sign-in screen, with the Register link under the Login button." />
       </Step>
       <Step n="1.3">
         In the app, open the <strong>Projects</strong> tab, tap <strong>New Project</strong>, type
         a name and tap <strong>Create Project</strong>. You can also create it on this website:
         open <Link to="/settings" style={link}>Settings</Link> and click <strong>New project</strong>.
-        <Figure shows="App screenshot of the New Project form." />
+        <Figure src="/guides/img/get-started/app-create-project.jpg" shows="The app's Create Project form with a project name typed in and the Create Project button at the bottom." />
       </Step>
     </Section>
   )
@@ -260,32 +262,33 @@ function BeforeYouStartSection() {
 function SetupSection() {
   return (
     <Section id="setup" title="2. Set up and test" icon={Camera}>
-      <Figure shows="The camera as it comes out of the box, with the lens, the cap, the button and the blue light labelled." />
+      <Figure src="/guides/img/get-started/device-battery-tray-out.jpg" shows="The camera with its cap off and the battery tray pulled out of the bottom, next to four AA batteries and a memory card." />
       <Step n="2.1">
         Open the cap at the bottom of the camera and put in the 4 batteries.
-        <Figure shows="The cap open, with the four batteries in place and their + and − ends marked." />
+        <Figure src="/guides/img/get-started/device-batteries-in.jpg" shows="The batteries sitting in the tray at the bottom of the camera, with the cap beside it." />
       </Step>
       <Step n="2.2">
         Insert the memory card next to the batteries, with its contacts facing away from them.
         Close the cap.
-        <Figure shows="The memory card half inserted, with an arrow showing which way the contacts face." />
+        <Figure src="/guides/img/get-started/device-memory-card.jpg" shows="A close look into the bottom of the camera, with the memory card in its slot next to the battery tray." />
       </Step>
       <Step n="2.3">
         In the app, tap <strong>Search for Devices</strong> and allow Bluetooth and location if
         the phone asks. Then press the button on the bottom of the camera once. Do not hold it down.
         <Seen>the blue light flashing, then the Start Monitoring screen with the camera's name at the top, for example WILD-AB12.</Seen>
-        <Figure shows="App screenshot of the Start Monitoring screen just after the camera connects." />
+        <Figure src="/guides/img/get-started/app-search-for-devices.jpg" shows="The app's Scanner tab with the Search for Devices button." />
+        <Figure src="/guides/img/get-started/app-start-monitoring.jpg" shows="The Start Monitoring screen with the camera's name, WILD-RKDD, at the top, and the Project, Camera View and Test Motion Detection controls." />
         <Figure shows="The underside of the camera with the button and the blue light circled." />
       </Step>
       <Step n="2.4">
         Tap <strong>Camera View</strong> to take a test picture.
         <Seen>a picture of what the camera sees.</Seen>
-        <Figure shows="App screenshot of a Camera View picture." />
+        <Figure src="/guides/img/get-started/app-camera-view.jpg" shows="The Camera View pop-up showing a test picture, with Take Another and Close under it." />
       </Step>
       <Step n="2.5">
         If an orange <strong>Software update available</strong> banner shows, tap{' '}
         <strong>Update software</strong> and keep the phone near the camera until it finishes.
-        <Figure shows="App screenshot of Start Monitoring with the orange Software update available banner." />
+        <Figure src="/guides/img/get-started/app-software-update.jpg" shows="The orange Software update available banner with its Update software button." />
       </Step>
 
       <H3>Before you leave for the field</H3>
@@ -327,7 +330,7 @@ function DeploySection() {
         Tap <strong>Start Monitoring</strong>. If a map asks <strong>Where is the camera?</strong>,
         drag the pin to the camera and tap <strong>Use this location</strong>.
         <Seen>the live view, with the Monitoring Time counting up.</Seen>
-        <Figure shows="App screenshot of the live view just after monitoring starts." />
+        <Figure src="/guides/img/get-started/app-live-view.jpg" shows="The live view: counts of photos, motion and stored pictures, the Monitoring Time, and the Disconnect &amp; Continue Monitoring and Stop Monitoring buttons." />
       </Step>
       <Step n="3.5">Tap <strong>Disconnect &amp; Continue Monitoring</strong>. The camera keeps monitoring on its own.</Step>
     </Section>
@@ -368,7 +371,7 @@ function CollectSection() {
       </Step>
       <Step n="5.2">
         Tap <strong>Stop Monitoring</strong>, then <strong>Confirm Stop</strong>.
-        <Figure shows="App screenshot of the screen that follows Confirm Stop." />
+        <Figure src="/guides/img/get-started/app-confirm-stop.jpg" shows="The Notes box that opens after Stop Monitoring, with Cancel and Confirm Stop at the bottom." />
       </Step>
       <Step n="5.3">Take out the memory card.</Step>
     </Section>
