@@ -85,6 +85,7 @@ const link = { color: 'var(--primary)' }
 // What we need to act on a tester's report, used for the list on the page and
 // for the body of the email the feedback link starts.
 const FEEDBACK_QUESTIONS = [
+  'Which camera: the name at the top of the Start Monitoring screen, for example WILD-AB12.',
   'Which step you were on, for example 2.3.',
   'What you did, and what happened.',
   'Your phone model.',
@@ -241,13 +242,16 @@ function BeforeYouStartSection() {
         <StoreBadges height={36} style={{ justifyContent: 'flex-start', marginTop: '0.6rem' }} />
       </Step>
       <Step n="1.2">
-        Open the app and tap <strong>Create Account</strong>. Sign up with your email and a
-        password, or with your Google account.
+        Open the app and tap <strong>Register</strong>. Sign up with your name, email and a
+        password, then click the link in the confirmation email. Or tap{' '}
+        <strong>Continue with Google</strong>.
+        <Figure shows="App screenshot of the Register screen." />
       </Step>
       <Step n="1.3">
-        Create a project in the app, or on this website: open{' '}
-        <Link to="/settings" style={link}>Settings</Link> and click <strong>New project</strong>.
-        <Figure shows="App screenshot of creating a project." />
+        In the app, open the <strong>Projects</strong> tab, tap <strong>New Project</strong>, type
+        a name and tap <strong>Create Project</strong>. You can also create it on this website:
+        open <Link to="/settings" style={link}>Settings</Link> and click <strong>New project</strong>.
+        <Figure shows="App screenshot of the New Project form." />
       </Step>
     </Section>
   )
@@ -267,9 +271,10 @@ function SetupSection() {
         <Figure shows="The memory card half inserted, with an arrow showing which way the contacts face." />
       </Step>
       <Step n="2.3">
-        In the app, tap <strong>Search for devices</strong>, then press the button on the bottom of
-        the camera once. Do not hold it down.
-        <Seen>the blue light flashing, then the Start Monitoring screen in the app.</Seen>
+        In the app, tap <strong>Search for Devices</strong> and allow Bluetooth and location if
+        the phone asks. Then press the button on the bottom of the camera once. Do not hold it down.
+        <Seen>the blue light flashing, then the Start Monitoring screen with the camera's name at the top, for example WILD-AB12.</Seen>
+        <Figure shows="App screenshot of the Start Monitoring screen just after the camera connects." />
         <Figure shows="The underside of the camera with the button and the blue light circled." />
       </Step>
       <Step n="2.4">
@@ -278,8 +283,9 @@ function SetupSection() {
         <Figure shows="App screenshot of a Camera View picture." />
       </Step>
       <Step n="2.5">
-        Open <strong>Advanced settings</strong>. If you see <strong>Update software</strong>, tap it.
-        <Figure shows="App screenshot of Advanced settings with Update software circled." />
+        If an orange <strong>Software update available</strong> banner shows, tap{' '}
+        <strong>Update software</strong> and keep the phone near the camera until it finishes.
+        <Figure shows="App screenshot of Start Monitoring with the orange Software update available banner." />
       </Step>
 
       <H3>Before you leave for the field</H3>
@@ -313,16 +319,17 @@ function DeploySection() {
         ))}
       </div>
       <Step n="3.2">
-        In the app, tap <strong>Search for devices</strong> and press the camera's button once.
+        In the app, tap <strong>Search for Devices</strong> and press the camera's button once.
         <Seen>the blue light flashing, then the Start Monitoring screen in the app.</Seen>
       </Step>
-      <Step n="3.3">Choose your <strong>Project</strong>.</Step>
+      <Step n="3.3">Choose your project in the <strong>Project</strong> list.</Step>
       <Step n="3.4">
-        Tap <strong>Start Monitoring</strong>.
-        <Seen>the live view, with how long the camera has been running.</Seen>
+        Tap <strong>Start Monitoring</strong>. If a map asks <strong>Where is the camera?</strong>,
+        drag the pin to the camera and tap <strong>Use this location</strong>.
+        <Seen>the live view, with the Monitoring Time counting up.</Seen>
         <Figure shows="App screenshot of the live view just after monitoring starts." />
       </Step>
-      <Step n="3.5">Close the app. The camera keeps monitoring on its own.</Step>
+      <Step n="3.5">Tap <strong>Disconnect &amp; Continue Monitoring</strong>. The camera keeps monitoring on its own.</Step>
     </Section>
   )
 }
@@ -356,7 +363,7 @@ function CollectSection() {
   return (
     <Section id="collect" title="5. Stop and collect" icon={CircleStop}>
       <Step n="5.1">
-        In the app, tap <strong>Search for devices</strong> and press the camera's button once.
+        In the app, tap <strong>Search for Devices</strong> and press the camera's button once.
         <Seen>the live view in the app.</Seen>
       </Step>
       <Step n="5.2">
@@ -409,7 +416,7 @@ function HelpSection() {
           },
           {
             issue: 'Memory card not detected',
-            fix: 'Take the memory card out and put it back, with its contacts facing away from the batteries. If that fails, format it from the Engineer Console in the app\'s side menu. Formatting erases the card, so upload its photos first.',
+            fix: 'Take the memory card out and put it back, with its contacts facing away from the batteries. If that fails, format it as FAT32 on a computer. Formatting erases the card, so upload its photos first.',
           },
         ].map(({ issue, fix }) => (
           <div key={issue} style={{ padding: '1rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
