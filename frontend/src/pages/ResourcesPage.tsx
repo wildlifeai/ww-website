@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowLeftRight, ArrowRight, BookOpen, Camera, CircleStop, Compass, Eye, GraduationCap, ImagePlus, Lightbulb, ListChecks, MapPin, Microscope, Monitor, Package, Radio, Rocket, Smartphone, Square, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BookOpen, Camera, CircleStop, Compass, Eye, GraduationCap, ImagePlus, Lightbulb, ListChecks, Microscope, Monitor, Package, Radio, Rocket, Smartphone, Square, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
 import { StoreBadges } from '../components/common/StoreBadges'
 import { guidesByCategory } from '../lib/guides'
 import { usePageMeta } from '../lib/pageMeta'
@@ -85,12 +85,9 @@ const link = { color: 'var(--primary)' }
 // What we need to act on a tester's report, used for the list on the page and
 // for the body of the email the feedback link starts.
 const FEEDBACK_QUESTIONS = [
-  'Which camera? (its name in the app, if you can see it)',
-  'Which step were you on? (for example 2.3)',
-  'What did you do?',
-  'What did you expect to happen?',
-  'What happened instead?',
-  'Your phone model and the app version, if the problem is in the app.',
+  'Which step you were on, for example 2.3.',
+  'What you did, and what happened.',
+  'Your phone model.',
 ]
 const FEEDBACK_MAILTO = `mailto:contact@wildlife.ai?subject=${encodeURIComponent('Wildlife Watcher beta feedback')}&body=${encodeURIComponent(FEEDBACK_QUESTIONS.join('\n\n') + '\n\n')}`
 
@@ -105,16 +102,6 @@ function Step({ n, children }: { n: string; children: React.ReactNode }) {
       }}>{n}</span>
       <div style={{ paddingTop: '0.2rem', lineHeight: 1.6, minWidth: 0, flex: 1 }}>{children}</div>
     </div>
-  )
-}
-
-/** Where a stage happens and what to have in hand, under the stage's title. */
-function Where({ children }: { children: React.ReactNode }) {
-  return (
-    <p style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-muted)', margin: '-0.5rem 0 1rem' }}>
-      <MapPin size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-      {children}
-    </p>
   )
 }
 
@@ -148,16 +135,6 @@ function Figure({ src, shows }: { src?: string; shows: string }) {
   )
 }
 
-/** Detail a first deployment does not need, folded away from the main steps. */
-function Optional({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <details style={{ margin: '0.5rem 0 1rem', padding: '0.6rem 1rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', fontSize: '0.9rem', lineHeight: 1.6 }}>
-      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>{title}</summary>
-      <div style={{ marginTop: '0.5rem' }}>{children}</div>
-    </details>
-  )
-}
-
 /** A list to tick off by eye: what to have, or what to check before leaving. */
 function Checklist({ children }: { children: React.ReactNode }) {
   return <ul style={{ listStyle: 'none', padding: 0, margin: '0.5rem 0 1rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>{children}</ul>
@@ -171,17 +148,6 @@ function Tick({ children }: { children: React.ReactNode }) {
     </li>
   )
 }
-
-/** The way out at the end of each stage. */
-function Stuck({ onHelp }: { onHelp: () => void }) {
-  return (
-    <p style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginTop: '1rem' }}>
-      Stuck on this step? See <Link to={{ hash: 'maintenance' }} onClick={onHelp} style={link}>Troubleshooting</Link> or
-      email <a href="mailto:contact@wildlife.ai" style={link}>contact@wildlife.ai</a> with the step number.
-    </p>
-  )
-}
-
 
 /** One box of the overview diagram: a part of the system and what it does. */
 function Part({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: React.ReactNode }) {
@@ -255,74 +221,56 @@ function QuickStartSection({ scrollTo }: { scrollTo: (id: string) => void }) {
   )
 }
 
-function BeforeYouStartSection({ scrollTo }: { scrollTo: (id: string) => void }) {
+function BeforeYouStartSection() {
   return (
     <Section id="before-you-start" title="1. Before you start" icon={Package}>
-      <Where>At your desk, with your phone</Where>
-
       <H3>What you need</H3>
-      <p style={{ lineHeight: 1.7, marginBottom: '0.5rem' }}>
-        The box holds the camera. You bring the rest:
-      </p>
       <Checklist>
-        <Tick>4 AA batteries. Non-rechargeable premium alkaline or lithium are recommended; rechargeables are untested.</Tick>
-        <Tick>A memory card: a microSD card, 32 to 64 GB, Class 10 or higher, formatted FAT32. If the camera does not detect it, see <Link to={{ hash: 'maintenance' }} onClick={() => scrollTo('maintenance')} style={link}>Memory card not detected</Link>.</Tick>
-        <Tick>A computer that can read the memory card, to upload the photos afterwards. Use a card reader or adapter if it has no slot.</Tick>
+        <Tick>The camera.</Tick>
+        <Tick>4 AA batteries, non-rechargeable alkaline or lithium.</Tick>
+        <Tick>A memory card: a microSD card, 32 to 64 GB, Class 10 or higher, formatted FAT32.</Tick>
         <Tick>A phone with Bluetooth.</Tick>
-        <Tick>Something to mount the camera with: straps or screws for a tree or post, or a stand or bracket to hold it facing the ground.</Tick>
+        <Tick>A computer that can read the memory card.</Tick>
+        <Tick>Straps, screws or a stand to hold the camera in place.</Tick>
       </Checklist>
-      <Figure shows="Everything on the list laid out on a table: the camera, 4 AA batteries, a memory card with its reader, a phone, and straps or a stand." />
+      <Figure shows="Everything on the list laid out on a table: the camera, 4 AA batteries, a memory card, a phone, and straps or a stand." />
 
       <H3>Create your account and your project</H3>
       <Step n="1.1">
-        On your phone, install <strong>Wildlife Watcher</strong> from the App Store (iOS) or Google Play (Android).
+        On your phone, install <strong>Wildlife Watcher</strong>.
         <StoreBadges height={36} style={{ justifyContent: 'flex-start', marginTop: '0.6rem' }} />
       </Step>
       <Step n="1.2">
-        Open the app, tap <strong>Create Account</strong>, and enter your email and a strong password.
-        The account is free, and the same email and password sign you in to this website.
+        Open the app and tap <strong>Create Account</strong>. Sign up with your email and a
+        password, or with your Google account.
       </Step>
       <Step n="1.3">
-        Create a project, in the app or on this website. On the website, open{' '}
-        <Link to="/settings" style={link}>Settings</Link> from your avatar menu and
-        click <strong>New project</strong>. Every monitoring session and every upload belongs to a
-        project. Its defaults, such as motion or timelapse photos, are the settings your camera
-        takes when you start monitoring.
-        <Figure shows="App screenshot of creating a project, and a screenshot of the website's Settings page with the New project button circled." />
+        Create a project in the app, or on this website: open{' '}
+        <Link to="/settings" style={link}>Settings</Link> and click <strong>New project</strong>.
+        <Figure shows="App screenshot of creating a project." />
       </Step>
-      <Optional title="Optional: working with colleagues">
-        Each of them signs up first, then you add them on the project's Members tab. There is no
-        email invite yet. See{' '}
-        <Link to="/guides/project-settings" style={link}>Project settings and roles</Link>.
-      </Optional>
-      <Stuck onHelp={() => scrollTo('maintenance')} />
     </Section>
   )
 }
 
-function SetupSection({ scrollTo }: { scrollTo: (id: string) => void }) {
+function SetupSection() {
   return (
     <Section id="setup" title="2. Set up and test" icon={Camera}>
-      <Where>At your desk, with the camera and your phone</Where>
-      <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-        Always test the camera before heading into the field, to avoid a wasted trip.
-      </p>
       <Figure shows="The camera as it comes out of the box, with the lens, the cap, the button and the blue light labelled." />
       <Step n="2.1">
         Open the cap at the bottom of the camera and put in the 4 batteries.
         <Figure shows="The cap open, with the four batteries in place and their + and − ends marked." />
       </Step>
       <Step n="2.2">
-        Insert the memory card in its slot, next to the batteries, with its contacts facing away
-        from them. Close the cap securely.
+        Insert the memory card next to the batteries, with its contacts facing away from them.
+        Close the cap.
         <Figure shows="The memory card half inserted, with an arrow showing which way the contacts face." />
       </Step>
       <Step n="2.3">
-        In the app, tap <strong>Search for devices</strong>, then give the button on the bottom of the
-        camera one short press. Do not hold it: 10 seconds or more puts the camera into recovery mode.
-        <Seen>the blue light flashing, then the app opening the Start Monitoring screen.</Seen>
-        <Figure shows="The underside of the camera with the button and the blue light circled, captioned 'short press only'." />
-        <Figure shows="App screenshot of the Start Monitoring screen just after the camera connects." />
+        In the app, tap <strong>Search for devices</strong>, then press the button on the bottom of
+        the camera once. Do not hold it down.
+        <Seen>the blue light flashing, then the Start Monitoring screen in the app.</Seen>
+        <Figure shows="The underside of the camera with the button and the blue light circled." />
       </Step>
       <Step n="2.4">
         Tap <strong>Camera View</strong> to take a test picture.
@@ -330,173 +278,114 @@ function SetupSection({ scrollTo }: { scrollTo: (id: string) => void }) {
         <Figure shows="App screenshot of a Camera View picture." />
       </Step>
       <Step n="2.5">
-        Open <strong>Advanced settings</strong>. If it offers <strong>Update software</strong>, tap
-        it: the app sends the latest camera software to the camera. Do it here, not in the field.
+        Open <strong>Advanced settings</strong>. If you see <strong>Update software</strong>, tap it.
         <Figure shows="App screenshot of Advanced settings with Update software circled." />
       </Step>
-      <Optional title="Optional: monitoring a platform 30 to 50 cm away?">
-        Turn the lens to refocus at that distance, taking another Camera View picture after each
-        turn. See <Link to="/guides/focusing-the-camera" style={link}>Focusing the camera</Link>.
-      </Optional>
 
       <H3>Before you leave for the field</H3>
       <Checklist>
-        <Tick>You have created your project.</Tick>
-        <Tick>The camera software is up to date and the test picture worked.</Tick>
-        <Tick>Fresh batteries are in the camera.</Tick>
-        <Tick>The memory card is in the camera, with room for photos.</Tick>
-        <Tick>Your phone is charged, and you have opened the app while online and signed in, so your project is on the phone. The app works without internet in the field.</Tick>
+        <Tick>Your project is created.</Tick>
+        <Tick>The test picture worked.</Tick>
+        <Tick>Fresh batteries and the memory card are in the camera.</Tick>
+        <Tick>Your phone is charged and the app is signed in.</Tick>
         <Tick>Your straps, screws or stand are packed.</Tick>
       </Checklist>
-      <Stuck onHelp={() => scrollTo('maintenance')} />
     </Section>
   )
 }
 
-function DeploySection({ scrollTo }: { scrollTo: (id: string) => void }) {
+function DeploySection() {
   return (
     <Section id="deployment" title="3. Deploy in the field" icon={Rocket}>
-      <Where>In the field, with the camera, your phone and your mounting gear</Where>
-      <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-        A monitoring session links the camera to your project and to one place. Every photo is
-        saved to the memory card.
-      </p>
       <Step n="3.1">
-        Mount the camera, level and stable, in one of these two ways. Keep moving grass, leaves
-        and shadows out of view: they wake the camera for nothing and fill the card.
+        Put the camera in place, level and stable. Keep moving grass and leaves out of its view.
       </Step>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
         {[
-          { title: 'Ground-facing (downward view)', shows: 'A camera held facing the ground on a stand or bracket, with the area it covers marked.', steps: ['Hold the camera facing the ground with a stand or bracket of your own', 'Adjust the angle to cover the area you want', 'Set up any bait or attractants'] },
-          { title: 'Tree / post mount', shows: 'A camera strapped to a tree trunk, level, with the straps through its mounting points.', steps: ['Attach the camera to a tree trunk or post with straps of your own', 'Or screw it in place through its mounting holes (screws not supplied)', 'Adjust the angle to capture the target zone'] },
+          { title: 'Facing the ground', text: 'Hold the camera above the ground with a stand or bracket.', shows: 'A camera held facing the ground on a stand, with the area it covers marked.' },
+          { title: 'On a tree or post', text: 'Strap the camera to a trunk or post, or screw it on through its mounting holes.', shows: 'A camera strapped to a tree trunk, level.' },
         ].map(m => (
           <div key={m.title} style={{ padding: '1rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
-            <strong style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>{m.title}</strong>
-            <ul style={{ paddingLeft: '1rem', margin: 0, fontSize: '0.85rem', lineHeight: 1.7 }}>
-              {m.steps.map((s, i) => <li key={i}>{s}</li>)}
-            </ul>
+            <strong style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.9rem' }}>{m.title}</strong>
+            <span style={{ fontSize: '0.85rem', lineHeight: 1.6 }}>{m.text}</span>
             <Figure shows={m.shows} />
           </div>
         ))}
       </div>
-      <Step n="3.2">In the app, tap <strong>Search for devices</strong> and give the button on the bottom of the camera one short press.
-        <Seen>the blue light flashing, then the app opening the Start Monitoring screen.</Seen>
+      <Step n="3.2">
+        In the app, tap <strong>Search for devices</strong> and press the camera's button once.
+        <Seen>the blue light flashing, then the Start Monitoring screen in the app.</Seen>
       </Step>
-      <Step n="3.3">Choose your <strong>Project</strong>. Notes are optional.</Step>
+      <Step n="3.3">Choose your <strong>Project</strong>.</Step>
       <Step n="3.4">
         Tap <strong>Start Monitoring</strong>.
-        <Seen>the live view, with motion detections and how long the camera has been running.</Seen>
+        <Seen>the live view, with how long the camera has been running.</Seen>
         <Figure shows="App screenshot of the live view just after monitoring starts." />
       </Step>
-      <Step n="3.5">Close the app whenever you like: the camera keeps monitoring on its own.</Step>
-      <Optional title="Optional: checks you can run before you tap Start Monitoring">
-        <Ul items={[
-          <><strong>Camera View</strong> takes a picture so you can frame the shot.</>,
-          <><strong>Test Motion Detection</strong>, in motion projects, shows what wakes the camera. See <Link to="/guides/tuning-motion-detection" style={link}>Tuning motion detection</Link>.</>,
-          <><strong>Site Photo</strong> keeps your phone's pictures of the camera in place, so it is easy to find again.</>,
-          <><strong>LoRaWAN Signal</strong>, in projects that use LoRaWAN (a long-range radio link for short check-ins), checks that a gateway hears the camera. See the <Link to="/guides/lorawan-in-new-zealand" style={link}>LoRaWAN in New Zealand guide</Link>.</>,
-          <><strong>Advanced settings</strong> holds the Site Name, the Camera Height, and battery and memory card checks.</>,
-        ]} />
-      </Optional>
-      <Optional title="Optional: using a platform for animals to visit?">
-        Place the platform (not supplied) in view and refocus the lens for its distance. See{' '}
-        <Link to="/guides/focusing-the-camera" style={link}>Focusing the camera</Link>.
-      </Optional>
-      <Stuck onHelp={() => scrollTo('maintenance')} />
+      <Step n="3.5">Close the app. The camera keeps monitoring on its own.</Step>
     </Section>
   )
 }
 
-function RealtimeSection({ scrollTo }: { scrollTo: (id: string) => void }) {
+function RealtimeSection() {
   return (
     <Section id="realtime" title="4. Real-time updates" icon={Radio}>
-      <Where>On this website, while the camera is out. Needs LoRaWAN coverage at your site</Where>
       <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
-        LoRaWAN is a long-range radio link. Where a gateway is in range, the camera uses it to send
-        short messages to this website while it monitors: detection counts, battery, memory card
-        space and health. It never sends photos. LoRaWAN is rolling out in early access, and you can
-        skip this step if your site has no coverage.
+        Only if your project uses LoRaWAN. The camera then sends short status messages to this
+        site while it monitors. It never sends photos.
       </p>
       <Step n="4.1">
-        Before you deploy, turn on LoRaWAN for your project. On this website, open{' '}
-        <Link to="/settings" style={link}>Settings</Link> from your avatar menu, click the project's
-        row, open <strong>Defaults</strong> and set <strong>LoRaWAN</strong> to <strong>On</strong>.
+        Before you deploy, open <Link to="/settings" style={link}>Settings</Link>, click your
+        project, open <strong>Defaults</strong> and set <strong>LoRaWAN</strong> to <strong>On</strong>.
         <Figure shows="Screenshot of the project's Defaults with LoRaWAN set to On." />
       </Step>
       <Step n="4.2">
-        When you start monitoring, in step 3, run the <strong>LoRaWAN Signal</strong> check in the
-        app. It confirms that a gateway hears the camera.
+        When you start monitoring, tap <strong>LoRaWAN Signal</strong> in the app to check the
+        camera is heard.
       </Step>
       <Step n="4.3">
-        On this website, open <Link to="/field" style={link}>Realtime</Link> and select your project.
-        <Seen>the camera's last check-in, its battery, its health and its detection counts.</Seen>
+        On this site, open <Link to="/field" style={link}>Realtime</Link> and select your project.
+        <Seen>the camera's last check-in, battery, health and detection counts.</Seen>
         <Figure shows="Screenshot of the Realtime page with one camera's last check-in, battery, health and detection counts." />
       </Step>
-      <Note>
-        The camera checks in as often as your project's check-in period, which starts at 4 hours,
-        and sends a short message at once when its AI detects something or its health changes. The
-        website shows these messages but does not send you a notification.
-      </Note>
-      <Optional title="Optional: finding coverage or setting up a gateway">
-        Every step, from coverage and a gateway to your first check-in, is in the{' '}
-        <Link to="/guides/lorawan-in-new-zealand" style={link}>LoRaWAN in New Zealand guide</Link>.
-      </Optional>
-      <Stuck onHelp={() => scrollTo('maintenance')} />
     </Section>
   )
 }
 
-function CollectSection({ scrollTo }: { scrollTo: (id: string) => void }) {
+function CollectSection() {
   return (
     <Section id="collect" title="5. Stop and collect" icon={CircleStop}>
-      <Where>In the field, with your phone</Where>
-      <Step n="5.1">In the app, tap <strong>Search for devices</strong> and give the camera's button one short press.
-        <Seen>the app going straight to the live view.</Seen>
+      <Step n="5.1">
+        In the app, tap <strong>Search for devices</strong> and press the camera's button once.
+        <Seen>the live view in the app.</Seen>
       </Step>
       <Step n="5.2">
-        Tap <strong>Stop Monitoring</strong>, add any final notes, then tap <strong>Confirm Stop</strong>.
+        Tap <strong>Stop Monitoring</strong>, then <strong>Confirm Stop</strong>.
         <Figure shows="App screenshot of the screen that follows Confirm Stop." />
       </Step>
-      <Step n="5.3">Take out the memory card. The session's details are already on the website, but the photos are only on the card until you upload them.</Step>
-      <Note>
-        Before the next session, put in fresh batteries and an empty card, or format this one once
-        its photos are uploaded.
-      </Note>
-      <Stuck onHelp={() => scrollTo('maintenance')} />
+      <Step n="5.3">Take out the memory card.</Step>
     </Section>
   )
 }
 
-function UploadReviewSection({ scrollTo }: { scrollTo: (id: string) => void }) {
+function UploadReviewSection() {
   return (
     <Section id="upload-review" title="6. Upload and review" icon={Microscope}>
-      <Where>At your computer, with the memory card</Where>
       <Step n="6.1">Copy the <strong>MEDIA</strong> folder from the memory card to your computer.</Step>
       <Step n="6.2">
-        Open <Link to="/upload-data" style={link}>Upload</Link> and drop in the whole folder. The
-        website reads which session each photo came from.
-        <Seen>
-          a panel in the corner tracking the upload. Keep the tab open, and keep the card, until
-          the panel says every photo is on the server. More in{' '}
-          <Link to="/guides/uploading-photos" style={link}>Uploading photos</Link>.
-        </Seen>
+        Open <Link to="/upload-data" style={link}>Upload</Link> and drop in the whole folder.
+        <Seen>a panel tracking the upload. Keep the page open until it says every photo is on the server.</Seen>
         <Figure shows="Screenshot of the Upload page with the folder dropped in and the progress panel in the corner." />
       </Step>
-      <Step n="6.3">Wait for the labels. The Cloud AI runs twice a day, so they usually appear within a day.</Step>
+      <Step n="6.3">Wait for the AI's labels. They usually appear within a day.</Step>
       <Step n="6.4">
-        In <Link to="/annotations" style={link}>Media</Link>, check each label and correct it. A green
-        tick means a person has confirmed it; until then the AI's label is a suggestion.
+        In <Link to="/annotations" style={link}>Media</Link>, check each label and correct it.
         <Figure shows="Screenshot of Media with one AI label and one confirmed label, the green tick circled." />
       </Step>
-      <Optional title="Optional: what you can do next">
-        <Ul items={[
-          <>Explore charts, maps and tables in <Link to="/insights" style={link}>Insights</Link>.</>,
-          <>Export your data from the <Link to="/toolkit" style={link}>Toolkit</Link> as a CamtrapDP package, the standard format for camera trap data, to use in R or share with GBIF.</>,
-          <>Read <Link to="/guides/camera-ai-and-cloud-ai" style={link}>How the AIs work together</Link>.</>,
-          'Open the photos in other camera trap software: they are standard JPEG files with the deployment, time and location written into each one.',
-        ]} />
-      </Optional>
-      <Stuck onHelp={() => scrollTo('maintenance')} />
+      <Step n="6.5">
+        Report your data: see graphs and maps in <Link to="/insights" style={link}>Insights</Link>,
+        and export from the <Link to="/toolkit" style={link}>Toolkit</Link>.
+      </Step>
     </Section>
   )
 }
@@ -504,24 +393,23 @@ function UploadReviewSection({ scrollTo }: { scrollTo: (id: string) => void }) {
 function HelpSection() {
   return (
     <Section id="maintenance" title="Troubleshooting and help" icon={Wrench}>
-      <H3>Troubleshooting common issues</H3>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
         {[
           {
             issue: 'Camera not turning on',
-            fix: 'Ensure that fresh, premium alkaline or lithium AA batteries are fully and properly installed. Check battery terminals for cleanliness.',
+            fix: 'Put in fresh alkaline or lithium AA batteries and check they are the right way round.',
           },
           {
             issue: 'App not connecting via Bluetooth',
-            fix: 'Give the button at the bottom of the camera one short press and check the blue light is flashing: that means the camera is ready to connect. Make sure Bluetooth is on and the phone is within a few metres. If the app scans and finds nothing, close it completely and reopen it; if that fails, restart both the camera and the phone.',
+            fix: 'Press the camera\'s button once and check the blue light flashes. Turn Bluetooth on and keep the phone within a few metres. If the app still finds nothing, close and reopen it, then restart the camera and the phone.',
           },
           {
             issue: 'Blurred or dark images',
-            fix: 'Clean the lens with a soft, dry cloth. Ensure the camera is mounted securely without vibration. Check that no branches or vegetation are in the field of view.',
+            fix: 'Clean the lens with a soft, dry cloth. Check the camera is held firmly and nothing is in front of it.',
           },
           {
             issue: 'Memory card not detected',
-            fix: 'Remove and reinsert the memory card. Ensure it is formatted as FAT32 and its contacts face away from the batteries. Try formatting it from the Engineer Console, in the app\'s side menu, then restart the camera. Formatting erases the card, so upload its photos first if you can.',
+            fix: 'Take the memory card out and put it back, with its contacts facing away from the batteries. If that fails, format it from the Engineer Console in the app\'s side menu. Formatting erases the card, so upload its photos first.',
           },
         ].map(({ issue, fix }) => (
           <div key={issue} style={{ padding: '1rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
@@ -536,22 +424,16 @@ function HelpSection() {
       <H3>Looking after the camera</H3>
       <Ul items={[
         'Clean the lens with a soft, dry cloth.',
-        'Update the camera software at your desk, before you head into the field.',
-        'Format the memory card from the Engineer Console, in the app\'s side menu. Formatting erases the card, so upload its photos first.',
-        'Check your straps or mounts for wear after long outdoor use.',
-        'Only ever give the button a short press. Holding it 10 seconds or more puts the camera into recovery mode.',
+        'Start each session with fresh batteries and an empty memory card.',
+        'Only ever press the button briefly. Holding it for 10 seconds puts the camera into recovery mode.',
       ]} />
 
       <H3>Still need help, or have feedback?</H3>
       <p style={{ lineHeight: 1.7 }}>
-        Check the <Link to="/faq" style={link}>FAQ</Link> for quick answers, or{' '}
-        <a href={FEEDBACK_MAILTO} style={link}>email contact@wildlife.ai</a>. That link starts an
-        email with these questions in it. If you write your own, please answer them:
+        Check the <Link to="/faq" style={link}>FAQ</Link>, or{' '}
+        <a href={FEEDBACK_MAILTO} style={link}>email contact@wildlife.ai</a> and tell us:
       </p>
       <Ul items={FEEDBACK_QUESTIONS} />
-      <p style={{ lineHeight: 1.7 }}>
-        Attach a screenshot or a photo if you can. We are available Monday to Friday, New Zealand time.
-      </p>
     </Section>
   )
 }
@@ -623,17 +505,17 @@ export function ResourcesPage() {
 
           <QuickStartSection scrollTo={scrollTo} />
 
-          <BeforeYouStartSection scrollTo={scrollTo} />
+          <BeforeYouStartSection />
 
-          <SetupSection scrollTo={scrollTo} />
+          <SetupSection />
 
-          <DeploySection scrollTo={scrollTo} />
+          <DeploySection />
 
-          <RealtimeSection scrollTo={scrollTo} />
+          <RealtimeSection />
 
-          <CollectSection scrollTo={scrollTo} />
+          <CollectSection />
 
-          <UploadReviewSection scrollTo={scrollTo} />
+          <UploadReviewSection />
 
           <HelpSection />
 
