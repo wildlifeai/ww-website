@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { BookOpen, Camera, CircleStop, Compass, Eye, GraduationCap, ImagePlus, Lightbulb, ListChecks, MapPin, Microscope, Package, Rocket, Square, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, BookOpen, Camera, CircleStop, Compass, Eye, GraduationCap, ImagePlus, Lightbulb, ListChecks, MapPin, Microscope, Monitor, Package, Rocket, Smartphone, Square, TriangleAlert, Wrench, type LucideIcon } from 'lucide-react'
 import { StoreBadges } from '../components/common/StoreBadges'
 import { guidesByCategory } from '../lib/guides'
 import { usePageMeta } from '../lib/pageMeta'
@@ -182,19 +182,50 @@ function Stuck({ onHelp }: { onHelp: () => void }) {
 }
 
 
+/** One box of the overview diagram: a part of the system and what it does. */
+function Part({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: React.ReactNode }) {
+  return (
+    <div style={{ flex: '1 1 0', minWidth: 0, padding: '1rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)', textAlign: 'center' }}>
+      <Icon size={32} color="var(--primary)" aria-hidden="true" />
+      <strong style={{ display: 'block', margin: '0.35rem 0' }}>{title}</strong>
+      <span style={{ fontSize: '0.85rem', lineHeight: 1.5, display: 'block' }}>{children}</span>
+    </div>
+  )
+}
+
+/** What joins two boxes of the overview diagram. The arrow turns to point down
+    when the boxes stack on a phone (.resources-flow in index.css). */
+function Connection({ icon: Icon, label }: { icon: LucideIcon; label: string }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.15rem', fontSize: '0.75rem', fontWeight: 600, color: 'var(--primary)', textAlign: 'center', flexShrink: 0 }}>
+      <Icon size={22} aria-hidden="true" className="resources-flow-arrow" />
+      {label}
+    </div>
+  )
+}
+
 function OverviewSection() {
   return (
     <Section id="overview" title="Overview" icon={Compass}>
       <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
         Wildlife Watcher is a camera-based monitoring solution for animals often missed by camera
         traps, such as small mammals, reptiles, amphibians and insects. It is made by Wildlife.ai, a
-        New Zealand charity. It has three parts:
+        New Zealand charity. It has three parts, connected like this:
       </p>
-      <Ul items={[
-        <><strong>The camera</strong> takes photos when it sees motion, or at set intervals, and saves them to a microSD card. It runs for about a month on 4 AA batteries.</>,
-        <><strong>The mobile app</strong>, for iOS and Android, connects to the camera over Bluetooth to start and stop monitoring.</>,
-        <><strong>This website</strong> is where you upload the photos, check the AI's labels, see charts and maps, and export your data.</>,
-      ]} />
+      <div className="resources-flow" role="group" aria-label="How the mobile app, the camera and this website connect">
+        <Part icon={Smartphone} title="The mobile app">
+          For iOS and Android. You use it to start and stop monitoring.
+        </Part>
+        <Connection icon={ArrowLeftRight} label="Bluetooth" />
+        <Part icon={Camera} title="The camera">
+          Takes photos when it sees motion, or at set intervals, and saves them to a microSD card.
+          Runs for about a month on 4 AA batteries.
+        </Part>
+        <Connection icon={ArrowRight} label="microSD card" />
+        <Part icon={Monitor} title="This website">
+          Where you upload the photos, check the AI's labels, see charts and maps, and export your data.
+        </Part>
+      </div>
       <p style={{ lineHeight: 1.7, marginBottom: '1rem' }}>
         Photos stay on the SD card until you upload them. Nothing is sent from the field unless
         your project uses LoRaWAN, and even then only short check-ins, never photos.

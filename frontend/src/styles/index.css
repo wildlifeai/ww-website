@@ -278,12 +278,24 @@ body {
   flex-direction: column;
   gap: 0.25rem;
 }
+.resources-flow {
+  display: flex;
+  align-items: stretch;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
 .resources-toc-link {
   display: block;
   width: 100%;
   text-align: left;
 }
 @media (max-width: 760px) {
+  .resources-flow {
+    flex-direction: column;
+  }
+  .resources-flow-arrow {
+    transform: rotate(90deg);
+  }
   .resources-layout {
     grid-template-columns: 1fr;
     gap: 1.25rem;
