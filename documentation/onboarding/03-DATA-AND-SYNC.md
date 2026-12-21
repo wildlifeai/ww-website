@@ -195,7 +195,8 @@ create_job() → queued → processing → completed
 - **Frontend**: the upload dock reads every unfinished job of the upload with one
   `POST /api/jobs/status` (up to 200 ids), 2 s after the previous answer (`lib/jobStatusPoll.ts`):
   an upload makes a job per batch of 10 photos, and a request per job ran the API out of its
-  concurrent executions on a large upload. Each job carries ordered `events[]` for incremental UI
+  concurrent executions on a large upload. While nothing changes the wait grows to at most 30 s,
+  and a hidden tab does not poll, to keep Supabase's log ingestion low. Each job carries ordered `events[]` for incremental UI
   updates; one job alone is `GET /api/jobs/{id}`. The global `UploadContext` keeps progress alive
   across navigation via `ProgressDock`.
 

@@ -216,7 +216,11 @@ itself with `app/authz.py` (levels and status codes:
 * A rate-limited route resolves its caller as a dependency (`get_current_user`,
   `get_optional_user`), never inside the handler: the limiter counts per account only by the id
   those dependencies record once the token is verified, and by IP otherwise
-  (`middleware/rate_limit.py`).
+  (`middleware/rate_limit.py`). Both check the token with Supabase Auth through
+  `_user_for_token`, which caches an accepted token's user for 5 minutes or until the token
+  expires: each check is a Supabase request that counts against the organisation's log ingestion
+  quota, and the upload dock polls every few seconds. A sign-out elsewhere therefore takes up to
+  5 minutes to reach the API. Never call `client.auth.get_user` from a route.
   A new GPU job kind needs its deployments in `batch_lease._job_deployments`, or neither
   `pending_summary` nor the claim can end it when its project is archived (#682).
 
