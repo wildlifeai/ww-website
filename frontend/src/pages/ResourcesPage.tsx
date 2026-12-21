@@ -248,7 +248,7 @@ function QuickStartSection({ scrollTo }: { scrollTo: (id: string) => void }) {
       <Step n="1">Create a free Wildlife Watcher account and a project. <Link to={{ hash: 'before-you-start' }} onClick={() => scrollTo('before-you-start')} style={link}>Before you start</Link></Step>
       <Step n="2">Put the batteries and a memory card in the camera. <Link to={{ hash: 'setup' }} onClick={() => scrollTo('setup')} style={link}>Set up and test</Link></Step>
       <Step n="3">Put the camera in place and use the mobile app to start monitoring. <Link to={{ hash: 'deployment' }} onClick={() => scrollTo('deployment')} style={link}>Deploy in the field</Link></Step>
-      <Step n="4">Get LoRaWAN messages from the camera, to follow its monitoring on this website in real time. <Link to={{ hash: 'realtime' }} onClick={() => scrollTo('realtime')} style={link}>Real-time updates</Link></Step>
+      <Step n="4">Follow the monitoring on this site (if LoRaWAN enabled). <Link to={{ hash: 'realtime' }} onClick={() => scrollTo('realtime')} style={link}>Real-time updates</Link></Step>
       <Step n="5">Stop monitoring and take out the memory card. <Link to={{ hash: 'collect' }} onClick={() => scrollTo('collect')} style={link}>Stop and collect</Link></Step>
       <Step n="6">Upload photos to this site, label them and report the data. <Link to={{ hash: 'upload-review' }} onClick={() => scrollTo('upload-review')} style={link}>Upload and review</Link></Step>
     </Section>
