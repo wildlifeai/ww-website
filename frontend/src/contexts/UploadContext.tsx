@@ -23,7 +23,7 @@ import { derivePhase, type UploadPhase } from '../lib/uploadPhase'
 import { assignedPerFile, planBatches } from '../lib/uploadPlanning'
 import type { PipelineState, PipelineJob, LogEntry } from '../components/toolkit/PipelineStatusBox'
 import { jobChanged, serverDone, uploadsStored } from '../components/toolkit/pipelineProgress'
-import { applyPoll, fetchJobStatuses, mergeJobStatus, POLL_MS } from '../lib/jobStatusPoll'
+import { applyPoll, fetchJobStatuses, mergeJobStatus, nextPollDelay, POLL_MS } from '../lib/jobStatusPoll'
 
 // Re-exported for existing consumers; implementations live in lib/ so they
 // can be unit-tested without React or the API client.
@@ -197,9 +197,23 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
 
     // One request per poll for every unfinished job, and the next poll only after this one's
     // answer (lib/jobStatusPoll.ts): a request per job, every 2 s, throttled the API on a large
-    // upload and failed the upload's own batches.
+    // upload and failed the upload's own batches. A poll that changes nothing waits longer before
+    // the next one, up to 30 s; a change sets the jobs, which starts this effect again at 2 s.
+    // While the tab is hidden the dock does not poll, and it polls at once when the tab is shown.
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
+    let delay = POLL_MS
+    let waitingForTab = false
+    const tick = () => {
+      if (document.visibilityState === 'hidden') waitingForTab = true
+      else void poll()
+    }
+    const onVisibilityChange = () => {
+      if (cancelled || !waitingForTab || document.visibilityState !== 'visible') return
+      waitingForTab = false
+      delay = POLL_MS
+      void poll()
+    }
     const poll = async () => {
       try {
         const answers = await fetchJobStatuses(apiClient.post, jobs.flatMap((job) => (serverDone(job) ? [] : [job.id])))
@@ -284,6 +298,7 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
           return true
         })
 
+        if (!changed && childJobsToAdd.length === 0) delay = nextPollDelay(delay)
         if (changed || childJobsToAdd.length > 0) {
           setPipelineState((prev) => ({
             ...prev,
@@ -299,14 +314,16 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       } catch (e) {
         console.error('[UploadContext] polling failed', e)
       } finally {
-        if (!cancelled) timer = setTimeout(() => void poll(), POLL_MS)
+        if (!cancelled) timer = setTimeout(tick, delay)
       }
     }
-    timer = setTimeout(() => void poll(), POLL_MS)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    timer = setTimeout(tick, delay)
 
     return () => {
       cancelled = true
       clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pipelineState.jobs])

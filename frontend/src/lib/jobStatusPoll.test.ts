@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyPoll, fetchJobStatuses, JOB_STATUS_BATCH, mergeJobStatus } from './jobStatusPoll'
+import { applyPoll, fetchJobStatuses, JOB_STATUS_BATCH, mergeJobStatus, nextPollDelay, POLL_MAX_MS, POLL_MS } from './jobStatusPoll'
 import type { PipelineJob } from '../components/toolkit/PipelineStatusBox'
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `job-${i}`)
@@ -103,5 +103,18 @@ describe('applyPoll', () => {
 
   it('brings back no job the list no longer has, as after a new upload started', () => {
     expect(applyPoll([], [upload('a', 'completed')], [{ parent: 'a', job: aiJob }])).toEqual([])
+  })
+})
+
+describe('nextPollDelay', () => {
+  it('waits 1.5 times longer after each poll that changed nothing', () => {
+    expect(nextPollDelay(POLL_MS)).toBe(3000)
+    expect(nextPollDelay(3000)).toBe(4500)
+  })
+
+  it(`never waits longer than ${POLL_MAX_MS} ms`, () => {
+    let delay = POLL_MS
+    for (let i = 0; i < 20; i++) delay = nextPollDelay(delay)
+    expect(delay).toBe(POLL_MAX_MS)
   })
 })

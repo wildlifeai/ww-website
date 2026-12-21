@@ -77,7 +77,10 @@ Rules:
   must count there, or a job whose status stays `queued` never shows it. Read several jobs with
   one `POST /api/jobs/status` (`lib/jobStatusPoll.ts`), never a request per job, and start the next
   poll after the last one answered: the API runs at most 10 at once on Lambda, and a throttled
-  answer reaches the browser as "Could not reach the server". Apply the answer to the job list as
+  answer reaches the browser as "Could not reach the server". A poll that changes nothing waits
+  1.5 times longer before the next, up to 30 s (`nextPollDelay`), and a hidden tab does not poll
+  at all: every poll is logged by Supabase against the organisation's log ingestion quota, and a
+  dock left open on a long AI job used half of a day's quota. Apply the answer to the job list as
   it is then (`applyPoll`), never write back the list the poll started from: a batch sent
   meanwhile lost its job, and a lost AI job was never followed (#602).
 * A job's final `message` shows on the site only for a job with no events, or beside a

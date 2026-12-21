@@ -9,8 +9,20 @@
 import type { PipelineJob } from '../components/toolkit/PipelineStatusBox'
 import { aiNotRunReason } from '../components/toolkit/pipelineProgress'
 
-/** How long the dock waits after one poll's answer before the next. */
+/** How long the dock waits after one poll's answer before the next, while jobs are changing. */
 export const POLL_MS = 2000
+/**
+ * The longest wait between polls. Each poll that changes nothing the dock shows waits 1.5 times
+ * longer than the last, up to this. Every poll is a Supabase request, and Supabase logs each one
+ * against the organisation's log ingestion quota: a dock left open on a long AI job polled every
+ * 3 s for a whole day (19 Dec 2026), half of that day's log volume.
+ */
+export const POLL_MAX_MS = 30_000
+
+/** The wait after a poll that changed nothing, given the wait before it. */
+export function nextPollDelay(currentMs: number): number {
+  return Math.min(POLL_MAX_MS, Math.round(currentMs * 1.5))
+}
 /** The most ids one poll asks for (the backend's `store.MAX_JOBS_PER_READ`). */
 export const JOB_STATUS_BATCH = 200
 
