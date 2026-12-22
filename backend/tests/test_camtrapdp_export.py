@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -355,6 +356,30 @@ def test_a_caller_is_a_user_or_an_organisation():
 async def test_download_package_refuses_the_service_key_without_an_organisation(tmp_path):
     with pytest.raises(ValueError):
         await fn.download_package({"project_id": PROJECT}, tmp_path / "m.zip", user_token=None)
+
+
+@pytest.mark.parametrize(
+    ("user_token", "apikey", "authorization"),
+    [("user-jwt", "public-key", "Bearer user-jwt"), (None, "sb_secret_test", None)],
+)
+async def test_the_secret_key_is_sent_as_apikey_and_never_as_a_bearer_token(tmp_path, monkeypatch, user_token, apikey, authorization):
+    """Supabase refuses an sb_secret_ key as a bearer token: it is not a JWT."""
+    seen = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"zip")
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(fn.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(answer), **kw))
+    monkeypatch.setattr(fn.settings, "SUPABASE_ANON_KEY", "public-key")
+    monkeypatch.setattr(fn.settings, "SUPABASE_SERVICE_ROLE_KEY", "sb_secret_test")
+
+    await fn.download_package({"project_id": PROJECT, "organisation_id": "org-1"}, tmp_path / "m.zip", user_token=user_token)
+
+    assert (tmp_path / "m.zip").read_bytes() == b"zip"
+    assert seen[0].headers.get("apikey") == apikey
+    assert seen[0].headers.get("authorization") == authorization
 
 
 # ── The job, end to end with fakes ────────────────────────────────────────

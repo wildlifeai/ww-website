@@ -121,7 +121,7 @@ no-ops. Each row maps a **symptom you'd see if it's missing** to the vars that f
 
 | Var | Notes |
 |-----|-------|
-| `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | DB + auth. The API refuses to start without them (`Settings.require_supabase`). |
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | DB + auth. The API refuses to start without them (`Settings.require_supabase`). `SUPABASE_SERVICE_ROLE_KEY` must be an `sb_secret_` key (Supabase, Settings > API Keys): the organisation CamtrapDP export is refused with the legacy `service_role` key. |
 | `ALLOWED_ORIGINS` | Exact frontend origin(s). |
 | `GENERAL_ORG_ID` | Default org for auto-assignment. |
 
