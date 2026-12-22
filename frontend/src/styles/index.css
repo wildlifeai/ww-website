@@ -272,10 +272,17 @@ body {
 }
 .resources-toc {
   position: sticky;
-  top: 1rem;
+  /* Below the 56px sticky site header; sections use the same 72px as scroll-margin-top. */
+  top: 72px;
   display: flex;
   flex-direction: column;
   gap: 0.25rem;
+}
+.resources-flow {
+  display: flex;
+  align-items: stretch;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
 }
 .resources-toc-link {
   display: block;
@@ -283,6 +290,12 @@ body {
   text-align: left;
 }
 @media (max-width: 760px) {
+  .resources-flow {
+    flex-direction: column;
+  }
+  .resources-flow-arrow {
+    transform: rotate(90deg);
+  }
   .resources-layout {
     grid-template-columns: 1fr;
     gap: 1.25rem;
