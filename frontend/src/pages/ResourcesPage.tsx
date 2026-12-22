@@ -274,27 +274,33 @@ function SetupSection() {
       </Step>
       <Step n="2.3">
         In the app, tap <strong>Search for Devices</strong> and allow Bluetooth and location if
-        the phone asks. Then press the button on the bottom of the camera once. Do not hold it down.
+        the phone asks. Then press the button on the middle of the camera once. Do not hold it down.
         <Seen>the blue light flashing, then the Start Monitoring screen with the camera's name at the top, for example WILD-AB12.</Seen>
         <Figure src="/guides/img/get-started/app-search-for-devices.jpg" shows="The app's Scanner tab with the Search for Devices button." />
         <Figure src="/guides/img/get-started/app-start-monitoring.jpg" shows="The Start Monitoring screen with the camera's name, WILD-RKDD, at the top, and the Project, Camera View and Test Motion Detection controls." />
-        <Figure shows="The underside of the camera with the button and the blue light circled." />
+        <Figure shows="The camera with the button on its middle and the blue light circled." />
       </Step>
       <Step n="2.4">
-        Tap <strong>Camera View</strong> to take a test picture.
-        <Seen>a picture of what the camera sees.</Seen>
-        <Figure src="/guides/img/get-started/app-camera-view.jpg" shows="The Camera View pop-up showing a test picture, with Take Another and Close under it." />
-      </Step>
-      <Step n="2.5">
         If an orange <strong>Software update available</strong> banner shows, tap{' '}
         <strong>Update software</strong> and keep the phone near the camera until it finishes.
+        If there is no banner, skip this step.
         <Figure src="/guides/img/get-started/app-software-update.jpg" shows="The orange Software update available banner with its Update software button." />
+      </Step>
+      <Step n="2.5">Choose the project you just created in the <strong>Project</strong> list.</Step>
+      <Step n="2.6">
+        If you want, check the set-up:
+        <ul style={{ paddingLeft: '1.25rem', margin: '0.5rem 0', lineHeight: 1.7 }}>
+          <li>Tap <strong>Camera View</strong> to preview what the camera sees.</li>
+          <li>Tap <strong>Test Motion Detection</strong> to test the motion trigger.</li>
+          <li>Type anything worth remembering in <strong>Notes</strong>.</li>
+        </ul>
+        <Figure src="/guides/img/get-started/app-camera-view.jpg" shows="The Camera View pop-up showing a test picture, with Take Another and Close under it." />
       </Step>
 
       <H3>Before you leave for the field</H3>
       <Checklist>
         <Tick>Your project is created.</Tick>
-        <Tick>The test picture worked.</Tick>
+        <Tick>The camera connects to the app.</Tick>
         <Tick>Fresh batteries and the memory card are in the camera.</Tick>
         <Tick>Your phone is charged and the app is signed in.</Tick>
         <Tick>Your straps, screws or stand are packed.</Tick>
@@ -325,9 +331,12 @@ function DeploySection() {
         In the app, tap <strong>Search for Devices</strong> and press the camera's button once.
         <Seen>the blue light flashing, then the Start Monitoring screen in the app.</Seen>
       </Step>
-      <Step n="3.3">Choose your project in the <strong>Project</strong> list.</Step>
+      <Step n="3.3">
+        Check your project shows in the <strong>Project</strong> list. If you want, tap{' '}
+        <strong>Camera View</strong> to check what the camera sees from its place.
+      </Step>
       <Step n="3.4">
-        Tap <strong>Start Monitoring</strong>. If a map asks <strong>Where is the camera?</strong>,
+        Once you are happy with the set-up, tap <strong>Start Monitoring</strong>. If a map asks <strong>Where is the camera?</strong>,
         drag the pin to the camera and tap <strong>Use this location</strong>.
         <Seen>the live view, with the Monitoring Time counting up.</Seen>
         <Figure src="/guides/img/get-started/app-live-view.jpg" shows="The live view: counts of photos, motion and stored pictures, the Monitoring Time, and the Disconnect &amp; Continue Monitoring and Stop Monitoring buttons." />
