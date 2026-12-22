@@ -6,12 +6,67 @@ All request-scoped dependencies live here so routers stay thin.
 """
 
 import asyncio
+import base64
+import hashlib
+import json
+import time
 from typing import Optional
 
 from fastapi import Depends, Header, HTTPException, Request
 
 from app.services import supabase_client
 from app.services.cache import cached
+
+# How long a token Supabase Auth accepted is taken as valid without asking again. Each
+# ``auth.get_user`` call is a request to Supabase Auth, logged twice (API gateway and Auth) against
+# the organisation's log ingestion quota, and the upload dock asks every few seconds: on 19 Dec
+# 2026 these checks were a third of dev's log lines. The cost is that a session signed out or
+# revoked elsewhere keeps working here for up to this long, as role changes already do
+# (``get_manager_roles``). Never past the token's own expiry.
+TOKEN_CHECK_TTL_SECONDS = 300
+
+
+class _InvalidToken(Exception):
+    """Supabase Auth did not return a user for the token."""
+
+
+def _token_expiry(token: str) -> Optional[float]:
+    """The ``exp`` claim of a JWT, read without checking the signature, or None.
+
+    Used only to keep a cached answer from outliving the token; Supabase Auth has already
+    checked the token itself.
+    """
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        exp = json.loads(base64.urlsafe_b64decode(payload)).get("exp")
+        return float(exp) if exp is not None else None
+    except (IndexError, ValueError, TypeError, AttributeError):
+        return None
+
+
+async def _user_for_token(token: str):
+    """The Supabase user a bearer token belongs to, checked with Supabase Auth.
+
+    The answer is cached per token (by its SHA-256, never the token itself) for
+    ``TOKEN_CHECK_TTL_SECONDS`` or until the token expires, whichever is sooner. Only accepted
+    tokens are cached. Raises on a token Supabase Auth refuses.
+    """
+    exp = _token_expiry(token)
+    ttl = TOKEN_CHECK_TTL_SECONDS if exp is None else min(TOKEN_CHECK_TTL_SECONDS, int(exp - time.time()))
+    if ttl <= 0:
+        raise _InvalidToken("token expired")
+
+    async def _fetch():
+        client = supabase_client.create_anon_client()
+        # Runs the synchronous Supabase HTTP call in a thread so it does not block the event loop.
+        user_response = await asyncio.to_thread(client.auth.get_user, token)
+        if not user_response or not user_response.user:
+            raise _InvalidToken("no user for token")
+        return user_response.user
+
+    key = "auth_user:" + hashlib.sha256(token.encode()).hexdigest()
+    return await cached(key=key, ttl=ttl, fetch_fn=_fetch)
 
 
 def _note_verified_user(request: Optional[Request], user) -> None:
@@ -23,29 +78,24 @@ def _note_verified_user(request: Optional[Request], user) -> None:
 async def get_current_user(request: Request, authorization: str = Header(...)):
     """Validate Supabase JWT from the Authorization header.
 
-    Runs auth.get_user() in a thread so the synchronous Supabase HTTP call
-    does not block the asyncio event loop under concurrent requests.
-    Returns the authenticated user object, or raises 401. The verified user's id goes on
-    ``request.state`` for the rate limiter (``middleware/rate_limit.py``).
+    Checks the token with Supabase Auth, cached per token for a few minutes
+    (``_user_for_token``). Returns the authenticated user object, or raises 401. The verified
+    user's id goes on ``request.state`` for the rate limiter (``middleware/rate_limit.py``).
     """
     if not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Invalid auth header")
 
     token = authorization.replace("Bearer ", "")
-    client = supabase_client.create_anon_client()
     try:
-        user_response = await asyncio.to_thread(client.auth.get_user, token)
+        user = await _user_for_token(token)
     except Exception as exc:
         # Supabase raises AuthApiError for an invalid/expired token or a session
-        # that no longer exists (e.g. after a DB reset). That's a 401, not a 500 —
+        # that no longer exists (e.g. after a DB reset). That's a 401, not a 500:
         # let the client know to re-authenticate instead of surfacing a server error.
         raise HTTPException(status_code=401, detail="Invalid or expired token") from exc
 
-    if not user_response or not user_response.user:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-    _note_verified_user(request, user_response.user)
-    return user_response.user
+    _note_verified_user(request, user)
+    return user
 
 
 def is_email_confirmed(user) -> bool:
@@ -114,19 +164,13 @@ async def get_optional_user(
         return None
 
     token = authorization.replace("Bearer ", "")
-    client = supabase_client.create_anon_client()
-
     try:
-        # Run the synchronous Supabase call in a thread so it doesn't block the
-        # event loop, consistent with get_current_user above.
-        user_response = await asyncio.to_thread(client.auth.get_user, token)
-        if user_response and user_response.user:
-            _note_verified_user(request, user_response.user)
-            return user_response.user
+        user = await _user_for_token(token)
     except Exception:
-        pass
+        return None
 
-    return None
+    _note_verified_user(request, user)
+    return user
 
 
 async def get_user_client(authorization: str = Header(...)):
@@ -146,9 +190,8 @@ async def get_privileged_client():
 async def get_manager_roles(user=Depends(get_current_user)):
     """Return all roles where the user is an organisation_manager.
 
-    The result is cached per user for 5 minutes.  The JWT is still fully
-    validated on every request by get_current_user() — only the role-lookup
-    DB query is cached.  A 5-minute window is acceptable; role changes take
+    The result is cached per user for 5 minutes, as get_current_user() caches the
+    token check (``_user_for_token``).  A 5-minute window is acceptable; role changes take
     effect at most 5 minutes later, which is standard RBAC cache practice.
     """
 

@@ -1,6 +1,6 @@
 # Production database: running out of Disk IO
 
-> **Last updated:** 17 Dec 2026, after the 16 and 17 Dec incident.
+> **Last updated:** 21 Dec 2026, after the 16 to 18 Dec incident.
 
 The production website uses ww-backend's staging Supabase project. It is on the Free plan, which
 gives it the smallest compute: 0.5 GB RAM, a disk baseline of 250 IOPS and 5 MB/s with a burst
@@ -54,6 +54,12 @@ jobs, the nightly label checks and grouping fill-in, camera alert emails, the GP
 corrected deployments, and the batch queue's age metric and alarm. Uploads, sign-in and camera
 uplinks do not depend on it.
 
+Nothing fails a stuck job while the tick is off, so a batch job can sit queued well past the
+reaper's 48 hours. The first ticks after it comes back write the queue's age again, and the
+`batch-queue-stuck` alarm can fire on a job that was only waiting for the tick (18 Dec: it fired
+at the first tick, and the next one reaped the job). Read the queue before acting on that alarm:
+`api_jobs` rows with `status` `queued`, and their `job_data->dispatch->queued_at`.
+
 ### Turning the tick back on
 
 Once the code fixes below are in production and the Disk IO balance has recovered, **Enable** the
@@ -74,8 +80,18 @@ so promote them when no upload is running. The analysis behind these, with the m
 is in the website's backend skill ([backend.md](../../.agents/skills/references/backend.md)) and
 ww-backend's `DATABASE_REFERENCE.md`.
 
+## Database size
+
+Above the Free plan's 500 MB the project can be put in read-only mode, so size is a limit as well
+as Disk IO. As a rough guide from 18 Dec's table sizes, an uploaded photo adds about 4 KB with the
+AI step off (its `media`, `media_assets`, `observations` and `media_evidence` rows) and about
+10 KB with it on, most of the difference being `media_embeddings`. Check
+`pg_database_size(current_database())` before a large upload, and after deleting a project's
+photos.
+
 ## Still open
 
-- The database is over the plan's recommended size. Embeddings for every photo would add about
-  370 MB, which the plan cannot hold: decide before the next full AI run.
+- The database was over the plan's recommended size until two archived projects' photos were
+  deleted (146 MB on 21 Dec). Embeddings for every photo would still add a lot, at about 6 KB a
+  photo: decide before the next full AI run.
 - Whether the plan can hold a 37k-photo upload round even with the fixes is untested.

@@ -128,8 +128,8 @@ export function FaqPage() {
         to start and stop monitoring. To install camera software or an AI model, Prepare SD card
         on the website is faster than Bluetooth: see{' '}
         <Link to="/guides/preparing-an-sd-card" style={{ color: 'var(--primary)' }}>Preparing an SD card</Link>.
-        Installing the app is step three of{' '}
-        <Link to="/resources#mobile-app" style={{ color: 'var(--primary)' }}>Get started</Link>.
+        Installing the app is the first step of{' '}
+        <Link to="/resources#before-you-start" style={{ color: 'var(--primary)' }}>Get started</Link>.
       </FaqItem>
 
       <FaqItem q="Can it monitor rats and other pests?">
@@ -175,8 +175,8 @@ export function FaqPage() {
       <FaqItem q="How do I start a monitoring session?">
         From the mobile app, connected to the camera over Bluetooth: pick the project, optionally
         the location and settings, and tap Start Monitoring. The camera then runs on its own until
-        you connect again and stop it. The eleven steps, start to stop, are under{' '}
-        <Link to="/resources#deployment" style={{ color: 'var(--primary)' }}>Get started: Start Monitoring</Link>.
+        you connect again and stop it. The steps, start to stop, are under{' '}
+        <Link to="/resources#deployment" style={{ color: 'var(--primary)' }}>Get started: Deploy in the field</Link>.
       </FaqItem>
 
       <FaqItem q="What is an organisation?">
@@ -228,7 +228,7 @@ export function FaqPage() {
       <FaqItem q="The app can't connect to my camera via Bluetooth. What should I do?">
         Nine times out of ten the camera is not advertising: press the button at the bottom and
         check the blue light flashes before you scan. The rest of the checklist, in order, is under{' '}
-        <Link to="/resources#maintenance" style={{ color: 'var(--primary)' }}>Get started: Maintenance &amp; Troubleshooting</Link>.
+        <Link to="/resources#maintenance" style={{ color: 'var(--primary)' }}>Get started: Troubleshooting and help</Link>.
       </FaqItem>
 
       <h3 style={{ marginTop: '2rem', marginBottom: '0.75rem', color: 'var(--primary)' }}>Data & Export</h3>
