@@ -356,7 +356,6 @@ function RealtimeSection() {
       <Step n="4.1">
         Before you deploy, open <Link to="/settings" style={link}>Settings</Link>, click your
         project, open <strong>Defaults</strong> and set <strong>LoRaWAN</strong> to <strong>On</strong>.
-        <Figure shows="Screenshot of the project's Defaults with LoRaWAN set to On." />
       </Step>
       <Step n="4.2">
         When you start monitoring, tap <strong>LoRaWAN Signal</strong> in the app to check the
@@ -365,7 +364,6 @@ function RealtimeSection() {
       <Step n="4.3">
         On this site, open <Link to="/field" style={link}>Realtime</Link> and select your project.
         <Seen>the camera's last check-in, battery, health and detection counts.</Seen>
-        <Figure shows="Screenshot of the Realtime page with one camera's last check-in, battery, health and detection counts." />
       </Step>
     </Section>
   )
@@ -394,12 +392,10 @@ function UploadReviewSection() {
       <Step n="6.2">
         Open <Link to="/upload-data" style={link}>Upload</Link> and drop in the whole folder.
         <Seen>a panel tracking the upload. Keep the page open until it says every photo is on the server.</Seen>
-        <Figure shows="Screenshot of the Upload page with the folder dropped in and the progress panel in the corner." />
       </Step>
       <Step n="6.3">Wait for the AI's labels. They usually appear within a day.</Step>
       <Step n="6.4">
         In <Link to="/annotations" style={link}>Media</Link>, check each label and correct it.
-        <Figure shows="Screenshot of Media with one AI label and one confirmed label, the green tick circled." />
       </Step>
       <Step n="6.5">
         Report your data: see graphs and maps in <Link to="/insights" style={link}>Insights</Link>,
