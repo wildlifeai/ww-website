@@ -317,13 +317,13 @@ function DeploySection() {
       </Step>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
         {[
-          { title: 'Facing the ground', text: 'Hold the camera above the ground with a stand or bracket.', shows: 'A camera held facing the ground on a stand, with the area it covers marked.' },
-          { title: 'On a tree or post', text: 'Strap the camera to a trunk or post, or screw it on through its mounting holes.', shows: 'A camera strapped to a tree trunk, level.' },
+          { title: 'Facing the ground', text: 'Hold the camera above the ground with a stand or bracket.', src: '/guides/img/get-started/device-mount-facing-ground.jpg', shows: 'A camera on a bracket fixed to a low wooden wall, facing down at a round board on the ground.' },
+          { title: 'On a tree or post', text: 'Strap the camera to a trunk or post, or screw it on through its mounting holes.', src: '/guides/img/get-started/device-mount-tree.jpg', shows: 'A camera tied to a tree trunk with a cord, tilted towards the ground.' },
         ].map(m => (
           <div key={m.title} style={{ padding: '1rem', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius)' }}>
             <strong style={{ display: 'block', marginBottom: '0.35rem', fontSize: '0.9rem' }}>{m.title}</strong>
             <span style={{ fontSize: '0.85rem', lineHeight: 1.6 }}>{m.text}</span>
-            <Figure shows={m.shows} />
+            <Figure src={m.src} shows={m.shows} />
           </div>
         ))}
       </div>
