@@ -278,7 +278,7 @@ function SetupSection() {
         <Seen>the blue light flashing, then the Start Monitoring screen with the camera's name at the top, for example WILD-AB12.</Seen>
         <Figure src="/guides/img/get-started/app-search-for-devices.jpg" shows="The app's Scanner tab with the Search for Devices button." />
         <Figure src="/guides/img/get-started/app-start-monitoring.jpg" shows="The Start Monitoring screen with the camera's name, WILD-RKDD, at the top, and the Project, Camera View and Test Motion Detection controls." />
-        <Figure shows="The camera with the button on its middle and the blue light circled." />
+        <Figure src="/guides/img/get-started/device-button-blue-light.jpg" shows="The front of the camera with the round button in the middle and the blue light lit just above it." />
       </Step>
       <Step n="2.4">
         If an orange <strong>Software update available</strong> banner shows, tap{' '}
