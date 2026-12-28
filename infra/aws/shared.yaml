@@ -26,6 +26,10 @@ Parameters:
   GitHubRepository:
     Type: String
     Default: wildlifeai/ww-website
+  ArchiveRepository:
+    Type: String
+    Default: wildlifeai/ww-backend
+    Description: The repository whose main branch may read the originals to archive them (ArchiveReaderRole, prod only)
   CreateOidcProvider:
     Type: String
     AllowedValues: ["true", "false"]
@@ -48,6 +52,7 @@ Mappings:
 Conditions:
   MakeProvider: !Equals [!Ref CreateOidcProvider, "true"]
   Enforce: !Equals [!Ref EnforceBoundary, "true"]
+  IsProd: !Equals [!Ref Env, prod]
 
 Resources:
   BackendRepository:
@@ -348,6 +353,41 @@ Resources:
                 Action: [logs:CreateLogGroup, logs:DeleteLogGroup, logs:PutRetentionPolicy, logs:DeleteRetentionPolicy, logs:GetDataProtectionPolicy, logs:TagResource, logs:UntagResource, logs:ListTagsForResource]
                 Resource: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/ww-${Env}-*
 
+  # ww-backend's scheduled archive (archive_projects.yml there) copies the originals of a
+  # project that is archived to Google Drive before its photo rows are deleted (#768). Read
+  # only, on originals/ only, and for that repository's main branch alone: the subject of a job
+  # that runs outside a GitHub environment. A copy outlasts the default hour, hence the session.
+  ArchiveReaderRole:
+    Type: AWS::IAM::Role
+    Condition: IsProd
+    Properties:
+      RoleName: ww-gha-archive-reader
+      MaxSessionDuration: 21600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${ArchiveRepository}:ref:refs/heads/main
+      Policies:
+        - PolicyName: ww-archive-read
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListOriginals
+                Effect: Allow
+                Action: [s3:ListBucket, s3:GetBucketLocation]
+                Resource: !Sub arn:${AWS::Partition}:s3:::wildlifewatcher-${Env}-media
+              - Sid: ReadOriginals
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:${AWS::Partition}:s3:::wildlifewatcher-${Env}-media/originals/*
+
 Outputs:
   RepositoryUri:
     Value: !GetAtt BackendRepository.RepositoryUri
@@ -357,3 +397,7 @@ Outputs:
   FunctionBoundaryArn:
     Description: The permissions boundary of the roles the deploy role creates (#498)
     Value: !Ref FunctionBoundary
+  ArchiveReaderRoleArn:
+    Condition: IsProd
+    Description: The ARCHIVE_AWS_ROLE_ARN variable of ww-backend, for its scheduled archive (#768)
+    Value: !GetAtt ArchiveReaderRole.Arn

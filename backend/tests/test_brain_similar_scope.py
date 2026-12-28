@@ -41,7 +41,9 @@ def _db(roles):
 @pytest.mark.parametrize(
     ("roles", "expected"),
     [
-        ([{"role": "organisation_member", "scope_type": "organisation", "scope_id": ORG}], ["d1", "d2"]),
+        # No role on either project: the database shows an organisation member neither (#792).
+        ([{"role": "organisation_member", "scope_type": "organisation", "scope_id": ORG}], []),
+        ([{"role": "organisation_manager", "scope_type": "organisation", "scope_id": ORG}], ["d1", "d2"]),
         ([{"role": "project_member", "scope_type": "project", "scope_id": "p1"}], ["d1"]),
         ([{"role": "ww_admin", "scope_type": "system", "scope_id": None}], ["d1", "d2"]),
         ([], []),
