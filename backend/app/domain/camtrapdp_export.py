@@ -104,8 +104,8 @@ class ExportCaller:
     """Who the export runs as, which is who the function authorises.
 
     A signed-in user's JWT, for the Download buttons. Or an organisation, for an organisation
-    API key the caller has already validated (#327, ww-backend#290); the function then runs with
-    the service role key and refuses a project outside that organisation.
+    API key the caller has already validated (#327, ww-backend#290); the function is then
+    called with the secret key and refuses a project outside that organisation.
     """
 
     user_token: Optional[str] = None
@@ -359,8 +359,11 @@ async def build_export(
     from app.services.supabase_client import create_service_client
 
     meta_path = workdir / "metadata.zip"
+    body = selection.function_body()
+    if caller.organisation_id:
+        body["organisation_id"] = caller.organisation_id
     try:
-        await fn.download_package(selection.function_body(), meta_path, user_token=caller.user_token)
+        await fn.download_package(body, meta_path, user_token=caller.user_token)
     except fn.CamtrapFunctionError as exc:
         if exc.status == 401:
             raise ExportError("Your sign-in expired before the export started. Start it again.") from exc

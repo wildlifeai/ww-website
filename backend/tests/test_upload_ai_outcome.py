@@ -367,3 +367,33 @@ async def test_a_chunk_that_landed_before_its_answer_was_lost_still_makes_its_th
 )
 def test_only_its_own_id_already_taken_counts_a_row_as_registered(error, landed):
     assert upload_job._landed_already(error) is landed
+
+
+class _MediaRefused:
+    """Supabase that refuses every media insert, as staging did while out of Disk IO (16 Dec 2026)."""
+
+    def __init__(self):
+        self.rest = MagicMock()
+
+    def table(self, name: str):
+        return self if name == "media" else self.rest.table(name)
+
+    def insert(self, payload):
+        return self
+
+    def execute(self):
+        raise httpx.ConnectError("connection refused")
+
+
+async def test_a_photo_stored_without_its_row_ends_the_job_with_issues(upload, stored, monkeypatch):
+    """The originals archived on 16 Dec 2026 with no media row, while the job said done (#768)."""
+    monkeypatch.setattr("app.services.supabase_client.create_service_client", lambda: _MediaRefused())
+    files, batches = stored
+    job = await upload(run_ai=False, stored=files)
+    assert job.status == JobStatus.COMPLETED_WITH_ERRORS
+    assert job.message == "⚠️ Done with issues — 2 uploaded, 0 skipped, 2 storage error(s)"
+    assert [m for m in _log(job) if "did not reach the database" in m] == [
+        "⚠️ 0.jpg is stored but did not reach the database: upload it again to add it",
+        "⚠️ 1.jpg is stored but did not reach the database: upload it again to add it",
+    ]
+    assert batches == []
