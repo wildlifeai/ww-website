@@ -7,8 +7,10 @@ status codes included, is in ww-backend's DATABASE_REFERENCE.md, section export-
 It takes one of two callers:
 
 - a signed-in user's JWT, and the function checks they are a project member;
-- the service role key with ``organisation_id``, for an organisation API key the backend
-  has already validated (ww-backend#290). The key never leaves this module.
+- a Supabase secret key (``SUPABASE_SERVICE_ROLE_KEY``) with ``organisation_id``, for an
+  organisation API key the backend has already validated (ww-backend#290). It goes in the
+  ``apikey`` header alone: an ``sb_secret_`` key is not a JWT, and Supabase refuses one sent
+  as a bearer token. The key never leaves this module.
 """
 
 from __future__ import annotations
@@ -46,14 +48,16 @@ async def download_package(body: dict, dest: Path, *, user_token: Optional[str])
     """POST ``body`` to the function and stream the ZIP it returns into ``dest``.
 
     With ``user_token`` the call is made as that user. Without one it is made with the
-    service role key, which the function accepts only with ``organisation_id`` in the body.
+    secret key, which the function accepts only with ``organisation_id`` in the body.
     Raises ``CamtrapFunctionError`` for any non-200 answer.
     """
     if not user_token and not body.get("organisation_id"):
         raise ValueError("Without a user token the export needs an organisation_id")
-    bearer = user_token or settings.SUPABASE_SERVICE_ROLE_KEY
     url = f"{settings.SUPABASE_URL.rstrip('/')}/functions/v1/{FUNCTION_NAME}"
-    headers = {"Authorization": f"Bearer {bearer}", "apikey": settings.SUPABASE_ANON_KEY}
+    if user_token:
+        headers = {"Authorization": f"Bearer {user_token}", "apikey": settings.SUPABASE_ANON_KEY}
+    else:
+        headers = {"apikey": settings.SUPABASE_SERVICE_ROLE_KEY}
     async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
         async with client.stream("POST", url, json=body, headers=headers) as resp:
             if resp.status_code != 200:
