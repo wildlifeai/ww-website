@@ -19,10 +19,26 @@ Send the key in the `X-API-Key` header. The base URLs are at the top of the
 
 ```bash
 export WW_API=https://6k42gdoatf.execute-api.ap-southeast-6.amazonaws.com
-export WW_KEY=ww_live_...
+printf 'API key: '; read -rs WW_KEY; echo; export WW_KEY
+```
 
+The second line asks for the key and shows nothing while you paste it, so the key stays off the
+screen and out of the shell's history. Run it on its own, then:
+
+```bash
 curl -s -H "X-API-Key: $WW_KEY" "$WW_API/api/v1/deployments"
 ```
+
+In Windows PowerShell:
+
+```powershell
+$api = 'https://6k42gdoatf.execute-api.ap-southeast-6.amazonaws.com'
+$headers = @{ 'X-API-Key' = [Net.NetworkCredential]::new('', (Read-Host 'API key' -AsSecureString)).Password.Trim() }
+(Invoke-RestMethod -Uri "$api/api/v1/deployments" -Headers $headers).data
+```
+
+Treat the key like a password: keep it out of code, screenshots and messages. If one is exposed,
+revoke it in Settings, Integrations and create another.
 
 ## Scopes
 
