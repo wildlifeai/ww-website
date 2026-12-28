@@ -89,10 +89,37 @@ def test_the_upload_size_caps_old_name_is_ignored(monkeypatch):
 # ── /events ──────────────────────────────────────────────────────────
 
 
-def _client() -> TestClient:
+# What the Lambda Web Adapter sets on a non-HTTP event it passes through (RequestContext::PassThrough).
+PASS_THROUGH = {"x-amzn-request-context": "null"}
+# What it sets on a request from the HTTP API: the gateway's request context, cut short here.
+OVER_HTTP = {"x-amzn-request-context": json.dumps({"apiId": "abc123", "http": {"method": "POST", "path": "/events", "sourceIp": "203.0.113.7"}})}
+
+
+def _client(headers: dict | None = PASS_THROUGH) -> TestClient:
     app = FastAPI()
     app.include_router(lambda_events.router)
-    return TestClient(app, raise_server_exceptions=False)
+    return TestClient(app, raise_server_exceptions=False, headers=headers)
+
+
+@pytest.mark.parametrize("role", ["api", "cpu"])
+@pytest.mark.parametrize("headers", [OVER_HTTP, None, {"x-amzn-request-context": ""}, {"x-amzn-request-context": "{}"}])
+@pytest.mark.parametrize("event", [{"ww-tick": True}, {"ww-job": "embed_deployments_job", "args": ["j", []]}, {"something": "else"}])
+def test_events_answers_404_to_anything_but_the_adapters_pass_through(monkeypatch, role, headers, event):
+    """The HTTP API sends the api function every request, ``POST /events`` included (#790)."""
+    monkeypatch.setattr(settings, "WW_LAMBDA_ROLE", role)
+    tick, job = AsyncMock(return_value={}), AsyncMock()
+    monkeypatch.setattr(lambda_events, "run_tick", tick)
+    monkeypatch.setattr(lambda_events, "run_job_event", job)
+    assert _client(headers).post("/events", json=event).status_code == 404
+    tick.assert_not_awaited()
+    job.assert_not_awaited()
+
+
+def test_a_callers_own_pass_through_header_is_what_the_adapter_replaces():
+    """The rule rests on the adapter overwriting the header, so the one value that passes is exact."""
+    assert lambda_events.from_pass_through("null") and lambda_events.from_pass_through(" null ")
+    for other in (None, "", "{}", "[]", "0", "false", '"null"', "NULL", "null, null"):
+        assert not lambda_events.from_pass_through(other)
 
 
 def test_the_cpu_function_runs_a_job_event(monkeypatch):
@@ -119,7 +146,7 @@ def test_a_job_runs_under_the_invocations_deadline_from_the_adapters_header(monk
     assert _client().post("/events", json=event, headers={"x-amzn-lambda-context": context}).status_code == 200
     assert seen and set(seen) == {1764585900.123}
     seen.clear()
-    assert _client().post("/events", json=event).status_code == 200  # no adapter, no deadline
+    assert _client().post("/events", json=event).status_code == 200  # no deadline in the context
     assert seen and set(seen) == {None} and deadline.at() is None
     assert lambda_events.invocation_deadline("not json") is None and lambda_events.invocation_deadline("[1]") is None
 

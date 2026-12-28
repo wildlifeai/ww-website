@@ -63,6 +63,8 @@ CMD ["python", "-m", "app.jobs.batch_infer", "--help"]
 # One arm64 image for both; the SAM template (infra/aws/template.yaml) sets WW_LAMBDA_ROLE.
 # The Lambda Web Adapter extension runs uvicorn behind the Lambda runtime API and passes
 # non-HTTP events (job invokes, the scheduled tick) to POST /events (app/lambda_events.py).
+# That route takes only requests the adapter marks as non-HTTP, by a header whose value is
+# the adapter's own: read lambda_events.py's docstring before changing the version below.
 # requirements-lambda.txt adds the CPU clustering stack the cpu function needs, no torch.
 FROM base AS lambda
 COPY --from=public.ecr.aws/awsguru/aws-lambda-adapter:0.9.1 /lambda-adapter /opt/extensions/lambda-adapter

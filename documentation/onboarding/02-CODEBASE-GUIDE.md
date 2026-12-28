@@ -143,7 +143,8 @@ route whose flag is off answers `FEATURE_DISABLED`, #559): `auth` (demo session)
 label checks in numbers and a recompute, `FF_LABEL_CHECKS_ENABLED`), `camtrapdp` (the import),
 `pipeline` (AI runs), `brain` (embeddings/clusters/UMAP/similarity),
 `worker` (the REANNZ batch's lease routes, 404 until `WORKER_TOKEN_SHA256` is set), and
-`lambda_events` (`/events`, mounted only under `WW_LAMBDA_ROLE`).
+`lambda_events` (`/events`, mounted only under `WW_LAMBDA_ROLE`, and `404` to anything but the
+Lambda Web Adapter's non-HTTP events).
 
 **Key domain modules**: `exif`, `exif_gps` (a deployment's point into a photo's EXIF GPS, #582) + `gps_rewrite` (the
 archived originals of a corrected deployment), `photo_preprocessing`,

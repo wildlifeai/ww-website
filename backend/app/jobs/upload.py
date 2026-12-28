@@ -570,6 +570,7 @@ async def _register_media(job_id: str, stats: dict, file_entries: list[dict]) ->
                             timestamp=row.get("timestamp"),
                             job_id=job_id,
                         )
+                        await _report_unregistered(job_id, row.get("file_name") or "image.jpg")
                 if landed:
                     logger.info("media_register_chunk_landed", count=landed, job_id=job_id)
         media_created = len(registered)
@@ -590,6 +591,29 @@ async def _register_media(job_id: str, stats: dict, file_entries: list[dict]) ->
         # events and the job's final status reflects it. Triggering it here as well
         # caused two concurrent pipelines per deployment (the torch.fx detector race).
     return registered
+
+
+async def _report_unregistered(job_id: str, file_name: str) -> None:
+    """Count a photo archived in S3 whose media row did not land as a failed file, so the job ends
+    with issues and its log says to upload the photo again, which registers it (Guard 1 above).
+
+    Before this the warning went only to the server log and the job said done: on 16 Dec 2026, while
+    staging ran out of Disk IO (ww-backend #489), 56 of 61 photos archived in half an hour got no
+    row, and nobody knew until the project was archived (#768).
+    """
+    try:
+        await update_summary(job_id, failed_inc=1)
+        await emit_event(
+            job_id,
+            ProgressEvent(
+                type=EventType.FILE_FAILURE,
+                phase=ProgressPhase.ARCHIVE,
+                filename=file_name,
+                message=f"⚠️ {file_name} is stored but did not reach the database: upload it again to add it",
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001 - the database that refused the row may refuse this too
+        logger.warning("media_register_report_failed", error=str(exc), file_name=file_name, job_id=job_id)
 
 
 async def _reflect_edge_results(job_id: str, file_entries: list[dict]) -> None:
