@@ -10,14 +10,15 @@ POST /api/camtrapdp/import
 from typing import Optional
 
 import structlog
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
 from app.authz import project_creator_org_id
 from app.config import settings
-from app.dependencies import get_current_user, require_not_demo
+from app.dependencies import get_verified_user, require_not_demo
 from app.domain.camtrapdp import MAX_UPLOAD_BYTES
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job, update_job
+from app.middleware.rate_limit import limiter
 from app.schemas.common import ApiResponse
 from app.schemas.job import JobCreateResponse, JobStatus
 from app.services.incoming import IncomingError, filename_of, incoming_key, keep_for_job
@@ -30,12 +31,14 @@ TOO_BIG = f"File exceeds the {MAX_UPLOAD_BYTES // 1_048_576} MB limit."
 
 
 @router.post("/import", response_model=ApiResponse, dependencies=[Depends(require_not_demo)])
+@limiter.limit("5/minute")
 async def import_camtrapdp(
+    request: Request,
     file: Optional[UploadFile] = File(None),
     file_key: Optional[str] = Form(None),
     annotation_mode: str = Form("final"),
     run_ai: bool = Form(False),
-    user=Depends(get_current_user),
+    user=Depends(get_verified_user),
 ):
     """
     Start importing a CamtrapDP v1.0 ZIP package; answers ``{job_id}``.

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.dependencies import get_current_user
 from app.jobs.store import JOB_CURSOR_PATTERN, MAX_JOBS_PER_READ, get_job, get_jobs, list_jobs
+from app.middleware.rate_limit import limiter
 from app.schemas.common import ApiMeta, ApiResponse
 from app.schemas.job import JobStatus
 
@@ -66,6 +67,7 @@ class JobStatusRequest(BaseModel):
 
 
 @router.post("/status")
+@limiter.limit("240/minute")
 async def get_jobs_status(body: JobStatusRequest, request: Request, user=Depends(get_current_user)):
     """Several of the caller's jobs at once, each as ``GET /api/jobs/{id}`` answers it.
 

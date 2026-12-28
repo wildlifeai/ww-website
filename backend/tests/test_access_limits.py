@@ -218,3 +218,90 @@ def test_thumbnail_backfills_are_limited(monkeypatch):
 
     codes = [client.post("/api/media/thumbnails/d-1").status_code for _ in range(7)]
     assert codes == [200] * 6 + [429]
+
+
+# ── Routes that start a job or hand out upload addresses (#794) ───────────────
+
+
+# Each starts background work, or mints addresses a browser can upload to: handler, then its
+# calls a minute by one account, in one Lambda environment (the limiter's storage is in memory).
+# By handler, not by path: FastAPI builds an included router's routes when they are first matched.
+LIMITED = {
+    "uploads.presign": "120 per 1 minute",
+    "camtrapdp.import_camtrapdp": "5 per 1 minute",
+    "brain.embed_deployment": "10 per 1 minute",
+    "brain.reprocess_deployment_endpoint": "10 per 1 minute",
+    "brain.reprocess_project_endpoint": "10 per 1 minute",
+    "brain.reprocess_all_endpoint": "5 per 1 minute",
+    "media.run_pipeline_selected": "10 per 1 minute",
+    "media.enqueue_thumbnail_backfill": "6 per 1 minute",
+    "models.convert_model": "10 per 1 minute",
+    "models.download_pretrained": "10 per 1 minute",
+    "models.train_model": "10 per 1 minute",
+    "pipeline.run_inference_pipeline": "10 per 1 minute",
+    "inaturalist.publish_to_inat": "30 per 1 minute",
+    "inaturalist.sync_inat": "6 per 1 minute",
+    "exports.start_camtrapdp_export": "5 per 1 minute",
+    "label_checks.recompute_label_checks": "6 per 1 minute",
+    "jobs.get_jobs_status": "240 per 1 minute",
+}
+
+# Storing files and starting inference take a confirmed email (dependencies.get_verified_user).
+VERIFIED = [
+    "uploads.presign",
+    "camtrapdp.import_camtrapdp",
+    "brain.embed_deployment",
+    "brain.reprocess_deployment_endpoint",
+    "brain.reprocess_project_endpoint",
+    "brain.reprocess_all_endpoint",
+    "media.run_pipeline_selected",
+    "models.convert_model",
+    "models.download_pretrained",
+    "models.train_model",
+]
+
+
+def _handler(name: str):
+    import importlib
+
+    module, function = name.split(".")
+    return getattr(importlib.import_module(f"app.routers.{module}"), function)
+
+
+@pytest.mark.parametrize(("name", "limit"), LIMITED.items(), ids=list(LIMITED))
+def test_a_route_that_starts_work_has_its_rate_limit(name, limit):
+    """A new route of this kind goes in ``LIMITED`` with its ``@limiter.limit``."""
+    handler = _handler(name)
+    limits = limiter._route_limits.get(f"{handler.__module__}.{handler.__name__}", [])
+    assert [str(lim.limit) for lim in limits] == [limit]
+
+
+@pytest.mark.parametrize("name", VERIFIED)
+def test_a_route_that_stores_files_or_starts_inference_takes_a_confirmed_email(name):
+    import inspect
+
+    from app.dependencies import get_verified_user
+
+    user = inspect.signature(_handler(name)).parameters["user"].default
+    assert user.dependency is get_verified_user
+
+
+def test_an_unconfirmed_account_cannot_presign_or_import(monkeypatch):
+    app.dependency_overrides[get_current_user] = lambda: UNCONFIRMED
+    client = TestClient(app)
+    presign = client.post("/api/uploads/presign", json={"purpose": "photos", "files": [{"name": "a.jpg", "size": 10}]})
+    package = client.post("/api/camtrapdp/import", files={"file": ("p.zip", b"x", "application/zip")})
+    assert presign.status_code == package.status_code == 403
+    assert "confirm your email" in presign.json()["detail"]
+
+
+def test_presign_is_limited_per_account(monkeypatch):
+    def _member(request: Request):
+        request.state.verified_user_id = MEMBER.id
+        return MEMBER
+
+    app.dependency_overrides[get_current_user] = _member
+    client = TestClient(app)
+    body = {"purpose": "photos", "files": [{"name": "a.jpg", "size": 10}]}
+    codes = [client.post("/api/uploads/presign", json=body).status_code for _ in range(121)]
+    assert 429 not in codes[:120] and codes[120] == 429

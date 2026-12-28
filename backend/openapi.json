@@ -5607,7 +5607,7 @@
     },
     "/api/uploads/presign": {
       "post": {
-        "description": "One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.\n\n``409 PROJECT_ARCHIVED`` when ``deployment_id`` is in an archived project.",
+        "description": "One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.\n\nFor an account with a confirmed email, as every route that stores files (#794). The website\npresigns once per batch of an upload, so the limit is well above a large upload's rate.\n\n``409 PROJECT_ARCHIVED`` when ``deployment_id`` is in an archived project.",
         "operationId": "presign_api_uploads_presign_post",
         "parameters": [
           {
