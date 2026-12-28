@@ -4,8 +4,8 @@
 
 ``_can_write`` mirrors ww-backend's ``has_project_role(user, project, 'project_member')``; the
 routes that write with the service role, or start work, call it through ``assert_write`` and
-the ``require_*_write`` dependencies. The read check, ``_has_access``, is pinned in
-``test_security_fixes.py``.
+the ``require_*_write`` dependencies. The read check, ``_can_read``, is pinned in
+``test_project_read_rule.py``.
 """
 
 from types import SimpleNamespace
