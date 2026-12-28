@@ -67,6 +67,8 @@ class ReviewBatchRequest(BaseModel):
 
 # The most photos one clusters/multi request places: a grid page is 100.
 MULTI_CLUSTER_MAX_MEDIA = 1000
+# Deployments in one clusters/multi request: the access check and the reads list them (#791).
+MULTI_CLUSTER_MAX_DEPLOYMENTS = 1000
 
 
 class MultiClusterRequest(BaseModel):
@@ -76,7 +78,9 @@ class MultiClusterRequest(BaseModel):
     meaningfully clustered together (ViT-H and ViT-S are different vector spaces).
     """
 
-    deployment_ids: list[str] = Field(..., description="Deployment UUIDs to aggregate clusters for")
+    deployment_ids: list[str] = Field(
+        ..., max_length=MULTI_CLUSTER_MAX_DEPLOYMENTS, description="Deployment UUIDs to aggregate clusters for, at most 1000"
+    )
     media_ids: list[str] = Field(
         default_factory=list,
         max_length=MULTI_CLUSTER_MAX_MEDIA,

@@ -213,46 +213,23 @@ NOT_IN = "51cc8fba-0000-4000-8000-000000000002"
 VIEWS = "77aa0000-0000-4000-8000-000000000001"
 
 
-class _Deployments:
-    """The deployments table seen by one client: answers the id list and the prefix range."""
-
-    def __init__(self, ids):
-        self.ids, self.lo = ids, ""
-        self.keep = lambda _i: True
-
-    def select(self, *_):
-        return self
-
-    def in_(self, _col, values):
-        self.keep = lambda i: i in values
-        return self
-
-    def gte(self, _col, lo):
-        self.lo = lo
-        return self
-
-    def lte(self, _col, hi):
-        self.keep = lambda i: self.lo <= i <= hi
-        return self
-
-    def limit(self, _n):
-        return self
-
-    def execute(self):
-        return _Result([{"id": i} for i in self.ids if self.keep(i)])
-
-
-def _validate(monkeypatch, ids, photo_counts):
+def _validate(monkeypatch, ids, photo_counts, *, admin_sees=(NOT_IN, VIEWS), user_sees=(VIEWS,)):
     import asyncio
 
-    from app.routers.deployments import ValidateDeploymentsRequest, validate_deployments
+    from starlette.requests import Request
 
-    admin, user_client = MagicMock(), MagicMock()
-    admin.table.side_effect = lambda _name: _Deployments([NOT_IN, VIEWS])
-    user_client.table.side_effect = lambda _name: _Deployments([VIEWS])
-    monkeypatch.setattr("app.routers.deployments.create_service_client", lambda: admin)
+    from app.middleware.rate_limit import limiter
+    from app.routers.deployments import ValidateDeploymentsRequest, validate_deployments
+    from tests.fake_postgrest import FakeDB
+
+    admin = FakeDB({"deployments": [{"id": i} for i in admin_sees]})
+    user_db = FakeDB({"deployments": [{"id": i} for i in user_sees]})
+    monkeypatch.setattr("app.routers.deployments.create_service_client", admin.client)
+    monkeypatch.setattr(limiter, "enabled", False)
     body = ValidateDeploymentsRequest(deployment_ids=ids, photo_counts=photo_counts)
-    return asyncio.run(validate_deployments(body, user=MagicMock(id="user-1"), user_client=user_client))
+    request = Request({"type": "http", "method": "POST", "path": "/api/deployments/validate", "headers": [], "client": ("127.0.0.1", 1)})
+    resp = asyncio.run(validate_deployments(request, body, user=MagicMock(id="user-1"), user_client=user_db.client()))
+    return resp, admin, user_db
 
 
 def test_validate_logs_the_photos_it_will_skip_for_access(monkeypatch):
@@ -261,7 +238,7 @@ def test_validate_logs_the_photos_it_will_skip_for_access(monkeypatch):
 
     missing = "ceb77c85-08bd-4868-8b3a-0f0dd4fad62b"
     with capture_logs() as logs:
-        resp = _validate(monkeypatch, [NOT_IN, "51CC8FBA", VIEWS, missing], {"51CC8FBA": 1439, "77AA0000": 3})
+        resp, _, _ = _validate(monkeypatch, [NOT_IN, "51CC8FBA", VIEWS, missing], {"51CC8FBA": 1439, "77AA0000": 3})
     assert resp.data == {NOT_IN: "no_access", "51CC8FBA": "no_access", VIEWS: "valid", missing: "not_found"}
     (line,) = [e for e in logs if e["event"] == "upload_skipped_for_access"]
     assert line["user_id"] == "user-1"
@@ -273,7 +250,7 @@ def test_validate_logs_nothing_when_no_photo_is_skipped(monkeypatch):
     from structlog.testing import capture_logs
 
     with capture_logs() as logs:
-        resp = _validate(monkeypatch, ["ceb77c85-08bd-4868-8b3a-0f0dd4fad62b"], {})
+        resp, _, _ = _validate(monkeypatch, ["ceb77c85-08bd-4868-8b3a-0f0dd4fad62b"], {})
     assert resp.data == {"ceb77c85-08bd-4868-8b3a-0f0dd4fad62b": "not_found"}
     assert not [e for e in logs if e["event"] == "upload_skipped_for_access"]
 
@@ -283,3 +260,92 @@ def test_skipped_for_access_without_photo_counts():
     from app.routers.deployments import skipped_for_access
 
     assert skipped_for_access({NOT_IN: "no_access"}, {}) == {"no_access": {"51CC8FBA": None}, "view_only": {}}
+
+
+# ── POST /api/deployments/validate and the batch routes: bounded work (#791) ───
+
+
+def test_validate_looks_up_a_full_list_in_a_fixed_number_of_queries(monkeypatch):
+    """200 card-folder claims were 400 queries on the event loop, one pair per claim."""
+    from app.routers.deployments import MAX_VALIDATE_CLAIMS
+
+    prefixes = [f"{n:08X}" for n in range(0xA0000000, 0xA0000000 + MAX_VALIDATE_CLAIMS - 2)]
+    seen = f"{prefixes[7].lower()}-0000-4000-8000-000000000001"
+    hidden = f"{prefixes[150].lower()}-0000-4000-8000-000000000002"
+    resp, admin, user_db = _validate(monkeypatch, [*prefixes, NOT_IN, VIEWS], {}, admin_sees=(NOT_IN, VIEWS, seen, hidden), user_sees=(VIEWS, seen))
+    assert resp.data[prefixes[7]] == "valid" and resp.data[prefixes[150]] == "no_access"
+    assert resp.data[NOT_IN] == "no_access" and resp.data[VIEWS] == "valid"
+    assert sum(1 for v in resp.data.values() if v == "not_found") == MAX_VALIDATE_CLAIMS - 4
+    # One query for the full ids and one per 40 prefixes, for each of the two clients.
+    assert len(admin.requests) == len(user_db.requests) == 1 + 5
+
+
+def test_validate_reads_a_claim_that_is_neither_a_uuid_nor_a_prefix_as_not_found_without_asking(monkeypatch):
+    """A malformed id in the ``in`` list was a database error that hid every other id of the call."""
+    resp, admin, _ = _validate(monkeypatch, ["not-a-deployment", "ZZZZZZZZ", "1234567", VIEWS], {})
+    assert resp.data == {"not-a-deployment": "not_found", "ZZZZZZZZ": "not_found", "1234567": "not_found", VIEWS: "valid"}
+    assert len(admin.requests) == 1
+
+
+def test_validate_runs_its_lookups_off_the_event_loop(monkeypatch):
+    import threading
+
+    from app.routers import deployments as route
+
+    threads = []
+    found = route._found_claims
+    monkeypatch.setattr(route, "_found_claims", lambda *a: threads.append(threading.current_thread()) or found(*a))
+    _validate(monkeypatch, [VIEWS], {})
+    assert threads and all(t is not threading.main_thread() for t in threads)
+
+
+def test_the_deployment_routes_refuse_a_list_over_their_cap():
+    import pytest
+    from pydantic import ValidationError
+
+    from app.routers.deployments import (
+        MAX_BATCH_DEPLOYMENTS,
+        MAX_VALIDATE_CLAIMS,
+        BatchDeploymentIdsRequest,
+        RestoreDeploymentsRequest,
+        ValidateDeploymentsRequest,
+    )
+    from app.schemas.brain import MULTI_CLUSTER_MAX_DEPLOYMENTS, MultiClusterRequest
+
+    ValidateDeploymentsRequest(deployment_ids=["AAAAAAAA"] * MAX_VALIDATE_CLAIMS)
+    BatchDeploymentIdsRequest(deployment_ids=[VIEWS] * MAX_BATCH_DEPLOYMENTS)
+    MultiClusterRequest(deployment_ids=[VIEWS] * MULTI_CLUSTER_MAX_DEPLOYMENTS)
+    for build in (
+        lambda: ValidateDeploymentsRequest(deployment_ids=["AAAAAAAA"] * (MAX_VALIDATE_CLAIMS + 1)),
+        lambda: ValidateDeploymentsRequest(deployment_ids=[], photo_counts={f"{n:08X}": 1 for n in range(MAX_VALIDATE_CLAIMS + 1)}),
+        lambda: ValidateDeploymentsRequest(deployment_ids=["A" * 37]),
+        lambda: BatchDeploymentIdsRequest(deployment_ids=[VIEWS] * (MAX_BATCH_DEPLOYMENTS + 1)),
+        lambda: RestoreDeploymentsRequest(deployment_ids=[VIEWS] * (MAX_BATCH_DEPLOYMENTS + 1), deleted_at="2026-12-01T00:00:00+00:00"),
+        lambda: MultiClusterRequest(deployment_ids=[VIEWS] * (MULTI_CLUSTER_MAX_DEPLOYMENTS + 1)),
+    ):
+        with pytest.raises(ValidationError):
+            build()
+
+
+def test_validate_is_rate_limited_per_account():
+    from fastapi.testclient import TestClient
+
+    from app.dependencies import get_current_user, get_user_client
+    from app.main import app
+    from app.middleware.rate_limit import limiter
+    from tests.fake_postgrest import FakeDB
+
+    def _signed_in(request: __import__("starlette.requests").requests.Request):
+        request.state.verified_user_id = "user-1"
+        return MagicMock(id="user-1")
+
+    app.dependency_overrides.update({get_current_user: _signed_in, get_user_client: lambda: FakeDB({"deployments": []}).client()})
+    limiter.reset()
+    try:
+        client = TestClient(app)
+        codes = [client.post("/api/deployments/validate", json={"deployment_ids": []}).status_code for _ in range(61)]
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+        app.dependency_overrides.pop(get_user_client, None)
+        limiter.reset()
+    assert codes[:60] == [200] * 60 and codes[60] == 429
