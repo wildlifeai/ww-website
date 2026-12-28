@@ -16,7 +16,9 @@ from app.config import settings
 from app.dependencies import get_current_user
 from app.services import incoming, object_store
 
-USER = SimpleNamespace(id="u0000000-0000-4000-8000-000000000001", email="t@wildlife.ai", app_metadata={}, user_metadata={})
+USER = SimpleNamespace(
+    id="u0000000-0000-4000-8000-000000000001", email="t@wildlife.ai", email_confirmed_at="2026-01-01T00:00:00Z", app_metadata={}, user_metadata={}
+)
 
 
 @pytest.fixture

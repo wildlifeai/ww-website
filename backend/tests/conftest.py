@@ -17,6 +17,17 @@ os.environ.setdefault("SUPABASE_SERVICE_ROLE_KEY", "test-service-key")
 os.environ["LOG_LEVEL"] = "debug"
 
 
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits():
+    """Each test starts with empty rate-limit windows: the limiter's storage is one in-memory
+    store for the process, so a file with many calls by one account would otherwise run into
+    a route's limit and read as a failure of something else."""
+    from app.middleware.rate_limit import limiter
+
+    limiter.reset()
+    yield
+
+
 @pytest.fixture
 def client():
     """FastAPI test client."""

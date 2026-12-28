@@ -217,6 +217,11 @@ itself with `app/authz.py` (levels and status codes:
 * Creating a project needs an active organisation role (`project_creator_org_id`).
 * A route that adds photos or starts AI work in a project also calls `refuse_if_archived`
   (`domain/project_archive.py`) after the access check, answered as `409 PROJECT_ARCHIVED` (#657).
+* A route that starts a job, or hands out addresses to upload to, carries a `@limiter.limit`
+  and, where it stores files or starts inference, `get_verified_user` (#794). Add it to
+  `LIMITED` and `VERIFIED` in `tests/test_access_limits.py`, which pin both. The figures hold
+  per Lambda environment (the storage is in memory), so the real ceiling is the figure times the
+  function's concurrency. A test that calls a limited handler directly calls its `__wrapped__`.
 * A rate-limited route resolves its caller as a dependency (`get_current_user`,
   `get_optional_user`), never inside the handler: the limiter counts per account only by the id
   those dependencies record once the token is verified, and by IP otherwise

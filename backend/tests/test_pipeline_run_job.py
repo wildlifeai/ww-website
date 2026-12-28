@@ -182,7 +182,7 @@ def run_selected(monkeypatch, api_jobs):
 
     async def post(media_ids: list[str], steps: tuple[str, ...] = ("speciesnet", "animal_crop", "bioclip")):
         body = route.RunSelectedRequest(media_ids=media_ids, steps=[PipelineStepType(s) for s in steps])
-        return await route.run_pipeline_selected(SimpleNamespace(state=SimpleNamespace(request_id="r")), body, SimpleNamespace(id="u1"))
+        return await route.run_pipeline_selected.__wrapped__(SimpleNamespace(state=SimpleNamespace(request_id="r")), body, SimpleNamespace(id="u1"))
 
     return post
 
