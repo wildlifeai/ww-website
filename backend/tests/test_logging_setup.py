@@ -79,7 +79,7 @@ def test_the_tick_metric_line_stays_bare_json_beside_json_logs(monkeypatch, caps
     configure_logging()
     app = FastAPI()
     app.include_router(lambda_events.router)
-    assert TestClient(app).post("/events", json={"ww-tick": True}).status_code == 200
+    assert TestClient(app).post("/events", json={"ww-tick": True}, headers={"x-amzn-request-context": "null"}).status_code == 200
 
     records = [json.loads(line) for line in _lines(capsys)]
     metric = [r for r in records if "_aws" in r]

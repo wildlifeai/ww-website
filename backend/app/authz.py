@@ -10,16 +10,19 @@ organisation's data by supplying its IDs.
 
 Two levels, both from the caller's active, non-deleted, unexpired ``user_roles`` rows:
 
-- **Read** (``_has_access``): any role at ``system`` scope, the resource's ``organisation``, or
-  its ``project``, a ``project_viewer`` included.
+- **Read** (``_can_read``): for a deployment, project, photo or cluster, ww-backend's
+  ``has_project_role(user, project, 'project_viewer')``, the rule RLS reads those rows by
+  (``_can_view``): any role on the project itself, ``organisation_manager`` of its
+  organisation, or ``ww_admin``. An ``organisation_member`` with no role on the project is
+  refused, as the database refuses them (#792). For an organisation alone (``_has_access``):
+  any role at ``system`` scope or on that organisation.
 - **Write** (``_can_write``): ww-backend's ``has_project_role(user, project, 'project_member')``,
   so ``project_member`` or ``project_admin`` on the resource's project, or ``ww_admin``. A
   ``project_viewer`` and every organisation role are refused (UI audit decision 1). A route that
   changes project data with the service role, or starts work on it, checks this level.
 
-A route whose figures a database function counts as the caller checks ``_can_view`` instead of
-the read level: ww-backend's ``has_project_role(user, project, 'project_viewer')``, the rule RLS
-reads photos and observations by, so it refuses (``404``) the callers the function would count
+A route whose figures a database function counts as the caller checks ``_can_view`` by name
+(``assert_project_viewer``), so it refuses (``404``) the callers the function would count
 nothing for. Today the GBF report (#456).
 
 These are FastAPI dependencies meant for a route's ``dependencies=[...]`` list,
@@ -111,6 +114,16 @@ def _can_view(roles: list[dict], org_id: Optional[str], project_id: Optional[str
     return _is_org_manager(roles, org_id)
 
 
+def _can_read(roles: list[dict], org_id: Optional[str], project_id: Optional[str]) -> bool:
+    """The read level. A resource inside a project is read by the database's rule for the
+    project's rows (``_can_view``), so the service role never shows a caller what RLS would
+    hide from them (#792). An organisation with no project named is read by any role on it
+    (``_has_access``). Pure, so the tests pin it."""
+    if project_id:
+        return _can_view(roles, org_id, project_id)
+    return _has_access(roles, org_id, None)
+
+
 def _project_creator_org_ids(roles: list[dict]) -> list[str]:
     """Organisations the caller may create a project in: an active ``organisation_member`` or
     ``organisation_manager`` role there (ww-backend's projects INSERT policy). Pure."""
@@ -181,7 +194,7 @@ async def assert_access(user_id: str, **resource) -> None:
         # means the resource genuinely doesn't exist.
         if org_id is None and project_id is None:
             return False
-        return _has_access(_fetch_active_roles(svc, user_id), org_id, project_id)
+        return _can_read(_fetch_active_roles(svc, user_id), org_id, project_id)
 
     if not await asyncio.to_thread(_check):
         raise HTTPException(status_code=404, detail="Not found")
@@ -214,7 +227,7 @@ async def assert_write(user_id: str, **resource) -> None:
         roles = _fetch_active_roles(svc, user_id)
         if _can_write(roles, project_id):
             return "allowed"
-        return "refused" if _has_access(roles, org_id, project_id) else "not_found"
+        return "refused" if _can_read(roles, org_id, project_id) else "not_found"
 
     outcome = await asyncio.to_thread(_check)
     if outcome == "not_found":
@@ -277,7 +290,7 @@ async def accessible_deployment_ids(user_id: str, deployment_ids: list[str]) -> 
                 proj = proj[0] if proj else None
             org_id = proj.get("organisation_id") if isinstance(proj, dict) else None
             project_id = row.get("project_id")
-            if (org_id or project_id) and _has_access(roles, org_id, project_id):
+            if project_id and _can_read(roles, org_id, project_id):
                 out.append(row["id"])
         return out
 
@@ -309,7 +322,7 @@ async def media_org_deployment_ids(user_id: str, media_id: str) -> list[str]:
                 .range(start, start + 999)
                 .execute()
             )
-            out += [r["id"] for r in rows if _has_access(roles, org_id, r.get("project_id"))]
+            out += [r["id"] for r in rows if r.get("project_id") and _can_read(roles, org_id, r["project_id"])]
             if len(rows) < 1000:
                 return out
             start += 1000

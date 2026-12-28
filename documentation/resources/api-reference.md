@@ -17,16 +17,19 @@ the AWS dev API (dev) |
 <a id="access"></a>**Access.** A route that names a deployment, project, photo or cluster checks the
 caller's live `user_roles` rows (`backend/app/authz.py`) at one of three levels:
 
-- **Read**, the default: any role on the project, its organisation, or the system. `404` otherwise,
-  so ids in other organisations cannot be probed.
+- **Read**, the default: ww-backend's `has_project_role(..., 'project_viewer')`, the rule RLS reads
+  a project's rows by, so any role on the project itself, `organisation_manager` of its
+  organisation, or `ww_admin`. An `organisation_member` with no role on the project gets `404`, as
+  the database shows them none of it ([#792](https://github.com/wildlifeai/ww-website/issues/792)).
+  A route that names only an organisation takes any role on it. `404` otherwise, so ids in other
+  organisations cannot be probed.
 - **Write**, for a route that changes project data with the service role or starts work on it:
   ww-backend's `has_project_role(..., 'project_member')`, so `project_member` or `project_admin` on
-  the project, or `ww_admin`. A `project_viewer`, the demo account included, and every organisation
-  role get `403` "You need the Project Member role to change this project." (UI audit decision 1).
-- **Project viewer**, for a route whose figures a database function counts as the caller:
-  ww-backend's `has_project_role(..., 'project_viewer')`, so any role on the project,
-  `organisation_manager` of its organisation, or `ww_admin`. An `organisation_member` with no role
-  on the project gets `404`, as the function would count nothing for them (#456).
+  the project, or `ww_admin`. A `project_viewer`, the demo account included, and an
+  `organisation_manager` get `403` "You need the Project Member role to change this project."
+  (UI audit decision 1); a caller who cannot read the project gets `404`.
+- **Project viewer**, the read rule checked by name, for a route whose figures a database function
+  counts as the caller (#456).
 
 A route that runs as the caller (`get_user_client`) leaves the decision to RLS; its row says so.
 
