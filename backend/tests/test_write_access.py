@@ -4,8 +4,8 @@
 
 ``_can_write`` mirrors ww-backend's ``has_project_role(user, project, 'project_member')``; the
 routes that write with the service role, or start work, call it through ``assert_write`` and
-the ``require_*_write`` dependencies. The read check, ``_has_access``, is pinned in
-``test_security_fixes.py``.
+the ``require_*_write`` dependencies. The read check, ``_can_read``, is pinned in
+``test_project_read_rule.py``.
 """
 
 from types import SimpleNamespace
@@ -150,7 +150,9 @@ async def test_inat_publish_refuses_when_no_photo_is_writable(monkeypatch):
     monkeypatch.setattr(inaturalist, "writable_media_ids", none_writable)
     monkeypatch.setattr(inaturalist, "publish_media_to_inat", publish)
     with pytest.raises(HTTPException) as exc:
-        await inaturalist.publish_to_inat(INatPublishRequest(media_ids=["m1"]), SimpleNamespace(state=SimpleNamespace()), SimpleNamespace(id="u1"))
+        await inaturalist.publish_to_inat.__wrapped__(
+            INatPublishRequest(media_ids=["m1"]), SimpleNamespace(state=SimpleNamespace()), SimpleNamespace(id="u1")
+        )
     assert exc.value.status_code == 403
     assert not published
 
@@ -172,5 +174,7 @@ async def test_inat_publish_sends_only_the_writable_photos(monkeypatch):
     monkeypatch.setattr(inaturalist.settings, "INAT_TOKEN_KEY", "x" * 43)
     monkeypatch.setattr(inaturalist, "writable_media_ids", first_only)
     monkeypatch.setattr(inaturalist, "publish_media_to_inat", publish)
-    await inaturalist.publish_to_inat(INatPublishRequest(media_ids=["m1", "m2"]), SimpleNamespace(state=SimpleNamespace()), SimpleNamespace(id="u1"))
+    await inaturalist.publish_to_inat.__wrapped__(
+        INatPublishRequest(media_ids=["m1", "m2"]), SimpleNamespace(state=SimpleNamespace()), SimpleNamespace(id="u1")
+    )
     assert published == [["m1"]]

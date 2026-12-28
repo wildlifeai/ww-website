@@ -283,8 +283,10 @@
         "properties": {
           "deployment_ids": {
             "items": {
+              "maxLength": 36,
               "type": "string"
             },
+            "maxItems": 500,
             "title": "Deployment Ids",
             "type": "array"
           }
@@ -1127,10 +1129,11 @@
         "description": "Request to aggregate clusters across multiple deployments.\n\nOnly deployments that share the same embedding model variant can be\nmeaningfully clustered together (ViT-H and ViT-S are different vector spaces).",
         "properties": {
           "deployment_ids": {
-            "description": "Deployment UUIDs to aggregate clusters for",
+            "description": "Deployment UUIDs to aggregate clusters for, at most 1000",
             "items": {
               "type": "string"
             },
+            "maxItems": 1000,
             "title": "Deployment Ids",
             "type": "array"
           },
@@ -1658,8 +1661,10 @@
           },
           "deployment_ids": {
             "items": {
+              "maxLength": 36,
               "type": "string"
             },
+            "maxItems": 500,
             "title": "Deployment Ids",
             "type": "array"
           }
@@ -2180,14 +2185,20 @@
         "properties": {
           "deployment_ids": {
             "items": {
+              "maxLength": 36,
               "type": "string"
             },
+            "maxItems": 200,
             "title": "Deployment Ids",
             "type": "array"
           },
           "photo_counts": {
             "additionalProperties": {
               "type": "integer"
+            },
+            "maxProperties": 200,
+            "propertyNames": {
+              "maxLength": 36
             },
             "title": "Photo Counts",
             "type": "object"
@@ -3449,7 +3460,7 @@
     },
     "/api/deployments/validate": {
       "post": {
-        "description": "Given a list of deployment IDs (or 8-char folder prefixes), determine their state:\n- 'valid': exists and user has access\n- 'no_access': exists but user does not belong to project\n- 'not_found': does not exist\n\nReturned inside the standard ``{data, error, meta}`` envelope (``data`` is the\n``{id: status}`` map). The frontend pre-upload banner reads ``response.data``.",
+        "description": "Given a list of deployment IDs (or 8-char folder prefixes), determine their state:\n- 'valid': exists and user has access\n- 'no_access': exists but user does not belong to project\n- 'not_found': does not exist\n\nAt most ``MAX_VALIDATE_CLAIMS`` claims a call (``422`` above it), looked up off the event\nloop in a fixed number of queries (#791). A claim that is neither a UUID nor 8 hex digits\nis ``not_found`` without a query.\n\nReturned inside the standard ``{data, error, meta}`` envelope (``data`` is the\n``{id: status}`` map). The frontend pre-upload banner reads ``response.data``.",
         "operationId": "validate_deployments_api_deployments_validate_post",
         "parameters": [
           {
@@ -5607,7 +5618,7 @@
     },
     "/api/uploads/presign": {
       "post": {
-        "description": "One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.\n\n``409 PROJECT_ARCHIVED`` when ``deployment_id`` is in an archived project.",
+        "description": "One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.\n\nFor an account with a confirmed email, as every route that stores files (#794). The website\npresigns once per batch of an upload, so the limit is well above a large upload's rate.\n\n``409 PROJECT_ARCHIVED`` when ``deployment_id`` is in an archived project.",
         "operationId": "presign_api_uploads_presign_post",
         "parameters": [
           {

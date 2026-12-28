@@ -342,6 +342,7 @@ async def embedding_runs(request: Request, deployment_id: str, user=Depends(get_
 
 
 @router.post("/reprocess/deployment/{deployment_id}", dependencies=[Depends(require_deployment_write)])
+@limiter.limit("10/minute")
 async def reprocess_deployment_endpoint(request: Request, deployment_id: str, body: ReprocessRequest | None = None, user=Depends(get_verified_user)):
     """Supersede current runs and re-embed a deployment (new embedding_run). ``409 PROJECT_ARCHIVED`` in an archived project."""
     req_id = getattr(request.state, "request_id", None)
@@ -357,6 +358,7 @@ async def reprocess_deployment_endpoint(request: Request, deployment_id: str, bo
 
 
 @router.post("/reprocess/project/{project_id}", dependencies=[Depends(require_project_write)])
+@limiter.limit("10/minute")
 async def reprocess_project_endpoint(request: Request, project_id: str, body: ReprocessRequest | None = None, user=Depends(get_verified_user)):
     """Reprocess all deployments in a project. ``409 PROJECT_ARCHIVED`` when it is archived."""
     req_id = getattr(request.state, "request_id", None)
@@ -372,6 +374,7 @@ async def reprocess_project_endpoint(request: Request, project_id: str, body: Re
 
 
 @router.post("/reprocess/all", dependencies=[Depends(require_system_admin)])
+@limiter.limit("5/minute")
 async def reprocess_all_endpoint(request: Request, body: ReprocessAllRequest | None = None, user=Depends(get_verified_user)):
     """Platform-wide re-embed. Default dry-run returns a cost estimate; executing requires confirm=true."""
     req_id = getattr(request.state, "request_id", None)

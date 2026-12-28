@@ -207,6 +207,7 @@ class RunSelectedRequest(BaseModel):
 
 
 @router.post("/run-selected", dependencies=[Depends(require_not_demo)])
+@limiter.limit("10/minute")
 async def run_pipeline_selected(
     request: Request,
     body: RunSelectedRequest,

@@ -63,6 +63,7 @@ def resolve_managed_org(requested_org_id: str | None, manager_roles: list) -> st
 
 
 @router.post("/convert")
+@limiter.limit("10/minute")
 async def convert_model(
     request: Request,
     file: Optional[UploadFile] = File(None),
@@ -70,7 +71,7 @@ async def convert_model(
     model_name: str = Form(...),
     description: str = Form(""),
     organisation_id: str = Form(""),
-    user=Depends(get_current_user),
+    user=Depends(get_verified_user),
 ):
     """Upload a model and enqueue conversion/registration job.
 
@@ -313,10 +314,11 @@ async def pretrained_catalog(request: Request):
 
 
 @router.post("/pretrained")
+@limiter.limit("10/minute")
 async def download_pretrained(
     body: PretrainedModelRequest,
     request: Request,
-    user=Depends(get_current_user),
+    user=Depends(get_verified_user),
 ):
     """Download, package, and register a pre-trained model (SSCMA or built-in)."""
 

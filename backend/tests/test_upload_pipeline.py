@@ -56,6 +56,8 @@ def auth_client():
 
     mock_user = MagicMock()
     mock_user.id = "test-user-id-000"
+    mock_user.email_confirmed_at = "2026-01-01T00:00:00Z"
+    mock_user.app_metadata = {}
 
     app.dependency_overrides[get_current_user] = lambda: mock_user
     yield TestClient(app)

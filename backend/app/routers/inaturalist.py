@@ -28,6 +28,7 @@ from app.domain.inaturalist import INatDomainError, get_inat_user_profile
 from app.domain.inaturalist_publish import publish_media_to_inat
 from app.jobs.dispatch import enqueue_job
 from app.jobs.store import create_job
+from app.middleware.rate_limit import limiter
 from app.schemas.common import ApiMeta, ApiResponse, feature_disabled
 from app.schemas.inaturalist import INatAddTaxonBody, INatConnectionStatus, INatPublishRequest
 from app.schemas.job import JobCreateResponse
@@ -157,6 +158,7 @@ async def inat_disconnect(
 
 
 @router.post("/publish", dependencies=[Depends(require_not_demo)])
+@limiter.limit("30/minute")
 async def publish_to_inat(
     body: INatPublishRequest,
     request: Request,
@@ -203,6 +205,7 @@ async def publish_to_inat(
 
 
 @router.post("/sync", dependencies=[Depends(require_not_demo)])
+@limiter.limit("6/minute")
 async def sync_inat(
     request: Request,
     user=Depends(get_current_user),

@@ -4,15 +4,16 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List, Optional
 
 import structlog
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from postgrest.exceptions import APIError
-from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from app.authz import assert_write, require_system_admin
 from app.dependencies import get_current_user, get_user_client, get_verified_user, require_not_demo
 from app.domain.deployment_location import MAX_TIMEZONE_FILL, correct_location, fill_missing_timezones, location_update
 from app.domain.exif import deployment_id_prefix_bounds
 from app.domain.soft_delete import check_deleted_at, now_iso, restore_deployments_as_user, soft_delete_deployments_as_user
+from app.middleware.rate_limit import limiter
 from app.schemas.common import ApiResponse
 from app.services.db_utils import rows_of
 from app.services.supabase_client import create_service_client
@@ -22,11 +23,23 @@ logger = structlog.get_logger()
 router = APIRouter(prefix="/api/deployments", tags=["deployments"])
 
 
+# A request's list is bounded, so one call cannot hold the function for its whole timeout (#791).
+# A claim is one deployment: an upload is 500 photos at most, a card a handful of deployments.
+MAX_VALIDATE_CLAIMS = 200
+# The bulk actions' lists: each id is one database call as the caller.
+MAX_BATCH_DEPLOYMENTS = 500
+# Ranges in one ``or`` filter: a range is about 100 characters, so a query stays inside a URL.
+_PREFIXES_PER_QUERY = 40
+
+# A full UUID is 36 characters, a card-folder prefix 8.
+Claim = Annotated[str, StringConstraints(max_length=36)]
+
+
 class ValidateDeploymentsRequest(BaseModel):
-    deployment_ids: List[str]
+    deployment_ids: List[Claim] = Field(..., max_length=MAX_VALIDATE_CLAIMS)
     # Photos per claim key (the 8-hex prefix an EXIF id and its card folder share), counted in the
     # log line of photos skipped for access (#621). Optional: the response does not use it.
-    photo_counts: Dict[str, int] = Field(default_factory=dict)
+    photo_counts: Dict[Claim, int] = Field(default_factory=dict, max_length=MAX_VALIDATE_CLAIMS)
 
 
 # What a /validate verdict means to the upload page, which sends only the claims outside the
@@ -145,11 +158,11 @@ async def create_deployment(
 
 
 class BatchDeploymentIdsRequest(BaseModel):
-    deployment_ids: List[str]
+    deployment_ids: List[Claim] = Field(..., max_length=MAX_BATCH_DEPLOYMENTS)
 
 
 class RestoreDeploymentsRequest(BaseModel):
-    deployment_ids: List[str]
+    deployment_ids: List[Claim] = Field(..., max_length=MAX_BATCH_DEPLOYMENTS)
     deleted_at: Annotated[str, AfterValidator(check_deleted_at)]
 
 
@@ -310,9 +323,41 @@ async def fill_timezones(
     return ApiResponse(data=filled)
 
 
+def _found_claims(client: Any, full_uuids: List[str], prefixes: List[str], who: str) -> set[str]:
+    """The claims one client can see, lower-cased: full ids as given, 8-hex prefixes as prefixes.
+
+    A fixed number of queries whatever the claims: one ``in`` list for the full ids, and one
+    ``or`` of uuid ranges per ``_PREFIXES_PER_QUERY`` prefixes (NOT ilike: deployments.id is a
+    uuid column; see deployment_id_prefix_bounds). An exception is a real DB error (RLS filters
+    rows, it never raises), so it is logged instead of silently reading as missing."""
+    found: set[str] = set()
+    if full_uuids:
+        try:
+            found.update(r["id"].lower() for r in rows_of(client.table("deployments").select("id").in_("id", full_uuids).execute()))
+        except Exception as exc:
+            logger.warning(f"validate_{who}_uuid_lookup_failed", error=str(exc))
+    for start in range(0, len(prefixes), _PREFIXES_PER_QUERY):
+        bounds = [b for p in prefixes[start : start + _PREFIXES_PER_QUERY] if (b := deployment_id_prefix_bounds(p))]
+        ranges = [f"and(id.gte.{lo},id.lte.{hi})" for lo, hi in bounds]
+        try:
+            rows = rows_of(client.table("deployments").select("id").or_(",".join(ranges)).execute())
+            found.update(r["id"][:8].lower() for r in rows)
+        except Exception as exc:
+            logger.warning(f"validate_{who}_prefix_lookup_failed", prefixes=len(ranges), error=str(exc))
+    return found
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        return str(uuid.UUID(value)) == value.lower()
+    except ValueError:
+        return False
+
+
 @router.post("/validate")
+@limiter.limit("60/minute")
 async def validate_deployments(
-    request: ValidateDeploymentsRequest, user: Any = Depends(get_current_user), user_client: Any = Depends(get_user_client)
+    request: Request, body: ValidateDeploymentsRequest, user: Any = Depends(get_current_user), user_client: Any = Depends(get_user_client)
 ) -> ApiResponse:
     """
     Given a list of deployment IDs (or 8-char folder prefixes), determine their state:
@@ -320,62 +365,31 @@ async def validate_deployments(
     - 'no_access': exists but user does not belong to project
     - 'not_found': does not exist
 
+    At most ``MAX_VALIDATE_CLAIMS`` claims a call (``422`` above it), looked up off the event
+    loop in a fixed number of queries (#791). A claim that is neither a UUID nor 8 hex digits
+    is ``not_found`` without a query.
+
     Returned inside the standard ``{data, error, meta}`` envelope (``data`` is the
     ``{id: status}`` map). The frontend pre-upload banner reads ``response.data``.
     """
-    if not request.deployment_ids:
+    if not body.deployment_ids:
         return ApiResponse(data={})
 
-    results = {dep_id: "not_found" for dep_id in request.deployment_ids}
+    # Dedupe: a batch upload from one folder repeats the same prefix on every image.
+    claims = {d.lower() for d in body.deployment_ids}
+    full_uuids = sorted(d for d in claims if _is_uuid(d))
+    prefixes = sorted(d for d in claims if deployment_id_prefix_bounds(d))
 
-    admin_client = create_service_client()
+    def _look_up() -> tuple[set[str], set[str]]:
+        return (
+            _found_claims(create_service_client(), full_uuids, prefixes, "admin"),
+            _found_claims(user_client, full_uuids, prefixes, "user"),
+        )
 
-    # Dedupe: a batch upload from one folder repeats the same prefix on every
-    # image, and the prefix branch runs one query each — don't look them up N times.
-    full_uuids = list({d for d in request.deployment_ids if len(d) > 8})
-    prefixes = list({d for d in request.deployment_ids if len(d) == 8})
+    admin_found_ids, user_found_ids = await asyncio.to_thread(_look_up)
 
-    user_found_ids: set[str] = set()
-    admin_found_ids: set[str] = set()
-
-    # 1. Check full UUIDs. An exception here is a real DB error (RLS filters rows,
-    # it never raises), so log it instead of silently treating the id as missing.
-    if full_uuids:
-        try:
-            admin_res = admin_client.table("deployments").select("id").in_("id", full_uuids).execute()
-            admin_found_ids.update(r["id"].lower() for r in rows_of(admin_res))
-        except Exception as exc:
-            logger.warning("validate_admin_uuid_lookup_failed", error=str(exc))
-
-        try:
-            user_res = user_client.table("deployments").select("id").in_("id", full_uuids).execute()
-            user_found_ids.update(r["id"].lower() for r in user_res.data)
-        except Exception as exc:
-            logger.warning("validate_user_uuid_lookup_failed", error=str(exc))
-
-    # 2. Check 8-hex folder prefixes via a uuid range (NOT ilike — deployments.id
-    # is a uuid column; see deployment_id_prefix_bounds).
-    for prefix in prefixes:
-        bounds = deployment_id_prefix_bounds(prefix)
-        if not bounds:
-            continue  # not 8-hex → cannot match a uuid; leave as not_found
-        lo, hi = bounds
-        try:
-            admin_res = admin_client.table("deployments").select("id").gte("id", lo).lte("id", hi).limit(1).execute()
-            if admin_res.data:
-                admin_found_ids.add(prefix.lower())
-        except Exception as exc:
-            logger.warning("validate_admin_prefix_lookup_failed", prefix=prefix, error=str(exc))
-
-        try:
-            user_res = user_client.table("deployments").select("id").gte("id", lo).lte("id", hi).limit(1).execute()
-            if user_res.data:
-                user_found_ids.add(prefix.lower())
-        except Exception as exc:
-            logger.warning("validate_user_prefix_lookup_failed", prefix=prefix, error=str(exc))
-
-    # 3. Compile results
-    for dep_id in request.deployment_ids:
+    results = {}
+    for dep_id in body.deployment_ids:
         lower_id = dep_id.lower()
         if lower_id in user_found_ids:
             results[dep_id] = "valid"
@@ -385,7 +399,7 @@ async def validate_deployments(
             results[dep_id] = "not_found"
 
     # One line per selection that leaves photos out for access, so it can be counted (#621).
-    skipped = skipped_for_access(results, request.photo_counts)
+    skipped = skipped_for_access(results, body.photo_counts)
     if skipped["no_access"] or skipped["view_only"]:
         logger.info("upload_skipped_for_access", user_id=user.id, **skipped)
 

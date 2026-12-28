@@ -19,14 +19,15 @@ import re
 import uuid
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.authz import assert_access, classify_deployment_access
 from app.config import settings
-from app.dependencies import get_current_user, require_not_demo
+from app.dependencies import get_current_user, get_verified_user, require_not_demo
 from app.domain import upload_precheck
 from app.domain.project_archive import refuse_if_archived
+from app.middleware.rate_limit import limiter
 from app.services import object_store
 from app.services.incoming import incoming_prefix
 from app.services.supabase_client import create_service_client
@@ -71,8 +72,12 @@ async def upload_config(user=Depends(get_current_user)):
 
 
 @router.post("/presign", dependencies=[Depends(require_not_demo)])
-async def presign(body: PresignRequest, user=Depends(get_current_user)):
+@limiter.limit("120/minute")
+async def presign(request: Request, body: PresignRequest, user=Depends(get_verified_user)):
     """One presigned POST per file; send each file to its ``url`` with its ``fields``, then the ``key`` to the endpoint.
+
+    For an account with a confirmed email, as every route that stores files (#794). The website
+    presigns once per batch of an upload, so the limit is well above a large upload's rate.
 
     ``409 PROJECT_ARCHIVED`` when ``deployment_id`` is in an archived project."""
     if settings.OBJECT_STORE_BACKEND != "s3":

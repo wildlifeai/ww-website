@@ -27,7 +27,9 @@ from app.schemas.job import JobStatus
 from app.schemas.pipeline import PipelineStepType
 from app.services import incoming, lambda_invoke, object_store
 
-USER = SimpleNamespace(id="u0000000-0000-4000-8000-000000000001", email="t@wildlife.ai", app_metadata={}, user_metadata={})
+USER = SimpleNamespace(
+    id="u0000000-0000-4000-8000-000000000001", email="t@wildlife.ai", email_confirmed_at="2026-01-01T00:00:00Z", app_metadata={}, user_metadata={}
+)
 ORG = "o0000000-0000-4000-8000-000000000001"
 JOB = "a0000000-0000-4000-8000-000000000001"
 

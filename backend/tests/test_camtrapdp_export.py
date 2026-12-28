@@ -28,6 +28,7 @@ from app.services import camtrap_dp_function as fn
 PROJECT = "11111111-1111-4111-8111-111111111111"
 DEP_A = "aaaaaaaa-0000-4000-8000-000000000001"
 DEP_B = "bbbbbbbb-0000-4000-8000-000000000002"
+DOWNLOAD_PACKAGE = fn.download_package  # the real one, before job_env fakes it
 
 
 def _mid(n: int) -> str:
@@ -343,8 +344,8 @@ async def test_an_organisation_export_sends_the_organisation_and_no_user_token(t
     monkeypatch.setattr("app.services.supabase_client.create_service_client", lambda: FakeSvc([]))
     caller = export.ExportCaller(organisation_id="org-1")
     await export.build_export(export.ExportSelection(PROJECT), caller, tmp_path, max_bytes=1, on_message=_noop)
-    # The organisation reaches the function through the body; download_package adds the service key.
-    assert calls[0][1] is None
+    # The organisation reaches the function through the body; download_package adds the secret key.
+    assert calls == [({"project_id": PROJECT, "organisation_id": "org-1"}, None)]
 
 
 def test_a_caller_is_a_user_or_an_organisation():
@@ -431,6 +432,31 @@ async def test_job_packages_stores_links_and_notifies(job_env, monkeypatch):
     insert = job_env.svc.other.table.return_value.insert
     row = insert.call_args.args[0]
     assert (row["user_id"], row["type"], row["data"]["link"]) == ("user-1", "system", "/processing")
+
+
+async def test_an_organisation_keys_job_reaches_the_function(job_env, tmp_path, monkeypatch):
+    """The whole job with the real client: only the HTTP answer is faked."""
+    from app.jobs import definitions, store
+
+    _metadata_zip(tmp_path / "answer.zip", _media_rows([]))
+    seen = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=(tmp_path / "answer.zip").read_bytes())
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(fn, "download_package", DOWNLOAD_PACKAGE)
+    monkeypatch.setattr(fn.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(answer), **kw))
+    monkeypatch.setattr(fn.settings, "SUPABASE_SERVICE_ROLE_KEY", "sb_secret_test")
+
+    job_id = await store.create_job(kind="export", label="CamtrapDP export with photos (API)", organisation_id="org-1")
+    await definitions.export_camtrapdp_originals_job(job_id, {"project_id": PROJECT}, {"user_token": None, "organisation_id": "org-1"})
+
+    job = await store.get_job(job_id)
+    assert job.status.value == "completed", job.error
+    assert json.loads(seen[0].content) == {"project_id": PROJECT, "organisation_id": "org-1"}
+    assert seen[0].headers["apikey"] == "sb_secret_test" and "authorization" not in seen[0].headers
 
 
 async def test_job_fails_with_the_functions_message(job_env, monkeypatch):
