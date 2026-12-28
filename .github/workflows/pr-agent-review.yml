@@ -1,4 +1,4 @@
-# PR-Agent code review (Gemini) — org starter workflow
+# PR-Agent code review (Gemini), org starter workflow
 # Adds AI review to this repo: automatic on PR open, plus /review, /describe,
 # /improve and /ask commands in PR comments. Logic and house rules live in
 # wildlifeai/.github; this file just calls them. Docs: wildlifeai/.github/docs/pr-agent.md
@@ -18,10 +18,24 @@ permissions:
 
 jobs:
   review:
-    # A run Dependabot triggers gets Dependabot's secrets, not these, so the key
-    # is empty and the review fails on every bump. A /review comment on a
-    # Dependabot PR still runs: its actor is whoever commented.
-    if: github.actor != 'dependabot[bot]'
-    uses: wildlifeai/.github/.github/workflows/pr-agent.yml@main
+    # Who may start a run (#781). The job holds the Gemini key and a token that can write to
+    # pull requests and issues, and this repository is public, so anyone can comment.
+    #
+    # - A pull request event: not Dependabot's. A run Dependabot triggers gets Dependabot's
+    #   secrets, not these, so the key is empty and the review fails on every bump.
+    # - A comment: on a pull request, starting with "/" (a PR-Agent command), written by the
+    #   owner, a member of the organisation or a collaborator, and not by a bot. A /review
+    #   comment on a Dependabot PR still runs: its actor is whoever commented.
+    if: >-
+      (github.event_name == 'pull_request' && github.actor != 'dependabot[bot]') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.event.comment.user.type != 'Bot' &&
+       startsWith(github.event.comment.body, '/') &&
+       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association))
+    # Pinned to a commit, as deploy-aws.yml pins its actions: the called workflow receives the
+    # key, so a change to it reaches this repository only through a pull request that moves
+    # the pin. To take a newer version, set it to the commit on wildlifeai/.github's main.
+    uses: wildlifeai/.github/.github/workflows/pr-agent.yml@426d39d5845efa2d168ac5322dac992f9f1c5177 # main, 2026-12-29
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
