@@ -20,6 +20,7 @@ import pytest
 
 URL = os.environ.get("WW_TEST_API_URL")
 SERVICE_KEY = os.environ.get("WW_TEST_SERVICE_ROLE_KEY")
+SECRET_KEY = os.environ.get("WW_TEST_SECRET_KEY")  # the stack's sb_secret_ key
 
 pytestmark = pytest.mark.skipif(not (URL and SERVICE_KEY), reason="needs WW_TEST_API_URL and WW_TEST_SERVICE_ROLE_KEY")
 
@@ -151,3 +152,28 @@ def test_deleted_rows_drop_out(stack):
     svc.table("projects").update({"deleted_at": "now()"}).eq("id", a.project).execute()
     assert c.get("/api/v1/deployments", headers=headers).json()["data"] == []
     assert c.get(f"/api/v1/devices/{a.eui}/telemetry", headers=headers).json()["data"] == []
+
+
+@pytest.mark.parametrize(
+    "key",
+    [SERVICE_KEY, pytest.param(SECRET_KEY, marks=pytest.mark.skipif(not SECRET_KEY, reason="needs WW_TEST_SECRET_KEY"))],
+    ids=["service_role", "secret"],  # or pytest prints the key as the test's name
+)
+async def test_the_export_function_takes_the_backends_key(stack, tmp_path, monkeypatch, key):
+    """ww-backend's export-camtrap-dp, called as an organisation's export calls it. The seeded
+    deployment has no location, so the function's own 422 shows that it accepted the key."""
+    from app.config import settings
+    from app.services import camtrap_dp_function as fn
+
+    monkeypatch.setattr(settings, "SUPABASE_URL", URL)
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", key)
+
+    async def status(org: str) -> int:
+        with pytest.raises(fn.CamtrapFunctionError) as err:
+            await fn.download_package({"project_id": stack.a.project, "organisation_id": org}, tmp_path / "m.zip", user_token=None)
+        return err.value.status
+
+    assert await status(stack.a.org) == 422
+    assert await status(stack.b.org) == 404
+    monkeypatch.setattr(settings, "SUPABASE_SERVICE_ROLE_KEY", "sb_secret_made_up")
+    assert await status(stack.a.org) == 401
