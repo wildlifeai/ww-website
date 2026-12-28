@@ -14,7 +14,15 @@ Mounted only on Lambda (``WW_LAMBDA_ROLE`` set). Two kinds:
   (``domain/camera_alert_emails.py``, once a provider is configured), a ``batch_queue`` log event
   and one Embedded Metric Format line (queued jobs, oldest age) that CloudWatch turns into the
   metric of the "oldest queued" alarm. That line is printed, not logged, so it stays a bare JSON
-  object on its own line. Harmless if called over HTTP, so any role accepts it.
+  object on its own line. Any role accepts it.
+
+Only the adapter's pass-through reaches the route (#790). The API function's HTTP API sends it
+every request, ``POST /events`` included, so the route asks where the request came from: the
+adapter sets ``x-amzn-request-context`` on everything it forwards, replacing a caller's own, to
+the gateway's request context for an HTTP request and to JSON ``null`` for a non-HTTP event
+(``RequestContext::PassThrough`` in lambda_http 0.14, which adapter 0.9.1 builds on). Anything
+but ``null`` answers 404, as a route that is not there. When the adapter in ``backend/Dockerfile``
+is bumped, check that it still says ``null``: the tick and every job on ``cpu`` arrive this way.
 
 A failed job answers 500, which makes the invoke count as failed, so the template's
 on-failure destination (the dead-letter queue) keeps the event.
@@ -46,6 +54,13 @@ def invocation_deadline(lambda_context: Optional[str]) -> Optional[float]:
     except (ValueError, TypeError, AttributeError):
         logger.warning("lambda_context_unreadable")
         return None
+
+
+def from_pass_through(request_context: Optional[str]) -> bool:
+    """Whether the adapter marked the request as a non-HTTP event: its ``x-amzn-request-context``
+    header is JSON ``null``. A request that came through the HTTP API carries the gateway's
+    context there, and one that did not come through the adapter carries no such header."""
+    return request_context is not None and request_context.strip() == "null"
 
 
 async def run_job_event(event: dict, deadline_at: Optional[float] = None) -> None:
@@ -122,6 +137,9 @@ async def run_tick() -> dict:
 async def events(request: Request):
     from app.services.lambda_invoke import EVENT_MARKER
 
+    if not from_pass_through(request.headers.get("x-amzn-request-context")):
+        logger.warning("lambda_event_over_http_refused")
+        raise HTTPException(status_code=404, detail="Not Found")
     event = await request.json()
     if isinstance(event, dict) and event.get("ww-tick"):
         return await run_tick()

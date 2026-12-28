@@ -139,6 +139,10 @@ Rules:
   bounded by the request (the cluster's `items` pages; `clusters/multi` places only the photo ids
   it is sent, the grid's page). The routes that break this today are in the migration report's
   "Left" table; don't add another.
+* `POST /events` (`lambda_events`) is the adapter's entry for non-HTTP events, and the HTTP API
+  forwards that path to the api function like any other. The route answers `404` unless the
+  adapter's `x-amzn-request-context` header is JSON `null`, its mark for a pass-through event.
+  A new internal entry point needs the same check, and an adapter bump a look at that value.
 * A job on the `cpu` function runs under the invocation's deadline (`services/deadline.py`,
   set by `lambda_events` from the adapter's `x-amzn-lambda-context` header; None elsewhere).
   Work that can end early reads it and stops short of it, as the Gemini presence step does
