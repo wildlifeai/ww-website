@@ -32,7 +32,7 @@
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.18.7",
     "remark-gfm": "^4.0.1",
-    "vega-embed": "^7.4.0"
+    "vega-embed": "^8.0.2"
   },
   "devDependencies": {
     "@commitlint/cli": "^21.3.0",
