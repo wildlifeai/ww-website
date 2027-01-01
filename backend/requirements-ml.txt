@@ -8,10 +8,10 @@
 # comes as its own Dependabot pull request (the ml-models group in .github/dependabot.yml) and
 # needs a run on the labelled set (scripts/eval_presence.py) as well as green CI.
 -r requirements-lambda.txt       # The CPU clustering stack (hdbscan, scikit-learn, umap-learn)
-torch==2.15.0                    # DINOv3 inference
-transformers==5.24.1             # DINOv3 model loading
-huggingface_hub==2.5.0           # Gated DINOv3 model download
-speciesnet==5.0.6                # Detector + species classifier ensemble. 5.0.6 changed the output
+torch==2.16.0                    # DINOv3 inference
+transformers==5.27.1             # DINOv3 model loading
+huggingface_hub==2.8.0           # Gated DINOv3 model download
+speciesnet==5.0.7                # Detector + species classifier ensemble. 5.0.6 changed the output
 #                                  format (classification moved into detections[].processed_classification)
 #                                  without a major bump, so check speciesnet_service's parser before raising it.
 pybioclip==2.1.6                 # BioCLIP secondary/zero-shot classifier (Tree-of-Life)

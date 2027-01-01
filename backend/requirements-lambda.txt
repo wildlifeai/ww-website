@@ -5,4 +5,4 @@
 # model packages, for the same reason (requirements-ml.txt, #438).
 hdbscan==0.8.44                  # Density clustering of embeddings
 scikit-learn==1.9.1              # Clustering/reduction utilities
-umap-learn==0.6.0                # UMAP 2D/50D reduction (stable coords)
+umap-learn==0.6.1                # UMAP 2D/50D reduction (stable coords)
